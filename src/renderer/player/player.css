@@ -9,6 +9,12 @@
   background: rgba(0, 0, 0, 0.6);
   font-family: var(--font-sans);
   color: var(--color-text-primary);
+  /* a drag on the timeline, trim handles or mixer painted a selection over the labels and title */
+  user-select: none;
+}
+/* only fields you type in, and only from a press inside them */
+#player-overlay :is(input[type="text"], input:not([type]), textarea) {
+  user-select: text;
 }
 
 #player-container {
