@@ -5,7 +5,8 @@
 const DEFAULT_MAX_ENTRIES = 2000;
 const MAX_ENTRIES = Number(process.env.CONSOLE_LOG_BUFFER_MAX) || DEFAULT_MAX_ENTRIES;
 
-const LEVEL_NAMES = ['DEBUG', 'INFO', 'WARN', 'ERROR'];
+// keeps the WARN spelling the positional-args era wrote, so old and new log tails read the same
+const LEVEL_NAMES = { debug: 'DEBUG', info: 'INFO', warning: 'WARN', error: 'ERROR' };
 
 const buffer = [];
 
@@ -19,18 +20,11 @@ function pushEntry(level, message, line, sourceId) {
 }
 
 function attach(webContents, label = 'renderer') {
-  webContents.on('console-message', (event, legacyLevel, legacyMessage, legacyLine, legacySourceId) => {
+  // one-arg listener on purpose: Electron 45 logs a deprecation trace when the listener takes the old positional args
+  webContents.on('console-message', (event) => {
     try {
-      // Electron is migrating this event from positional args to a params object
-      const details = event && typeof event === 'object' && 'message' in event ? event : null;
-      const rawLevel = details ? details.level : legacyLevel;
-      const message = details ? details.message : legacyMessage;
-      const line = details ? details.lineNumber : legacyLine;
-      const sourceId = details ? details.sourceId : legacySourceId;
-      const level = typeof rawLevel === 'number'
-        ? (LEVEL_NAMES[rawLevel] || 'LOG')
-        : String(rawLevel || 'log').toUpperCase();
-      pushEntry(`[${label}] ${level}`, String(message ?? ''), line, sourceId);
+      const level = LEVEL_NAMES[event.level] || String(event.level || 'log').toUpperCase();
+      pushEntry(`[${label}] ${level}`, String(event.message ?? ''), event.lineNumber, event.sourceId);
     } catch (_) {
       // never let diagnostics capture break the window
     }
