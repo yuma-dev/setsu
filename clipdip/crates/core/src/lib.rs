@@ -6,6 +6,7 @@
 //!   path. The CLI binary and (when it lands) the Tauri UI both call
 //!   into the same `start` / `save_clip` / `stop` API.
 
+pub mod clip_analysis;
 pub mod config;
 pub mod diskinfo;
 pub mod filename;

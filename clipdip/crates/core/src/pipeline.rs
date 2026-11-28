@@ -25,6 +25,7 @@ use crate::config::{
     max_bps_for_quality, AudioSource, CaptureBackendCfg, CodecPreferenceCfg, Config, RateControlCfg,
     RecordingQualityCfg,
 };
+use crate::clip_analysis;
 use crate::filename::FilenameVars;
 
 /// QPC time in 100-ns ticks, same clock/unit as ring packet PTS (WASAPI and
@@ -1606,21 +1607,45 @@ fn save_clip_with_stem(
     let mux_base = VIDEO_WRITE_SHARE + AUDIO_WRITE_SHARE;
     report(SaveStage::Muxing, mux_base);
     let mux_report = |frac: f32| report(SaveStage::Muxing, mux_base + frac * (1.0 - mux_base));
-    mux_with_progress(
-        &ffmpeg,
-        &video_path,
-        bitstream,
-        actual_fps,
-        &audio_tracks,
-        cfg.audio.include_mix,
-        &mp4_path,
-        MuxOptions::default(),
-        progress.map(|_| MuxProgress {
-            duration_secs: span_secs,
-            report: &mux_report,
-        }),
-    )
-    .context("ffmpeg mux")?;
+    // ClipLib's per-clip listen, from the wavs while ffmpeg encodes them; same rule for the mix
+    // track as the muxer's
+    let with_mix = cfg.audio.include_mix && audio_tracks.len() >= 2;
+    let (muxed, listened) = std::thread::scope(|scope| {
+        let listen = scope.spawn(|| {
+            let started = Instant::now();
+            let inputs: Vec<clip_analysis::TrackInput<'_>> = audio_tracks
+                .iter()
+                .map(|t| clip_analysis::TrackInput { wav: &t.path, offset_secs: t.offset_secs })
+                .collect();
+            clip_analysis::analyze(&inputs, with_mix).map(|a| (a, started.elapsed()))
+        });
+        let muxed = mux_with_progress(
+            &ffmpeg,
+            &video_path,
+            bitstream,
+            actual_fps,
+            &audio_tracks,
+            cfg.audio.include_mix,
+            &mp4_path,
+            MuxOptions::default(),
+            progress.map(|_| MuxProgress {
+                duration_secs: span_secs,
+                report: &mux_report,
+            }),
+        );
+        (muxed, listen.join())
+    });
+    muxed.context("ffmpeg mux")?;
+    // a missing sidecar only means ClipLib listens itself, so failures just log
+    match listened {
+        Ok(Ok((Some(analysis), took))) => match clip_analysis::write(&mp4_path, analysis) {
+            Ok(path) => info!(path = %path.display(), analysis_ms = took.as_millis() as u64, "wrote audio analysis"),
+            Err(e) => warn!("audio analysis write failed: {e:#}"),
+        },
+        Ok(Ok((None, _))) => info!("tracks differ in rate or layout, ClipLib analyses this clip itself"),
+        Ok(Err(e)) => warn!("audio analysis failed: {e:#}"),
+        Err(_) => warn!("audio analysis thread panicked"),
+    }
 
     if !cfg.output.keep_sidecars {
         let _ = std::fs::remove_file(&video_path);
