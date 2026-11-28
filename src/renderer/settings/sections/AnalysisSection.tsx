@@ -71,7 +71,7 @@ export default function AnalysisSection() {
                 <Loader2 size={13} className="loud-spin" />
                 <span>
                   {a.paused
-                    ? `Paused while a clip plays, ${a.pending.toLocaleString()} to go`
+                    ? `Waits while the PC is in use, ${a.pending.toLocaleString()} to go`
                     : `Listening, ${a.pending.toLocaleString()} to go${a.etaSeconds != null ? `, ${fmtEta(a.etaSeconds)}` : ""}`}
                 </span>
               </>

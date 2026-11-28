@@ -30,6 +30,24 @@ const SILENCE_DB = -90;
 // scaling is near linear up to the physical core count; hyperthreads add little and would pin
 // the whole CPU while browsing
 const WORKERS = Math.max(2, Math.min(8, Math.floor(os.cpus().length / 2)));
+// total cpu is the same at any concurrency (~2.5 s a 60 s five-track clip), only the burst
+// changes: a launch with a few new clips ran eight multi-threaded ffmpegs and pinned ~7 of 16
+// threads for 10 s. the full width is for a real backlog (first scan, reset), recorder clips
+// arrive analysed (clipdip's clip_analysis.rs) and never queue
+const FEW_WORKERS = 2;
+const BACKLOG = 50;
+// background listens wait for this long without keyboard or mouse input anywhere on the machine,
+// so they run while nobody is browsing or playing. an opened clip's own listen never waits
+const IDLE_S = 8;
+let waitingForIdle = false;
+
+function userActive() {
+  try {
+    return require('electron').powerMonitor.getSystemIdleTime() < IDLE_S;
+  } catch (_) {
+    return false;
+  }
+}
 // warm-queue jobs wait this long after a clip opens; the opened clip's own job does not
 const PAUSE_ON_OPEN_MS = 8000;
 const PROGRESS_MS = 250;
@@ -41,6 +59,7 @@ const MAX_STDERR = 4 * 1024 * 1024;
 let getSettings = null;
 let getClipInfo = null;
 let getClipNames = null;
+let getClipStat = null;
 let loudness = null;
 let send = null;
 
@@ -61,6 +80,7 @@ function init(deps) {
   getSettings = deps.getSettings;
   getClipInfo = deps.getClipInfo;
   getClipNames = deps.getClipNames;
+  getClipStat = deps.getClipStat || null;
   loudness = deps.loudness;
   send = deps.send;
 }
@@ -290,11 +310,14 @@ async function scanAll() {
   let added = 0;
   for (const name of names) {
     if (queued.has(name) || inFlight.has(name)) continue;
-    let stat;
-    try {
-      stat = await fs.stat(path.join(location, name));
-    } catch (_) {
-      continue;
+    // the launch scan already statted every clip; measure() stats again before any real work
+    let stat = getClipStat ? getClipStat(location, name) : null;
+    if (!stat) {
+      try {
+        stat = await fs.stat(path.join(location, name));
+      } catch (_) {
+        continue;
+      }
     }
     // the index carries mtime and size too, so a clip it knows costs one stat, not a sidecar read
     if (loudness && await loudness.has(name, stat, VERSION)) continue;
@@ -339,7 +362,8 @@ function resume() {
 
 function startWorkers() {
   const pending = urgent.length + warmQueue.length;
-  while (workersRunning < WORKERS && pending > workersRunning) {
+  const width = warmQueue.length > BACKLOG ? WORKERS : FEW_WORKERS + Math.min(urgent.length, 1);
+  while (workersRunning < width && pending > workersRunning) {
     workersRunning += 1;
     void worker();
   }
@@ -359,6 +383,15 @@ async function worker() {
         if (wait > 0) {
           // short naps: an opened clip's urgent job should not sit behind a sleeping worker
           await new Promise((resolve) => setTimeout(resolve, Math.min(wait, 250)));
+          continue;
+        }
+        const active = userActive();
+        if (active !== waitingForIdle) {
+          waitingForIdle = active;
+          emitProgress(true);
+        }
+        if (active) {
+          await new Promise((resolve) => setTimeout(resolve, 250));
           continue;
         }
         clipName = warmQueue.shift();
@@ -412,7 +445,7 @@ function progressPayload() {
   return {
     running: workersRunning > 0 && pending > 0,
     // urgent jobs (opened clips, cache resets) run through a pause, so it only shows once they are done
-    paused: pausedUntil > Date.now() && urgent.length === 0 && inFlight.size === 0,
+    paused: (pausedUntil > Date.now() || waitingForIdle) && urgent.length === 0 && inFlight.size === 0,
     pending,
     total: scanTotal,
     done: scanDone,

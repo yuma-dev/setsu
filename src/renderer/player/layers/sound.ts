@@ -3,6 +3,7 @@ import { fileUrl } from "./meta";
 import { playSeconds, soundAt, soundEnd } from "./model";
 import { baseRate } from "./speed";
 import { getLayers } from "./store";
+import { onLayerFrame } from "./frameLoop";
 
 /** plays sound layers along with the video. the clip's speed and speed layers change their tempo
  * like the clip audio, except speed layers set to leave sounds alone; main/layer-export.js plans them
@@ -28,7 +29,6 @@ function envelope(l: SoundLayer, at: number, len: number): number {
 
 export function installSoundLayers(): () => void {
   const voices = new Map<string, Voice>();
-  let raf = 0;
 
   const drop = (id: string) => {
     const v = voices.get(id);
@@ -54,8 +54,7 @@ export function installSoundLayers(): () => void {
     return v;
   };
 
-  const loop = () => {
-    raf = requestAnimationFrame(loop);
+  const tick = () => {
     const video = document.getElementById("video-player") as HTMLVideoElement | null;
     const { clip, items } = getLayers();
     const sounds = clip && video ? (items.filter((l) => l.kind === "sound" && l.file) as SoundLayer[]) : [];
@@ -96,9 +95,9 @@ export function installSoundLayers(): () => void {
     }
   };
 
-  raf = requestAnimationFrame(loop);
+  const stop = onLayerFrame(tick);
   return () => {
-    cancelAnimationFrame(raf);
+    stop();
     for (const id of [...voices.keys()]) drop(id);
   };
 }

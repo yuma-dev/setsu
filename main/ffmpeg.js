@@ -20,6 +20,8 @@ const {
   mixSounds
 } = require('./layer-export');
 const { ffmpegPath, ffprobePath } = require('./ffmpeg-binaries');
+// header reads for getClipInfo, shared with the player's frame engine
+const mp4 = require('../player-legacy/mp4');
 const logger = require('../utils/logger');
 const telemetry = require('./telemetry');
 const { logActivity } = require('../utils/activity-tracker');
@@ -263,7 +265,64 @@ function verifyClipboardWrite(filePath) {
   fs.stat(filePath).then((stats) => report(stats.size), () => report(undefined));
 }
 
-function initFFmpeg() {
+// whether ffmpeg runs and whether nvenc works only change with the ffmpeg build or the gpu driver,
+// and finding out was -version, -encoders and a test encode on every launch (and the encode again
+// every heartbeat). kept in userData under that key; a failed nvenc probe is never kept
+const CAPS_FILE = 'ffmpeg-caps.json';
+let capsKeyPromise = null;
+
+function capsKey() {
+  capsKeyPromise ??= (async () => {
+    const st = await fs.stat(ffmpegPath);
+    let gpu = '';
+    try {
+      const { app } = require('electron');
+      const info = await app.getGPUInfo('basic');
+      gpu = (info?.gpuDevice || []).map((d) => `${d.vendorId}:${d.deviceId}:${d.driverVersion}`).join('|');
+    } catch (_) { /* no gpu info, the binary alone keys it */ }
+    return `${st.size}:${Math.round(st.mtimeMs)}:${gpu}`;
+  })();
+  return capsKeyPromise;
+}
+
+function capsFile() {
+  const { app } = require('electron');
+  return path.join(app.getPath('userData'), CAPS_FILE);
+}
+
+async function readCaps(key) {
+  try {
+    const saved = JSON.parse(await fs.readFile(capsFile(), 'utf8'));
+    return saved && saved.key === key && saved.nvenc ? saved : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function initFFmpeg() {
+  const key = await capsKey().catch(() => null);
+  const saved = key ? await readCaps(key) : null;
+  if (saved) {
+    nvencStatusCache = { ...saved.nvenc, checkedAt: Date.now() };
+    logger.info(`[ffmpeg] ${saved.version} (cached), NVENC ${saved.nvenc.available ? 'available' : 'unavailable'}`);
+    return saved.version;
+  }
+  const stdout = await probeFFmpeg();
+  try {
+    const status = await getNvencStatus({ forceRefresh: true });
+    logger.info(`[ffmpeg] NVENC status on startup: ${status.available ? 'available' : 'unavailable'} (${status.reason})`);
+    if (key && status.keep) {
+      const version = String(stdout).split(/\r?\n/)[0].trim();
+      const { available, mode, reason } = status;
+      await fs.writeFile(capsFile(), JSON.stringify({ key, version, nvenc: { available, mode, reason, keep: true } })).catch(() => undefined);
+    }
+  } catch (statusError) {
+    logger.warn(`[ffmpeg] Failed to probe NVENC status on startup: ${statusError?.message || statusError}`);
+  }
+  return stdout;
+}
+
+function probeFFmpeg() {
   return new Promise((resolve, reject) => {
     execFile(ffmpegPath, ['-version'], (error, stdout, stderr) => {
       if (error) {
@@ -278,13 +337,6 @@ function initFFmpeg() {
         reject(error);
       } else {
         logger.info('FFmpeg version:', stdout);
-        getNvencStatus({ forceRefresh: true })
-          .then((status) => {
-            logger.info(`[ffmpeg] NVENC status on startup: ${status.available ? 'available' : 'unavailable'} (${status.reason})`);
-          })
-          .catch((statusError) => {
-            logger.warn(`[ffmpeg] Failed to probe NVENC status on startup: ${statusError?.message || statusError}`);
-          });
         resolve(stdout);
       }
     });
@@ -362,7 +414,8 @@ async function getNvencStatus(options = {}) {
   if (
     !forceRefresh &&
     nvencStatusCache &&
-    (now - nvencStatusCache.checkedAt) < NVENC_STATUS_TTL_MS
+    // a definite answer holds for the session, a failed probe is retried after the ttl
+    (nvencStatusCache.keep || (now - nvencStatusCache.checkedAt) < NVENC_STATUS_TTL_MS)
   ) {
     return nvencStatusCache;
   }
@@ -376,6 +429,7 @@ async function getNvencStatus(options = {}) {
         available: false,
         mode: 'software',
         reason: 'Bundled FFmpeg does not include h264_nvenc.',
+        keep: true,
         checkedAt: now
       };
       return nvencStatusCache;
@@ -397,6 +451,7 @@ async function getNvencStatus(options = {}) {
       available: true,
       mode: 'nvenc',
       reason: 'NVENC probe succeeded.',
+      keep: true,
       checkedAt: now
     };
     return nvencStatusCache;
@@ -2154,6 +2209,73 @@ function buildAudioTracksFromStreams(streams) {
   });
 }
 
+/** the old probe for whatever probeMp4 declines: one ffprobe, fluent as the last resort */
+async function ffprobeClipInfo(clipName, clipPath) {
+  let info;
+  let probeStdout = '';
+  try {
+    // one direct ffprobe replaces the old two-spawn path (fluent probe + separate
+    // tag probe), saving ~120ms process cost per cold clip
+    const { stdout } = await execFileAsync(ffprobePath, [
+      '-v', 'error',
+      '-print_format', 'json',
+      '-show_format',
+      '-show_streams',
+      clipPath
+    ]);
+    probeStdout = stdout || '';
+    const parsed = JSON.parse(probeStdout || '{}');
+    const streams = Array.isArray(parsed.streams) ? parsed.streams : [];
+    info = {
+      format: {
+        filename: clipPath,
+        duration: Number(parsed.format && parsed.format.duration) || 0
+      },
+      streams,
+      audioTracks: buildAudioTracksFromStreams(streams),
+      fps: probeVideoFps(streams)
+    };
+  } catch (directErr) {
+    // fluent probe's tags are sometimes filtered, but a generic name beats failing the open
+    logger.warn(`[ffmpeg] direct ffprobe failed for ${clipName}, falling back to fluent probe: ${directErr?.error?.message || directErr.message || directErr}`);
+    // second probe spawn on the open path; malformed JSON looks identical to a failed spawn
+    telemetry.event('clip_probe_fallback', {
+      kind: telemetry.KIND.DEGRADED,
+      severity: telemetry.SEVERITY.INFO,
+      context: {
+        ...execErrorCodes(directErr),
+        stdout_bytes: Buffer.byteLength(probeStdout || directErr?.stdout || '', 'utf8')
+      },
+      coalesceMs: PROBE_FALLBACK_COALESCE_MS
+    });
+    info = await new Promise((resolve, reject) => {
+      ffmpeg.ffprobe(clipPath, (err, res) => (err ? reject(err) : resolve(res)));
+    });
+    info.audioTracks = buildAudioTracksFromStreams(info.streams);
+    info.fps = probeVideoFps(info.streams);
+  }
+  logger.info(`[ffmpeg] ffprobe successful for ${clipName} - duration: ${info.format.duration}, audioTracks: ${info.audioTracks.length} (${info.audioTracks.map((t) => t.name).join(' | ')})`);
+  return info;
+}
+
+/** getClipInfo from the moov box, null when mp4.probe declines the file */
+async function probeMp4(clipPath) {
+  if (!['.mp4', '.m4v', '.mov'].includes(path.extname(clipPath).toLowerCase())) return null;
+  let probed = null;
+  try {
+    probed = await mp4.probe(clipPath);
+  } catch (_) {
+    return null;
+  }
+  if (!probed) return null;
+  return {
+    format: { filename: clipPath, duration: probed.duration },
+    streams: probed.streams,
+    audioTracks: buildAudioTracksFromStreams(probed.streams),
+    fps: probeVideoFps(probed.streams)
+  };
+}
+
 // bump when audioTracks parsing changes so cached entries recompute.
 // v3 added per-track startTime + needsReencode (elst detection)
 const AUDIO_TRACKS_CACHE_VERSION = 3;
@@ -2229,51 +2351,13 @@ async function getClipInfoUncached(clipName, getSettings, thumbnailsModule) {
       };
     }
 
-    logger.info(`[ffmpeg] No (complete) cached metadata, running ffprobe for: ${clipName}`);
-    // one direct ffprobe replaces the old two-spawn path (fluent probe + separate
-    // tag probe), saving ~120ms process cost per cold clip
-    let info;
-    let probeStdout = '';
-    try {
-      const { stdout } = await execFileAsync(ffprobePath, [
-        '-v', 'error',
-        '-print_format', 'json',
-        '-show_format',
-        '-show_streams',
-        clipPath
-      ]);
-      probeStdout = stdout || '';
-      const parsed = JSON.parse(probeStdout || '{}');
-      const streams = Array.isArray(parsed.streams) ? parsed.streams : [];
-      info = {
-        format: {
-          filename: clipPath,
-          duration: Number(parsed.format && parsed.format.duration) || 0
-        },
-        streams,
-        audioTracks: buildAudioTracksFromStreams(streams),
-        fps: probeVideoFps(streams)
-      };
-    } catch (directErr) {
-      // fluent probe's tags are sometimes filtered, but a generic name beats failing the open
-      logger.warn(`[ffmpeg] direct ffprobe failed for ${clipName}, falling back to fluent probe: ${directErr?.error?.message || directErr.message || directErr}`);
-      // second probe spawn on the open path; malformed JSON looks identical to a failed spawn
-      telemetry.event('clip_probe_fallback', {
-        kind: telemetry.KIND.DEGRADED,
-        severity: telemetry.SEVERITY.INFO,
-        context: {
-          ...execErrorCodes(directErr),
-          stdout_bytes: Buffer.byteLength(probeStdout || directErr?.stdout || '', 'utf8')
-        },
-        coalesceMs: PROBE_FALLBACK_COALESCE_MS
-      });
-      info = await new Promise((resolve, reject) => {
-        ffmpeg.ffprobe(clipPath, (err, res) => (err ? reject(err) : resolve(res)));
-      });
-      info.audioTracks = buildAudioTracksFromStreams(info.streams);
-      info.fps = probeVideoFps(info.streams);
+    let info = await probeMp4(clipPath);
+    if (info) {
+      logger.info(`[ffmpeg] read ${clipName} from its moov - duration: ${info.format.duration}, audioTracks: ${info.audioTracks.length} (${info.audioTracks.map((t) => t.name).join(' | ')})`);
+    } else {
+      logger.info(`[ffmpeg] No (complete) cached metadata, running ffprobe for: ${clipName}`);
+      info = await ffprobeClipInfo(clipName, clipPath);
     }
-    logger.info(`[ffmpeg] ffprobe successful for ${clipName} - duration: ${info.format.duration}, audioTracks: ${info.audioTracks.length} (${info.audioTracks.map((t) => t.name).join(' | ')})`);
     const existingMetadata = await thumbnailsModule.getThumbnailMetadata(thumbnailPath) || {};
     await thumbnailsModule.saveThumbnailMetadata(thumbnailPath, {
       ...existingMetadata,

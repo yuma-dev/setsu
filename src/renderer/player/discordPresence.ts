@@ -400,7 +400,7 @@ export function initDiscordPresence(): void {
     })
     .catch(() => {});
 
-  // main caches the folder walk; the size is only a fact, a slow refresh is plenty
+  // main answers from the last scan; the size is only a fact, a slow refresh is plenty
   setTimeout(fetchFolderSize, 10_000);
   setInterval(fetchFolderSize, 10 * 60_000);
 

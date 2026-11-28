@@ -53,7 +53,7 @@ function AnalysisPill() {
   const tip = !running
     ? "Every clip has its waveform and level"
     : a.paused
-      ? "Waits while a clip plays or an export runs"
+      ? "Runs while the PC is idle, and waits while a clip plays or an export runs"
       : `${a.pending.toLocaleString()} clips to go${a.etaSeconds != null ? `, about ${fmtEta(a.etaSeconds)}` : ""}`;
 
   return (
@@ -62,7 +62,7 @@ function AnalysisPill() {
       data-rail-tip={tip}
       className={`rail-update rail-update--analysis${running ? "" : " rail-update--analysis-done"}`}
       onClick={() => nav.openSettings("audio")}
-      style={running ? ({ "--rail-update-pct": `${pct}%` } as CSSProperties) : undefined}
+      style={running ? ({ "--rail-update-frac": String(pct / 100) } as CSSProperties) : undefined}
     >
       <span className="r-ico">{running ? <AudioLines size={15} /> : <Check size={15} />}</span>
       <span className="rail-label">{label}</span>

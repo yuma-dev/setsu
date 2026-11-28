@@ -104,7 +104,7 @@ class AudioTracksManager {
   /**
    * preloadedAudioEls (warmed on hover) are reused so _waitForReady returns instantly; caller
    * transfers ownership, dispose() tears them down.
-   * @param {Array<{ordinal, streamIndex, path, name, channels}>} trackMetas
+   * @param {Array<{ordinal, streamIndex, path, src, name, channels}>} trackMetas
    * @param {{tracks: Object}} persistedState
    * @param {Object} globalPrefs
    * @param {Map<number, HTMLAudioElement>} [preloadedAudioEls]
@@ -136,7 +136,8 @@ class AudioTracksManager {
       } else {
         audioEl = document.createElement('audio');
         audioEl.preload = 'auto';
-        audioEl.src = `file://${meta.path.replace(/\\/g, '/')}`;
+        // a MediaSource url from mse-audio.js, or an extracted file
+        audioEl.src = meta.src || `file://${meta.path.replace(/\\/g, '/')}`;
         audioEl.style.display = 'none';
         // intrinsic volume stays 1, gain comes from the GainNode
         audioEl.volume = 1;

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-const POLL_MS = 5 * 60 * 1000; // 5 min: main caches for 4 min, so most polls are cheap
+const POLL_MS = 5 * 60 * 1000; // main adds up the last scan, a poll walks nothing
 
 /** Format a byte count as a compact human string, e.g. "12.4 GB". */
 export function formatBytes(bytes: number): string {
@@ -12,7 +12,7 @@ export function formatBytes(bytes: number): string {
 }
 
 /** disk footprint of the clip folder, null until first fetch
- * lazy: deferred to idle so it doesn't compete with startup; main process caches the walk so it's nearly free */
+ * lazy: deferred to idle so it doesn't compete with startup; main adds up sizes it already has, so it is nearly free */
 export function useClipsFolderSize(): number | null {
   const [bytes, setBytes] = useState<number | null>(null);
 

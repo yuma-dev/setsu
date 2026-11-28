@@ -5,6 +5,7 @@
 const os = require('os');
 const { execFile } = require('child_process');
 const fsp = require('fs').promises;
+const path = require('path');
 
 // Win32_LogicalDisk DriveType; 3 (fixed) is split system/other via %SystemDrive%.
 const DRIVE_TYPES = { 2: 'removable', 3: 'fixed', 4: 'network', 5: 'removable' };
@@ -24,40 +25,86 @@ function windowsMarketingVersion(release) {
   return `${build >= 22000 ? '11' : '10'} ${build}`;
 }
 
+// each powershell query is ~0.5 s of cpu on every launch for answers that only change with a new
+// driver or drive, so they're kept in userData. the gpu one is keyed on 'basic' info's device ids
+// and driver versions, which change exactly when the answer can
+const CACHE_FILE = 'telemetry-machine.json';
+const DRIVE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+async function readCache(dir) {
+  if (!dir) return {};
+  try {
+    const parsed = JSON.parse(await fsp.readFile(path.join(dir, CACHE_FILE), 'utf8'));
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+async function writeCache(dir, cache) {
+  if (!dir) return;
+  await fsp.writeFile(path.join(dir, CACHE_FILE), JSON.stringify(cache)).catch(() => undefined);
+}
+
 // getGPUInfo('complete') blocks the browser process (~2.1s stall, freezes every window); 'basic' +
 // a PowerShell query avoids that.
-async function collectGpu(app) {
+async function collectGpu(app, cache) {
   const out = {};
+  let key = null;
+  let device = null;
   try {
     const info = await app.getGPUInfo('basic');
-    const device = Array.isArray(info?.gpuDevice) ? info.gpuDevice.find((d) => d.active) || info.gpuDevice[0] : null;
+    const devices = Array.isArray(info?.gpuDevice) ? info.gpuDevice : [];
+    device = devices.find((d) => d.active) || devices[0] || null;
     if (device) out.gpu_vendor = GPU_VENDORS[device.vendorId] || 'other';
+    if (devices.length) key = devices.map((d) => `${d.vendorId}:${d.deviceId}:${d.driverVersion}`).join('|');
   } catch {
     /* GPU info is best effort */
   }
   if (process.platform === 'win32') {
-    const controller = await queryVideoController();
+    let controller = key && cache.gpu?.key === key ? cache.gpu.controller : undefined;
+    if (controller === undefined) {
+      controller = pickController(await queryVideoControllers(), device);
+      // a failed query is retried next launch
+      if (controller && key) cache.gpu = { key, controller };
+    }
     if (controller?.Name) out.gpu_model = String(controller.Name);
     if (controller?.DriverVersion) out.gpu_driver = String(controller.DriverVersion);
   }
   return out;
 }
 
-function queryVideoController() {
+const hex4 = (n) => Number(n).toString(16).toUpperCase().padStart(4, '0');
+
+// the controller electron's gpu is, by pci ids. the first one was often a parsec or other virtual
+// adapter, or the igpu, next to gpu_vendor=nvidia
+function pickController(list, device) {
+  if (!list.length) return null;
+  if (device) {
+    const ids = `VEN_${hex4(device.vendorId)}&DEV_${hex4(device.deviceId)}`;
+    const match = list.find((c) => String(c?.PNPDeviceID || '').toUpperCase().includes(ids));
+    if (match) return { Name: match.Name, DriverVersion: match.DriverVersion };
+  }
+  const real = list.find((c) => String(c?.PNPDeviceID || '').toUpperCase().startsWith('PCI\\')) || list[0];
+  return { Name: real.Name, DriverVersion: real.DriverVersion };
+}
+
+function queryVideoControllers() {
   return new Promise((resolve) => {
     execFile(
       'powershell.exe',
       [
         '-NoProfile', '-NonInteractive', '-Command',
-        'Get-CimInstance Win32_VideoController | Select-Object -First 1 Name, DriverVersion | ConvertTo-Json -Compress'
+        'Get-CimInstance Win32_VideoController | Select-Object Name, DriverVersion, PNPDeviceID | ConvertTo-Json -Compress'
       ],
       { windowsHide: true, timeout: 10000 },
       (error, stdout) => {
-        if (error) return resolve(null);
+        if (error) return resolve([]);
         try {
-          resolve(JSON.parse(String(stdout).trim()));
+          const parsed = JSON.parse(String(stdout).trim());
+          resolve((Array.isArray(parsed) ? parsed : [parsed]).filter(Boolean));
         } catch {
-          resolve(null);
+          resolve([]);
         }
       }
     );
@@ -114,7 +161,7 @@ function queryDriveType(letter) {
   });
 }
 
-async function collectDisk(clipLocation) {
+async function collectDisk(clipLocation, cache) {
   const out = {};
   if (!clipLocation || typeof clipLocation !== 'string') return out;
 
@@ -135,7 +182,13 @@ async function collectDisk(clipLocation) {
 
   const letter = /^([A-Za-z]):/.exec(clipLocation)?.[1];
   if (letter && process.platform === 'win32') {
-    const type = await queryDriveType(letter);
+    const id = letter.toUpperCase();
+    const known = cache.drives?.[id];
+    let type = known && Date.now() - known.at < DRIVE_TTL_MS ? known.type : undefined;
+    if (type === undefined) {
+      type = await queryDriveType(letter);
+      if (type != null) cache.drives = { ...(cache.drives || {}), [id]: { type, at: Date.now() } };
+    }
     const mapped = DRIVE_TYPES[type];
     if (mapped === 'network' || mapped === 'removable') out.disk_volume = mapped;
     else if (mapped === 'fixed') out.disk_volume = cheap === 'system' ? 'system' : 'other';
@@ -171,9 +224,18 @@ async function collect({ app, screen, clipLocation }) {
     /* ICU unavailable */
   }
 
-  Object.assign(profile, await collectGpu(app));
+  let dir = null;
+  try {
+    dir = app.getPath('userData');
+  } catch {
+    /* no cache then */
+  }
+  const cache = await readCache(dir);
+  const before = JSON.stringify(cache);
+  Object.assign(profile, await collectGpu(app, cache));
   if (screen) Object.assign(profile, collectDisplays(screen));
-  Object.assign(profile, await collectDisk(clipLocation));
+  Object.assign(profile, await collectDisk(clipLocation, cache));
+  if (JSON.stringify(cache) !== before) await writeCache(dir, cache);
 
   for (const key of Object.keys(profile)) {
     if (profile[key] === undefined) delete profile[key];

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { BlurLayer, Layer, ZoomLayer } from "../../../types/clips";
 import { ZOOM_MAX, ZOOM_MIN, clamp, keyAt, viewPatch, zoomAt, zoomView } from "./model";
 import { getLayers, select, update, useLayers } from "./store";
+import { onLayerFrame } from "./frameLoop";
 
 // zoom and blur, the layers that change the video itself. both live in source pixels: a blur box
 // zooms with the frame always, text and media on top only when the zoom takes them along
@@ -17,7 +18,6 @@ export const PIXEL_BLOCK = 0.05;
  * matches the export's crop. the fx box over the video (blur boxes) gets the same transform. while a
  * zoom layer is selected the frame stays whole so its box can be placed */
 export function installZoom(): () => void {
-  let raf = 0;
   let was = false;
   const clear = (v: HTMLVideoElement | null) => {
     if (!was) return;
@@ -31,8 +31,7 @@ export function installZoom(): () => void {
     const fx = document.querySelector<HTMLElement>(".pl-fx");
     if (fx) fx.style.transform = "";
   };
-  const loop = () => {
-    raf = requestAnimationFrame(loop);
+  const tick = () => {
     const v = video();
     const { clip, items, sel } = getLayers();
     const editing = items.find((l) => l.id === sel)?.kind === "zoom";
@@ -62,9 +61,9 @@ export function installZoom(): () => void {
     const fx = document.querySelector<HTMLElement>(".pl-fx");
     if (fx) fx.style.transform = `translate(${-ox * 100}%, ${-oy * 100}%) scale(${z})`;
   };
-  raf = requestAnimationFrame(loop);
+  const stop = onLayerFrame(tick);
   return () => {
-    cancelAnimationFrame(raf);
+    stop();
     was = true;
     clear(video());
   };

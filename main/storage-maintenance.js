@@ -61,4 +61,46 @@ async function run() {
   }
 }
 
-module.exports = { run };
+// per-track audio extracted for the player, which now streams most clips straight from the mp4
+// (player-legacy/mse-audio.js). v1 and v2 went with the v3 layout; a v3 folder stays only for a
+// clip that still exists and that the player can't stream. a clip whose probe isn't cached keeps
+// its folder, and anything removed by mistake is extracted again on open
+async function pruneAudioTracks({ clipLocation, clipNames }) {
+  if (!clipLocation || !Array.isArray(clipNames)) return;
+  const mseAudio = require('../player-legacy/mse-audio');
+  const thumbnails = require('./thumbnails');
+  const meta = path.join(clipLocation, '.clip_metadata');
+  let removed = 0;
+  for (const legacy of ['audio_tracks', 'audio_tracks_v2']) {
+    try {
+      await fs.access(path.join(meta, legacy));
+      await fs.rm(path.join(meta, legacy), { recursive: true, force: true });
+      removed++;
+    } catch (_) { /* not there */ }
+  }
+  const v3 = path.join(meta, 'audio_tracks_v3');
+  let dirs;
+  try {
+    dirs = await fs.readdir(v3);
+  } catch (_) {
+    dirs = [];
+  }
+  const bySafeName = new Map(clipNames.map((name) => [name.replace(/[\\/]/g, '--'), name]));
+  for (const dir of dirs) {
+    const clipName = bySafeName.get(dir);
+    let drop = !clipName;
+    if (clipName) {
+      const clipPath = path.join(clipLocation, clipName);
+      const info = await thumbnails.getThumbnailMetadata(thumbnails.generateThumbnailPath(clipPath));
+      drop = Boolean(info && mseAudio.canStream(clipPath, info.audioTracks, info.duration));
+    }
+    if (!drop) continue;
+    try {
+      await fs.rm(path.join(v3, dir), { recursive: true, force: true });
+      removed++;
+    } catch (_) { /* in use or gone, next launch */ }
+  }
+  if (removed > 0) logger.info(`Storage maintenance: removed ${removed} extracted audio folder(s) the player no longer reads`);
+}
+
+module.exports = { run, pruneAudioTracks };

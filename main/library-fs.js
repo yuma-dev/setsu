@@ -61,7 +61,8 @@ function normalizeGame(raw) {
  * icons/ are skipped
  * @returns {Promise<{ files: {name: string, mtimeMs: number}[], unreadable: {errno: string, depth: number}[], dropped: {count: number, errno?: string} }>}
  */
-async function walkClips(dir, baseDir = dir) {
+/** stat: false lists names only, for callers that just want to know which clips exist */
+async function walkClips(dir, baseDir = dir, { stat = true } = {}) {
   const unreadable = [];
   const dropped = { count: 0, errno: undefined };
   const walk = async (current, depth) => {
@@ -84,6 +85,10 @@ async function walkClips(dir, baseDir = dir) {
       }
     }
     const subtrees = Promise.all(dirs.map((name) => walk(path.join(current, name), depth + 1)));
+    if (!stat) {
+      const names = files.map((name) => ({ name: path.relative(baseDir, path.join(current, name)).replace(/\\/g, '/') }));
+      return [...names, ...(await subtrees).flat()];
+    }
     // bounded: an unbounded fan-out queued thousands of stats at once and starved other file ops
     const stats = await mapLimit(files, STAT_CONCURRENCY, async (name) => {
       const fullPath = path.join(current, name);
@@ -91,7 +96,8 @@ async function walkClips(dir, baseDir = dir) {
         const st = await fs.stat(fullPath);
         // whole ms like the Date the old walk returned; the renderer compares createdAt against
         // its snapshot, and a fraction would make every card look changed
-        return { name: path.relative(baseDir, fullPath).replace(/\\/g, '/'), mtimeMs: Math.round(st.mtimeMs) };
+        // statMs is the unrounded one, for sidecars that compare against a stat (audio analysis)
+        return { name: path.relative(baseDir, fullPath).replace(/\\/g, '/'), mtimeMs: Math.round(st.mtimeMs), statMs: st.mtimeMs, birthMs: st.birthtimeMs, size: st.size };
       } catch (error) {
         // tallied, not reported per file: one bad drive drops thousands
         dropped.count += 1;
@@ -164,6 +170,10 @@ async function scanLibrary({ clipLocation, thumbnailCacheDir }) {
 
   return {
     clips,
+    // the folder size readout adds these up instead of statting every file again
+    clipBytes: files.reduce((n, f) => n + (f.size || 0), 0),
+    // [name, mtimeMs, size, birthtimeMs] per clip, so later passes over the library skip their own stat
+    stats: files.map((f) => [f.name, f.statMs, f.size, f.birthMs]),
     scanMs,
     totalMs: Date.now() - startedAt,
     problems: { unreadable: walked.unreadable, dropped: walked.dropped, metadataDirErrno, readErrors }
@@ -205,12 +215,27 @@ async function dirSize(dir) {
  * renderer keeps what it shows instead of saving [] over it later
  * @param {{ metadataFolder: string, names: string[] }} args
  */
+/** lowercased names in a folder, or null when it can't be listed (callers then just try each file) */
+async function listing(dir) {
+  try {
+    return new Set((await fs.readdir(dir)).map((f) => f.toLowerCase()));
+  } catch (_) {
+    return null;
+  }
+}
+
 async function readTags({ metadataFolder, names }) {
   const byName = {};
   const unreadable = { count: 0, errno: undefined };
   // unparseable files: they come back as [] like before, the caller reports the loss
   const corrupt = [];
+  // one listing instead of a failed open per untagged clip (most of them: 338 of 2,285 here)
+  const present = await listing(metadataFolder);
   await mapLimit(names, 32, async (clipName) => {
+    if (present && !present.has(`${metadataSafeName(clipName)}.tags`.toLowerCase())) {
+      byName[clipName] = [];
+      return;
+    }
     let data;
     try {
       data = await readFileRetry(path.join(metadataFolder, `${metadataSafeName(clipName)}.tags`));
@@ -239,7 +264,9 @@ async function readTags({ metadataFolder, names }) {
 async function libraryGames({ clipLocation, metadataFolder, names }) {
   const games = new Map();
   const byClip = {};
+  const present = await listing(metadataFolder);
   await mapLimit(names, GAMEINFO_CONCURRENCY, async (clipName) => {
+    if (present && !present.has(`${metadataSafeName(clipName)}.gameinfo`.toLowerCase())) return;
     let info;
     try {
       info = JSON.parse(await readFileRetry(path.join(metadataFolder, `${metadataSafeName(clipName)}.gameinfo`)));
@@ -272,9 +299,18 @@ async function libraryGames({ clipLocation, metadataFolder, names }) {
   return { games: list, byClip };
 }
 
-/** which of these files exist */
+/** which of these files exist: one listing per folder (all thumbnails share one), access as fallback */
 async function existing({ paths }) {
-  return mapLimit(paths, METADATA_READ_CONCURRENCY, (p) => fs.access(p).then(() => true, () => false));
+  const dirs = new Map();
+  for (const p of paths) {
+    const dir = path.dirname(p);
+    if (!dirs.has(dir)) dirs.set(dir, listing(dir));
+  }
+  return mapLimit(paths, METADATA_READ_CONCURRENCY, async (p) => {
+    const present = await dirs.get(path.dirname(p));
+    if (present) return present.has(path.basename(p).toLowerCase());
+    return fs.access(p).then(() => true, () => false);
+  });
 }
 
 module.exports = {
@@ -292,6 +328,7 @@ module.exports = {
   // what the worker may be asked to run
   jobs: {
     walkClips: ({ dir, baseDir }) => walkClips(dir, baseDir || dir),
+    listClips: ({ dir }) => walkClips(dir, dir, { stat: false }),
     scanLibrary,
     dirSize: ({ dir }) => dirSize(dir),
     readTags,
