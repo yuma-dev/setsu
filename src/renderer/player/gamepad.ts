@@ -321,6 +321,7 @@ function stopPolling(): void {
 }
 
 function onConnected(pad: Gamepad): void {
+  if (connectedPads.has(pad.index)) return;
   connectedPads.add(pad.index);
   lastButtons.set(pad.index, []);
   lastSticks.set(pad.index, { x: 0, y: 0 });
@@ -383,12 +384,43 @@ export function initGamepad(dependencies: GamepadDeps): void {
     })
     .catch(() => {});
 
-  window.addEventListener("gamepadconnected", (e) => onConnected((e as GamepadEvent).gamepad));
-  window.addEventListener("gamepaddisconnected", (e) => onDisconnected((e as GamepadEvent).gamepad));
+  // listen only while focused: any gamepad listener or getGamepads() keeps Chromium's browser-side
+  // poller running at 60 Hz, ~9% of a core with an xbox pad on, through whole game sessions.
+  // unfocused pages get no gamepad input anyway
+  window.addEventListener("focus", attachPads);
+  window.addEventListener("blur", detachPads);
+  if (document.hasFocus()) attachPads();
+}
 
-  // pads connected before this ran (Chromium only reports them after input; a reload mid-session
-  // sees them immediately)
+let attached = false;
+const onConnectedEvent = (e: Event) => onConnected((e as GamepadEvent).gamepad);
+const onDisconnectedEvent = (e: Event) => onDisconnected((e as GamepadEvent).gamepad);
+
+function attachPads(): void {
+  if (attached) return;
+  attached = true;
+  window.addEventListener("gamepadconnected", onConnectedEvent);
+  window.addEventListener("gamepaddisconnected", onDisconnectedEvent);
+
+  // pads already known to Chromium show up here at once (on refocus too, no new press needed).
+  // a fresh launch only reports a pad after its first input
+  const present = new Set<number>();
   for (const pad of navigator.getGamepads()) {
-    if (pad) onConnected(pad);
+    if (!pad) continue;
+    present.add(pad.index);
+    onConnected(pad);
   }
+  // unplugged while we weren't listening
+  for (const index of [...connectedPads]) {
+    if (!present.has(index)) onDisconnected({ index } as Gamepad);
+  }
+  startPolling();
+}
+
+function detachPads(): void {
+  if (!attached) return;
+  attached = false;
+  window.removeEventListener("gamepadconnected", onConnectedEvent);
+  window.removeEventListener("gamepaddisconnected", onDisconnectedEvent);
+  stopPolling();
 }
