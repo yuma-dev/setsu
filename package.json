@@ -126,7 +126,7 @@
     "acorn": "^8.15.0",
     "acorn-walk": "^8.3.4",
     "concurrently": "^10.0.3",
-    "electron": "^31.1.0",
+    "electron": "^45.5.0",
     "electron-builder": "^24.13.3",
     "electron-reload": "^2.0.0-alpha.1",
     "electron-reloader": "^1.2.3",
