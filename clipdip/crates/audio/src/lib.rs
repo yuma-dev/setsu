@@ -27,6 +27,7 @@ use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, PROPERTYKEY};
 // Multimedia/KernelStreaming features just for these
 const WAVE_FORMAT_IEEE_FLOAT: u16 = 0x0003;
 const WAVE_FORMAT_EXTENSIBLE: u16 = 0xFFFE;
+const POLL_MS: u64 = 20;
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
     COINIT_MULTITHREADED,
@@ -232,7 +233,7 @@ fn run_capture(
     let client: IAudioClient =
         unsafe { device.Activate(CLSCTX_ALL, None) }.context("IMMDevice::Activate")?;
 
-    // polled per-buffer so mid-clip slider changes land within ~10ms; mic volume
+    // read once per wakeup so mid-clip slider changes land within ~20ms; mic volume
     // is already applied by the driver so we don't touch it here
     let endpoint_volume: Option<IAudioEndpointVolume> = match kind {
         AudioKind::SystemLoopback => unsafe { device.Activate(CLSCTX_ALL, None) }.ok(),
@@ -301,6 +302,7 @@ fn run_capture(
 
     while !stop.load(Ordering::Relaxed) {
         let mut next = unsafe { capture.GetNextPacketSize() }.context("GetNextPacketSize")?;
+        let gain = if next != 0 { current_gain(endpoint_volume.as_ref()) } else { 1.0 };
         while next != 0 {
             let mut data_ptr: *mut u8 = std::ptr::null_mut();
             let mut num_frames: u32 = 0;
@@ -320,7 +322,6 @@ fn run_capture(
 
             if num_frames > 0 {
                 let byte_count = (num_frames * frame_bytes) as usize;
-                let gain = current_gain(endpoint_volume.as_ref());
                 let bytes: Arc<[u8]> = if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0
                     || data_ptr.is_null()
                     || gain == 0.0
@@ -357,8 +358,10 @@ fn run_capture(
             next = unsafe { capture.GetNextPacketSize() }.context("GetNextPacketSize")?;
         }
 
-        // WASAPI period ~10ms; 5ms poll is responsive without burning CPU
-        std::thread::sleep(Duration::from_millis(5));
+        // the 200 ms buffer holds 10 device periods, so waking every 20 ms drains 2 at a time.
+        // pts come from the device clock, the read time never shows up in the clip. a 5 ms poll
+        // cost 4 times the wakeups
+        std::thread::sleep(Duration::from_millis(POLL_MS));
     }
 
     Ok(())

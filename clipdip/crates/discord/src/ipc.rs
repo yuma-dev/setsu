@@ -4,19 +4,20 @@
 //! `-9` and uses the first that connects.
 
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Write};
+use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::{anyhow, Result};
 use crossbeam_channel::{Receiver, Sender};
 use parking_lot::Mutex;
 use serde_json::Value;
 use tracing::debug;
-use windows::Win32::Foundation::HANDLE;
-use windows::Win32::System::Pipes::PeekNamedPipe;
+use windows::Win32::Foundation::{CloseHandle, ERROR_IO_PENDING, ERROR_MORE_DATA, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
+use windows::Win32::Storage::FileSystem::{ReadFile, WriteFile, FILE_FLAG_OVERLAPPED};
+use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
+use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 
 /// RPC opcodes (outer frame type, distinct from `cmd` inside a `FRAME` payload).
 pub const OP_HANDSHAKE: u32 = 0;
@@ -24,6 +25,10 @@ pub const OP_FRAME: u32 = 1;
 pub const OP_CLOSE: u32 = 2;
 pub const OP_PING: u32 = 3;
 pub const OP_PONG: u32 = 4;
+
+/// how often a parked read looks at the stop flag. Discord usually closes the pipe after our
+/// OP_CLOSE, which ends the read right away
+const STOP_CHECK_MS: u32 = 250;
 
 /// One decoded inbound message: opcode and parsed JSON body.
 pub type Frame = (u32, Value);
@@ -52,7 +57,15 @@ impl Connection {
     pub fn connect() -> Result<Self> {
         for i in 0..10 {
             let path = format!(r"\\.\pipe\discord-ipc-{i}");
-            match OpenOptions::new().read(true).write(true).open(&path) {
+            // overlapped, so the reader can park in ReadFile while another thread writes. on a
+            // synchronous handle the two serialize on the shared file object and deadlock.
+            // std's read/write can't drive an overlapped handle, both go through `Event` below
+            match OpenOptions::new()
+                .read(true)
+                .write(true)
+                .custom_flags(FILE_FLAG_OVERLAPPED.0)
+                .open(&path)
+            {
                 Ok(file) => {
                     let reader = file
                         .try_clone()
@@ -84,10 +97,8 @@ impl Connection {
         frame.extend_from_slice(&op.to_le_bytes());
         frame.extend_from_slice(&(data.len() as u32).to_le_bytes());
         frame.extend_from_slice(&data);
-        let mut f = self.writer.lock();
-        f.write_all(&frame)?;
-        f.flush()?;
-        Ok(())
+        let f = self.writer.lock();
+        write_all(&f, &frame)
     }
 
     /// RPC `FRAME` shape `{cmd, args, nonce}`; nonce lets the caller match the response.
@@ -104,33 +115,96 @@ impl Connection {
     }
 }
 
-/// Never blocks in `ReadFile`: since `try_clone` shares the file object with
-/// the writer, a blocking read would deadlock the request/response cycle.
-/// `PeekNamedPipe` polls for available bytes instead, sleeping between peeks.
-fn read_loop(mut reader: File, tx: Sender<Frame>, stop: Arc<AtomicBool>) {
-    let handle = HANDLE(reader.as_raw_handle() as _);
+/// manual-reset event for one OVERLAPPED, closed on drop
+struct Event(HANDLE);
+
+impl Event {
+    fn new() -> Result<Self> {
+        let h = unsafe { CreateEventW(None, true, false, None) }.map_err(|e| anyhow!("CreateEventW: {e}"))?;
+        Ok(Self(h))
+    }
+}
+
+impl Drop for Event {
+    fn drop(&mut self) {
+        // SAFETY: from CreateEventW, closed exactly once
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
+fn pipe_handle(f: &File) -> HANDLE {
+    HANDLE(f.as_raw_handle() as _)
+}
+
+fn write_all(file: &File, mut buf: &[u8]) -> Result<()> {
+    let h = pipe_handle(file);
+    let event = Event::new()?;
+    while !buf.is_empty() {
+        let mut ov = OVERLAPPED { hEvent: event.0, ..Default::default() };
+        // SAFETY: buf and ov outlive the write, GetOverlappedResult waits for it to finish
+        if let Err(e) = unsafe { WriteFile(h, Some(buf), None, Some(&mut ov)) } {
+            if e.code() != ERROR_IO_PENDING.to_hresult() {
+                return Err(anyhow!("pipe write: {e}"));
+            }
+        }
+        let mut n = 0u32;
+        unsafe { GetOverlappedResult(h, &ov, &mut n, true) }.map_err(|e| anyhow!("pipe write: {e}"))?;
+        if n == 0 {
+            return Err(anyhow!("pipe write: 0 bytes"));
+        }
+        buf = &buf[n as usize..];
+    }
+    Ok(())
+}
+
+/// Parks in an overlapped ReadFile until Discord sends something, waking only to check `stop`.
+/// The old loop peeked every 5 ms, 200 wakeups a second per connection for a pipe that is
+/// quiet nearly all the time.
+fn read_loop(reader: File, tx: Sender<Frame>, stop: Arc<AtomicBool>) {
+    let handle = pipe_handle(&reader);
+    let Ok(event) = Event::new() else { return };
+    let mut chunk = vec![0u8; 16 * 1024];
     let mut acc: Vec<u8> = Vec::new();
     loop {
-        // the connection was dropped: returning drops our handle, which closes the pipe
-        if stop.load(Ordering::Relaxed) {
+        let mut ov = OVERLAPPED { hEvent: event.0, ..Default::default() };
+        // SAFETY: chunk and ov stay put until the read completes or is cancelled and waited
+        // out below, nothing touches chunk before that
+        if let Err(e) = unsafe { ReadFile(handle, Some(&mut chunk), None, Some(&mut ov)) } {
+            let c = e.code();
+            if c != ERROR_IO_PENDING.to_hresult() && c != ERROR_MORE_DATA.to_hresult() {
+                break; // pipe closed or broken
+            }
+        }
+        let mut cancelled = false;
+        loop {
+            let w = unsafe { WaitForSingleObject(event.0, STOP_CHECK_MS) };
+            if w == WAIT_OBJECT_0 {
+                break;
+            }
+            if w != WAIT_TIMEOUT || stop.load(Ordering::Relaxed) {
+                cancelled = true;
+                break;
+            }
+        }
+        let mut n = 0u32;
+        if cancelled {
+            // the connection was dropped: wait out the cancel so chunk is free, then returning
+            // drops our handle, which closes the pipe
+            unsafe {
+                let _ = CancelIoEx(handle, Some(&ov));
+                let _ = GetOverlappedResult(handle, &ov, &mut n, true);
+            }
             break;
         }
-        let mut avail: u32 = 0;
-        // err means pipe closed/broken
-        if unsafe { PeekNamedPipe(handle, None, 0, None, Some(&mut avail), None) }.is_err() {
-            break;
+        if let Err(e) = unsafe { GetOverlappedResult(handle, &ov, &mut n, false) } {
+            // more data is a message-mode partial read, n bytes are still valid
+            if e.code() != ERROR_MORE_DATA.to_hresult() {
+                break;
+            }
         }
-        if avail == 0 {
-            std::thread::sleep(Duration::from_millis(5));
-            continue;
-        }
-        // data is ready, this read returns without parking
-        let mut chunk = vec![0u8; avail as usize];
-        match reader.read(&mut chunk) {
-            Ok(0) => break, // EOF
-            Ok(n) => acc.extend_from_slice(&chunk[..n]),
-            Err(_) => break,
-        }
+        acc.extend_from_slice(&chunk[..n as usize]);
         // drain every complete frame currently buffered
         loop {
             if acc.len() < 8 {
@@ -149,6 +223,9 @@ fn read_loop(mut reader: File, tx: Sender<Frame>, stop: Arc<AtomicBool>) {
             if tx.send((op, val)).is_err() {
                 return; // manager gone
             }
+        }
+        if stop.load(Ordering::Relaxed) {
+            break;
         }
     }
 }
@@ -170,5 +247,30 @@ mod tests {
             eprintln!("round {i}: READY after {:?}", t.elapsed());
             drop(conn);
         }
+    }
+
+    /// Needs Discord running. An idle connection should cost next to nothing: the reader parks
+    /// in ReadFile instead of peeking.
+    #[test]
+    #[ignore]
+    fn idle_connection_is_quiet() {
+        use windows::Win32::Foundation::FILETIME;
+        use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+        fn cpu_ms() -> f64 {
+            let (mut a, mut b, mut k, mut u) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+            unsafe { GetProcessTimes(GetCurrentProcess(), &mut a, &mut b, &mut k, &mut u) }.unwrap();
+            let t = |f: FILETIME| ((f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64) as f64 / 10_000.0;
+            t(k) + t(u)
+        }
+        let conn = Connection::connect().expect("Discord running");
+        crate::handshake(&conn, crate::CLIENT_ID).expect("handshake");
+        let c0 = cpu_ms();
+        std::thread::sleep(std::time::Duration::from_secs(15));
+        let spent = cpu_ms() - c0;
+        eprintln!("idle 15 s: {spent:.1} ms cpu");
+        // a ping round trip still works on the parked reader
+        conn.send(OP_PING, &serde_json::json!({ "n": 1 })).expect("ping");
+        drop(conn);
+        assert!(spent < 50.0, "{spent} ms");
     }
 }
