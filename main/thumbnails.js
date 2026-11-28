@@ -1,4 +1,4 @@
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, ipcMain } = require('electron');
 const path = require('path');
 const fs = require('fs').promises;
 const logger = require('../utils/logger');
@@ -10,6 +10,7 @@ const { mapLimit } = require('../utils/pool');
 const clipHealth = require('./clip-health');
 const libraryFs = require('./library-fs');
 const libraryWorker = require('./library-worker');
+const mp4 = require('../player-legacy/mp4');
 
 // Concurrent thumbnail validations (fs.access + two small reads each).
 const VALIDATE_CONCURRENCY = 16;
@@ -35,6 +36,19 @@ let inFlightGenerations = 0;
 // clipName -> promise of the running generation; a second request for the same clip rides along
 const generating = new Map();
 
+/** seconds, from the moov when it reads (~1 ms), else ffprobe, whose exit code still marks a bad file */
+async function probeDuration(clipPath) {
+  const probed = await mp4.probe(clipPath).catch(() => null);
+  if (probed && probed.duration > 0) return probed.duration;
+  const info = await new Promise((resolve, reject) => {
+    ffmpeg.ffprobe(clipPath, (err, metadata) => {
+      if (err) reject(err);
+      else resolve(metadata);
+    });
+  });
+  return info.format.duration;
+}
+
 function runGrab(args) {
   return new Promise((resolve, reject) => {
     execFile(ffmpegPath, args, { windowsHide: true, maxBuffer: 1024 * 1024 }, (error, _stdout, stderr) => {
@@ -44,12 +58,58 @@ function runGrab(args) {
   });
 }
 
+// the window's gpu thumbnailer (player-legacy/thumbnailer.js): main.js hands over its sender. a job
+// it can't do, or that takes longer than this, goes to ffmpeg
+const GPU_GRAB_TIMEOUT_MS = 8000;
+let thumbnailer = null;
+const gpuJobs = new Map();
+let gpuJobSeq = 0;
+
+function setThumbnailer(sender) {
+  thumbnailer = sender;
+}
+
+ipcMain.on('thumbnailer-done', (_event, result) => {
+  const job = gpuJobs.get(result?.id);
+  if (!job) return;
+  gpuJobs.delete(result.id);
+  clearTimeout(job.timer);
+  job.resolve(result.ok === true);
+});
+
+function gpuGrab(clipPath, time, out, exact) {
+  const sender = thumbnailer;
+  if (!sender || sender.isDestroyed()) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const id = ++gpuJobSeq;
+    const timer = setTimeout(() => {
+      gpuJobs.delete(id);
+      resolve(false);
+    }, GPU_GRAB_TIMEOUT_MS);
+    gpuJobs.set(id, { resolve, timer });
+    try {
+      sender.send('thumbnailer-job', { id, clipPath, time, exact, out });
+    } catch (_) {
+      clearTimeout(timer);
+      gpuJobs.delete(id);
+      resolve(false);
+    }
+  });
+}
+
 /**
- * One 640x360 jpeg. Default is the keyframe at or before startTime on one thread, 0.14 s of
- * cpu on a 1080p60 av1 clip against 1.45 s for an exact seek with every decoder thread. exact
- * is for a trim start, where the frame is the one the user picked.
+ * One 640x360 jpeg, from the window's gpu decoder when it can, else ffmpeg. Default is the keyframe
+ * at or before startTime; ffmpeg does that on one thread, 0.14 s of cpu on a 1080p60 av1 clip
+ * against 1.45 s for an exact seek with every decoder thread. exact is for a trim start, where the
+ * frame is the one the user picked.
  */
 async function grabFrame(clipPath, startTime, thumbnailPath, exact = false) {
+  try {
+    if (await gpuGrab(clipPath, Math.max(0, Number(startTime) || 0), thumbnailPath, exact)) {
+      await fs.access(thumbnailPath);
+      return;
+    }
+  } catch (_) { /* ffmpeg below */ }
   const head = ['-hide_banner', '-loglevel', 'error', '-threads', '1', '-ss', String(Math.max(0, Number(startTime) || 0))];
   const tail = ['-an', '-i', clipPath, '-y', '-vf', 'scale=640:360:flags=fast_bilinear', '-frames:v', '1', thumbnailPath];
   if (!exact) {
@@ -211,15 +271,9 @@ async function processQueue(getSettings, getTrimData) {
           if (!isValid) {
             inFlightGenerations++;
             counted = true;
-            const info = await new Promise((resolve, reject) => {
-              ffmpeg.ffprobe(clipPath, (err, metadata) => {
-                if (err) reject(err);
-                else resolve(metadata);
-              });
-            });
+            const duration = await probeDuration(clipPath);
 
             const trimData = await getTrimData(clipName);
-            const duration = info.format.duration;
             clipDuration = Number(duration);
             const startTime = trimData ? trimData.start : (duration > 40 ? duration / 2 : 0);
 
@@ -357,14 +411,7 @@ async function handleInitialThumbnails(clipNames, event, getSettings, getTrimDat
             return { clipName, startTime: trimData.start, exact: true };
           }
 
-          const info = await new Promise((resolve, reject) => {
-            ffmpeg.ffprobe(clipPath, (err, metadata) => {
-              if (err) reject(err);
-              else resolve(metadata);
-            });
-          });
-
-          const duration = info.format.duration;
+          const duration = await probeDuration(clipPath);
           return {
             clipName,
             startTime: duration > 40 ? duration / 2 : 0,
@@ -616,5 +663,6 @@ module.exports = {
   processQueue,
   stopQueue,
   isQueueProcessing,
-  getQueueLength
+  getQueueLength,
+  setThumbnailer
 };

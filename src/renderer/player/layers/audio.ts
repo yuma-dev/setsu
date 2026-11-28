@@ -1,16 +1,15 @@
 import { getLayers } from "./store";
 import { gainAt } from "./model";
+import { onLayerFrame } from "./frameLoop";
 
 /** drives the layer gain nodes from the playhead: one per track after the mixer's gain on
  * multi-track clips, one before the master on single-track clips. a frame loop instead of
  * scheduled ramps so seeks, speed changes and edits need no rescheduling */
 export function installLayerAudio(): () => void {
-  let raf = 0;
   const last = new Map<number, number>();
   let lastOwner: unknown = null;
 
-  const loop = () => {
-    raf = requestAnimationFrame(loop);
+  const tick = () => {
     const video = document.getElementById("video-player") as HTMLVideoElement | null;
     const { clip, items } = getLayers();
     if (!video || !clip) return;
@@ -53,6 +52,5 @@ export function installLayerAudio(): () => void {
     (state.layerGainNode as GainNode).gain.setTargetAtTime(g, ctx.currentTime, 0.015);
   };
 
-  raf = requestAnimationFrame(loop);
-  return () => cancelAnimationFrame(raf);
+  return onLayerFrame(tick);
 }

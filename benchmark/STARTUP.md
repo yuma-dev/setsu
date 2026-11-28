@@ -264,6 +264,45 @@ window turns opaque about 300 ms later than the plain reveal (two frames after
 show, then the renderer arms the first frame), covered by the launcher, and
 the fresh list and tags commit about 1.3 s later than they otherwise would.
 
+## CPU after launch (November 2026)
+
+Measured as CPU seconds per process over the first minute, ffmpeg children
+included (their handles are held so their time can be read after they exit).
+A launch with nothing new went from 26 s to 12.5 s, a launch with 20 new
+recorder clips from about 82 s to 22 s with no ffmpeg at all, and the idle app
+from 15% of a core plus 5% GPU to under 1%.
+
+- **Frame loops.** Four layer drivers ran a `requestAnimationFrame` loop from
+  module load, and every opened clip added two `updatePlayhead` loops that
+  never stopped. Chromium then drew a frame every vsync with nothing changing.
+  They share one loop now (`layers/frameLoop.ts`) that only runs while the
+  player is open.
+- **The listen moved to the recorder.** `clipdip/crates/core/src/clip_analysis.rs`
+  writes the `analysis_v1` sidecar from the wav sidecars while ffmpeg muxes,
+  about 0.1 s against 2.5 s for ClipLib's ffmpeg pass. Loudness matches
+  ebur128 to the printed decimal. Clips from other recorders still go through
+  ffmpeg, two at a time, and only once the machine has had no input for 8 s.
+- **No ffmpeg on the open path.** Probes read the moov (`mp4.probe`, about
+  1 ms, identical to ffprobe on 341 of 344 library clips, the rest fall back).
+  Multi-track audio plays through MediaSource from the clip (`mse-audio.js`)
+  instead of a stream copy per track, so `audio_tracks_v3` is only kept for
+  long or non-AAC clips. Thumbnails decode on the GPU in the window
+  (`thumbnailer.js`), 40 ms of CPU against 130 ms, and 45 ms against 1.7 s for
+  an exact trim frame.
+- **One answer per question.** ffmpeg capabilities, the telemetry GPU and
+  drive type, and the folder size are cached in userData instead of asked at
+  every launch. The first ffmpeg spawn of a session blocked the main thread
+  for about 0.5 s on its own.
+- **Fewer passes over the library.** The launch read every possible `.tags`
+  and `.gameinfo` path, checked every thumbnail with its own call, statted
+  every clip three more times and walked all 17,800 files for the folder
+  size. Directory listings answer what exists, later passes reuse the scan's
+  stats, and a watcher overflow lists names instead of rescanning.
+
+Not fixed: the GPU process compiles the same 72 shader programs on every
+launch (1.1 s). Electron gives Chromium no Skia shader cache directory, and
+the Graphite backend, which caches through Dawn, cost far more.
+
 ## Tooling
 
 This file documents packaged startup tooling. The root `benchmark*` npm

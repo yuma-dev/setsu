@@ -329,4 +329,147 @@ async function readFrames(fh, ranges) {
 
 const open = (file) => fs.promises.open(file, 'r');
 
-module.exports = { open, readTracks, readFrames, frameAt };
+// ffprobe's names for the sample entries the library sees
+const VIDEO_CODECS = { av01: 'av1', avc1: 'h264', avc3: 'h264', hvc1: 'hevc', hev1: 'hevc', vp09: 'vp9' };
+
+function audioCodecName(buf, entry) {
+  if (entry.type === 'Opus') return 'opus';
+  if (entry.type !== 'mp4a') return entry.type;
+  const qtVersion = buf.readUInt16BE(entry.start + 8);
+  const extra = qtVersion === 1 ? 16 : qtVersion === 2 ? 36 : 0;
+  const esds = child(buf, { start: entry.start + 28 + extra, end: entry.end }, 'esds');
+  if (!esds) return 'aac';
+  const es = descriptor(buf, esds.start + 4);
+  if (es.tag !== 0x03) return 'aac';
+  let p = es.start + 2;
+  const flags = buf[p++];
+  if (flags & 0x80) p += 2;
+  if (flags & 0x40) p += 1 + buf[p];
+  if (flags & 0x20) p += 2;
+  const dc = descriptor(buf, p);
+  // object type 0x69 and 0x6b are mpeg audio layer 3
+  return dc.tag === 0x04 && (buf[dc.start] === 0x69 || buf[dc.start] === 0x6b) ? 'mp3' : 'aac';
+}
+
+// mdhd language: three 5-bit letters offset by 0x60
+function language(code) {
+  if (!code || code === 0x7fff) return null;
+  const s = String.fromCharCode(((code >> 10) & 31) + 0x60, ((code >> 5) & 31) + 0x60, (code & 31) + 0x60);
+  return /^[a-z]{3}$/.test(s) ? s : null;
+}
+
+// hdlr name: a c string in mp4, a pascal string in quicktime
+function handlerName(buf, hdlr) {
+  const start = hdlr.start + 24;
+  if (start >= hdlr.end) return '';
+  const len = buf[start];
+  if (len > 0 && len === hdlr.end - start - 1) return buf.toString('utf8', start + 1, hdlr.end).replace(/\0+$/, '');
+  return buf.toString('utf8', start, hdlr.end).replace(/\0[\s\S]*$/, '');
+}
+
+function probeTrack(buf, trak, index, movieTimescale) {
+  const hdlr = child(buf, trak, 'mdia', 'hdlr');
+  const mdhd = child(buf, trak, 'mdia', 'mdhd');
+  const stbl = child(buf, trak, 'mdia', 'minf', 'stbl');
+  const stsd = stbl && child(buf, stbl, 'stsd');
+  const handler = hdlr && buf.toString('latin1', hdlr.start + 8, hdlr.start + 12);
+  const stream = { index, codec_type: handler === 'soun' ? 'audio' : handler === 'vide' ? 'video' : 'data', tags: {}, disposition: {} };
+  if (!mdhd) return stream;
+  const v1 = buf[mdhd.start] === 1;
+  const timescale = buf.readUInt32BE(mdhd.start + (v1 ? 20 : 12));
+  // fps goes by the stts sum (ffmpeg's duration_for_fps); the stream's length is the shorter of that
+  // and mdhd's, less an audio track's first media time (below), which is what ffprobe reports
+  const mdhdDuration = v1 ? Number(buf.readBigUInt64BE(mdhd.start + 24)) : buf.readUInt32BE(mdhd.start + 16);
+  const stts = stbl && child(buf, stbl, 'stts');
+  let duration = 0;
+  if (stts) {
+    const runs = buf.readUInt32BE(stts.start + 4);
+    for (let r = 0; r < runs; r++) duration += buf.readUInt32BE(stts.start + 8 + r * 8) * buf.readUInt32BE(stts.start + 12 + r * 8);
+  } else {
+    duration = mdhdDuration;
+  }
+  const lang = language(buf.readUInt16BE(mdhd.start + (v1 ? 32 : 20)));
+  if (lang) stream.tags.language = lang;
+  if (hdlr) {
+    const name = handlerName(buf, hdlr).trim();
+    if (name) stream.tags.handler_name = name;
+  }
+  // no udta name: ffprobe doesn't read it, and saved track settings go by the name it gave
+  const tkhd = child(buf, trak, 'tkhd');
+  if (tkhd) stream.disposition.default = buf[tkhd.start + 3] & 1 ? 1 : 0;
+  const entry = stsd && boxes(buf, stsd.start + 8, stsd.end).next().value;
+  if (entry && stream.codec_type === 'audio') {
+    stream.codec_name = audioCodecName(buf, entry);
+    // quicktime v1/v2 sound entries (lpcm in .mov) put channels and rate elsewhere; ffprobe's job
+    if (buf.readUInt16BE(entry.start + 8) !== 0 || !['aac', 'opus', 'mp3'].includes(stream.codec_name)) stream.unsupported = true;
+    stream.channels = buf.readUInt16BE(entry.start + 16);
+    stream.sample_rate = entry.type === 'Opus' ? 48000 : buf.readUInt32BE(entry.start + 24) >>> 16;
+  } else if (entry && stream.codec_type === 'video') {
+    stream.codec_name = VIDEO_CODECS[entry.type] || entry.type;
+    stream.width = buf.readUInt16BE(entry.start + 24);
+    stream.height = buf.readUInt16BE(entry.start + 26);
+    const stsz = child(buf, stbl, 'stsz');
+    const frames = stsz ? buf.readUInt32BE(stsz.start + 8) : 0;
+    if (frames > 0 && duration > 0 && timescale > 0) stream.avg_frame_rate = `${frames * timescale}/${duration}`;
+  }
+  // ffprobe's start_time: an empty edit delays the track, a media time past its first sample does
+  // not count. on audio it is aac priming or opus pre-skip and comes off the length; on video it
+  // is the b-frame delay and doesn't
+  let start = 0;
+  let skip = 0;
+  const elst = child(buf, trak, 'edts', 'elst');
+  if (elst && timescale > 0) {
+    const ev1 = buf[elst.start] === 1;
+    const n = buf.readUInt32BE(elst.start + 4);
+    let p = elst.start + 8;
+    for (let i = 0; i < n; i++) {
+      const dur = ev1 ? Number(buf.readBigUInt64BE(p)) : buf.readUInt32BE(p);
+      const mediaTime = ev1 ? Number(buf.readBigInt64BE(p + 8)) : buf.readInt32BE(p + 4);
+      p += ev1 ? 20 : 12;
+      if (mediaTime === -1) {
+        start += dur / movieTimescale;
+      } else {
+        if (stream.codec_type === 'audio' && mediaTime > 0) skip = mediaTime;
+        break;
+      }
+    }
+  }
+  const length = Math.max(0, Math.min(duration, mdhdDuration || duration) - skip);
+  stream.start_time = start;
+  stream.duration = timescale > 0 ? start + length / timescale : 0;
+  return stream;
+}
+
+/**
+ * the stream list ffprobe -show_streams gave the library, from the moov box alone: no sample
+ * tables, a few ms where a spawned ffprobe was ~60 ms of cpu plus ~38 ms blocking main. null when
+ * the file isn't a plain mp4 (no moov, fragmented, zero length), ffprobe handles those
+ * @returns {Promise<{ duration: number, streams: object[] } | null>}
+ */
+async function probe(file) {
+  const fh = await open(file);
+  try {
+    const { size } = await fh.stat();
+    const moov = await readMoov(fh, size);
+    if (!moov) return null;
+    const { buf, box } = moov;
+    const mvhd = child(buf, box, 'mvhd');
+    if (!mvhd || child(buf, box, 'mvex')) return null;
+    const v1 = buf[mvhd.start] === 1;
+    const timescale = buf.readUInt32BE(mvhd.start + (v1 ? 20 : 12));
+    const duration = v1 ? Number(buf.readBigUInt64BE(mvhd.start + 24)) : buf.readUInt32BE(mvhd.start + 16);
+    if (!timescale || !duration) return null;
+    const streams = [];
+    for (const b of boxes(buf, box.start, box.end)) {
+      if (b.type === 'trak') streams.push(probeTrack(buf, b, streams.length, timescale));
+    }
+    if (streams.some((st) => st.unsupported)) return null;
+    // like ffprobe's format duration: the longest stream, mvhd only when no stream says
+    const longest = Math.max(0, ...streams.map((st) => st.duration || 0));
+    return { duration: longest > 0 ? longest : duration / timescale, streams };
+  } finally {
+    await fh.close();
+  }
+}
+
+module.exports = { open, readTracks, readFrames, frameAt, probe };

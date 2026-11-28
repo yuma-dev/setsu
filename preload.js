@@ -467,4 +467,11 @@ try {
   });
 }
 
+// gpu thumbnails for main's queue; without it main uses ffmpeg, so a failure here only logs
+try {
+  require("./player-legacy/thumbnailer.js").install();
+} catch (err) {
+  console.error("[preload] thumbnailer unavailable:", err);
+}
+
 if (bootTrace) bootTrace.mark("preload_done");

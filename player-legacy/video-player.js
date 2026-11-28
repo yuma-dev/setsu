@@ -10,6 +10,7 @@ const state = require('./state');
 const { AudioTracksManager, SingleTrackMixer } = require('./audio-tracks-manager');
 const audioScrub = require('./audio-scrub');
 const frameEngine = require('./frame-engine');
+const mseAudio = require('./mse-audio');
 
 // active multi-track manager, if any
 let activeAudioTracksManager = null;
@@ -750,11 +751,25 @@ function updateTrimControls() {
   elements.progressBar.style.right = `${100 - endPercent}%`;
 }
 
+// one loop at a time, and none while closed: open and loadedmetadata both used to start one that
+// never ended, two more per opened clip, each forcing a frame every vsync in the library
+let playheadRaf = 0;
+
+function playheadFrame() {
+  playheadRaf = 0;
+  updatePlayhead();
+}
+
+function startPlayheadLoop() {
+  if (!playheadRaf) playheadRaf = requestAnimationFrame(playheadFrame);
+}
+
 /**
  * Sync playhead position with current time.
  */
 function updatePlayhead() {
   if (!elements.videoPlayer) return;
+  if (!document.body.classList.contains('player-open')) return;
 
   const duration = elements.videoPlayer.duration;
   const currentTime = elements.videoPlayer.currentTime;
@@ -795,7 +810,7 @@ function updatePlayhead() {
     hideLoadingOverlay();
   }
 
-  requestAnimationFrame(updatePlayhead);
+  startPlayheadLoop();
 }
 
 // a dragged trim handle, or the playhead dragged while paused, chases the mouse on a critically
@@ -1736,7 +1751,7 @@ async function warmAudioTracksForHover(originalName, clipInfo) {
 
   entry.pending = (async () => {
     try {
-      const extracted = await ipcRenderer.invoke('extract-audio-tracks', originalName);
+      const extracted = await audioTrackSources(originalName, clipInfo);
       if (!Array.isArray(extracted) || extracted.length === 0) {
         warmCacheEvict(originalName);
         return;
@@ -1750,6 +1765,7 @@ async function warmAudioTracksForHover(originalName, clipInfo) {
           ordinal: e.ordinal,
           streamIndex: e.streamIndex,
           path: e.path,
+          src: e.src,
           name: meta.name || `Track ${e.ordinal + 1}`,
           channels: meta.channels || null
         };
@@ -1758,7 +1774,7 @@ async function warmAudioTracksForHover(originalName, clipInfo) {
       for (const m of entry.trackMetas) {
         const audioEl = document.createElement('audio');
         audioEl.preload = 'auto';
-        audioEl.src = `file://${m.path.replace(/\\/g, '/')}`;
+        audioEl.src = m.src || `file://${m.path.replace(/\\/g, '/')}`;
         audioEl.style.display = 'none';
         audioEl.volume = 1;
         audioEl.dataset.warmedClip = originalName;
@@ -1773,6 +1789,25 @@ async function warmAudioTracksForHover(originalName, clipInfo) {
   })();
 
   return entry.pending;
+}
+
+/**
+ * one source per audio stream, the shape extract-audio-tracks returns: MediaSource urls read
+ * straight from the clip when it allows (mse-audio.js), the extracted .m4a files otherwise
+ * @returns {Promise<Array<{ordinal: number, streamIndex: number, src?: string, path?: string}>>}
+ */
+async function audioTrackSources(originalName, clipInfo) {
+  const tracks = Array.isArray(clipInfo?.audioTracks) ? clipInfo.audioTracks : [];
+  const clipPath = path.join(state.clipLocation || '', originalName);
+  if (state.clipLocation && mseAudio.canStream(clipPath, tracks, clipInfo?.format?.duration)) {
+    try {
+      const urls = await mseAudio.trackUrls(clipPath, tracks.map((t) => t.streamIndex));
+      if (urls) return tracks.map((t, i) => ({ ordinal: t.ordinal, streamIndex: t.streamIndex, src: urls[i] }));
+    } catch (err) {
+      logger.warn(`[${originalName}] streaming audio tracks failed, extracting instead: ${err.message}`);
+    }
+  }
+  return ipcRenderer.invoke('extract-audio-tracks', originalName);
 }
 
 /**
@@ -2095,7 +2130,7 @@ async function openClip(originalName, customName) {
   let earlyExtractPromise = null;
   if (Array.isArray(clipInfo?.audioTracks) && clipInfo.audioTracks.length > 1
       && !audioWarmCache.has(originalName)) {
-    earlyExtractPromise = ipcRenderer.invoke('extract-audio-tracks', originalName);
+    earlyExtractPromise = audioTrackSources(originalName, clipInfo);
     earlyExtractPromise.catch(() => {}); // observed where awaited
   }
 
@@ -2305,9 +2340,10 @@ async function openClip(originalName, customName) {
           ? Promise.resolve(warm.trackMetas.map((m) => ({
               ordinal: m.ordinal,
               streamIndex: m.streamIndex,
-              path: m.path
+              path: m.path,
+              src: m.src
             })))
-          : (earlyExtractPromise || ipcRenderer.invoke('extract-audio-tracks', originalName));
+          : (earlyExtractPromise || audioTrackSources(originalName, clipInfo));
         const [extracted, persisted, globalPrefs] = await Promise.all([
           extractedPromise,
           openState ? Promise.resolve(openState.trackState) : ipcRenderer.invoke('get-track-state', originalName),
@@ -2329,6 +2365,7 @@ async function openClip(originalName, customName) {
               ordinal: entry.ordinal,
               streamIndex: entry.streamIndex,
               path: entry.path,
+              src: entry.src,
               name: meta.name || `Track ${entry.ordinal + 1}`,
               channels: meta.channels || null
             };
@@ -2401,7 +2438,7 @@ async function openClip(originalName, customName) {
     }
     mark('afterAudioTracks');
 
-    requestAnimationFrame(updatePlayhead);
+    startPlayheadLoop();
 
     if (state.settings?.ambientGlow?.enabled && ambientGlowManager) {
       logger.info(`[${originalName}] Starting ambient glow`);
@@ -2818,7 +2855,7 @@ function setupEventListeners() {
 
   if (elements.videoPlayer) {
     elements.videoPlayer.addEventListener("loadedmetadata", () => {
-      requestAnimationFrame(updatePlayhead);
+      startPlayheadLoop();
       updateTimeDisplay();
     });
 

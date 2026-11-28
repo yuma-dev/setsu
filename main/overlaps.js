@@ -126,6 +126,19 @@ async function scanLibrary(location) {
   return out;
 }
 
+// the launch scan's stats when it is this recent: the first detect runs ~25 s after launch and a
+// walk of its own was another stat of every clip. later detects (a new clip came in) walk
+const RECENT_SCAN_MS = 90 * 1000;
+
+function recentClips(location) {
+  const list = deps?.recentScan ? deps.recentScan(location, RECENT_SCAN_MS) : null;
+  if (!list) return null;
+  return list.map((c) => {
+    const birth = c.birthtimeMs > 0 ? c.birthtimeMs : c.mtimeMs;
+    return { name: c.name, size: c.size, mtimeMs: c.mtimeMs, birthtimeMs: birth, end: Math.min(birth, c.mtimeMs) };
+  });
+}
+
 const fresh = (entry, clip) => !!entry && entry.size === clip.size && entry.mtimeMs === clip.mtimeMs;
 
 /** duration without spawning anything: our probe cache, else the audio analysis sidecar */
@@ -208,7 +221,7 @@ async function detect() {
     if (!location) return;
     await loadCache(location);
     const walkedAt = Date.now();
-    const clips = (await scanLibrary(location)).sort((x, y) => x.end - y.end);
+    const clips = (recentClips(location) || await scanLibrary(location)).sort((x, y) => x.end - y.end);
     for (const [name, at] of gone) if (at < walkedAt) gone.delete(name);
 
     // only clips with a neighbor close enough to share footage need a duration

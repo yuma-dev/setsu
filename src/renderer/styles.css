@@ -5924,16 +5924,19 @@ body.ui-blur-exit .app-body {
   border-color: color-mix(in srgb, var(--update-clr) 28%, transparent);
   background: color-mix(in srgb, var(--update-clr) 5%, transparent);
 }
+/* scaled, not sized: a width transition relaid and repainted the rail every frame of a scan.
+   the pill's own overflow and radius clip the ends */
 .rail > .rail-update--analysis::before {
   content: "";
   position: absolute;
   left: 0;
   top: 0;
   bottom: 0;
-  width: var(--rail-update-pct, 0%);
-  border-radius: inherit;
+  width: 100%;
+  transform-origin: left center;
+  transform: scaleX(var(--rail-update-frac, 0));
   background: color-mix(in srgb, var(--update-clr) 26%, transparent);
-  transition: width 350ms ease;
+  transition: transform 350ms ease;
 }
 .rail > .rail-update--analysis .rail-update-pct-label {
   color: color-mix(in srgb, #f4f4f6 70%, transparent);

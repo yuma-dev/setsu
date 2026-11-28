@@ -254,6 +254,10 @@ function sendLog(window, type, message) {
   }
 }
 
+// the window's gpu thumbnailer (player-legacy/thumbnailer.js) speaks up from preload, which can
+// run before initThumbnailCache has loaded the module, so the listener lives here
+ipcMain.on('thumbnailer-ready', (event) => thumbnailsModule.setThumbnailer(event.sender));
+
 ipcMain.handle('get-ffmpeg-version', async (event) => {
   try {
     const version = await ffmpegModule.getFFmpegVersion();
@@ -368,6 +372,12 @@ async function runDeferredServices() {
   }, 1500);
   // overlapping saves, after the listen has had a head start (its sidecars carry durations)
   if (!skip.has('warm')) storageModule.start(20000);
+  // extracted track audio the player streams from the clip now; a minute in, out of the way
+  if (!skip.has('warm')) setTimeout(() => {
+    lazyModule('./main/storage-maintenance')
+      .pruneAudioTracks({ clipLocation: settings.clipLocation, clipNames: lastClipNames })
+      .catch((error) => logger.warn(`Extracted audio cleanup failed: ${error.message}`));
+  }, 60000);
 }
 
 // hidden until the compositor frames the painted library (renderer-ready), not just ready-to-show
@@ -555,11 +565,12 @@ loudnessModule.init({
 analysisModule.init({
   getSettings,
   getClipNames: async () => lastClipNames,
+  getClipStat: (location, clipName) => clipsModule.scanStat(location, clipName),
   getClipInfo: (clipName) => ffmpegModule.getClipInfo(clipName, getSettings, thumbnailsModule),
   loudness: loudnessModule,
   send: sendToRenderer
 });
-storageModule.init({ ipcMain, getSettings, send: sendToRenderer });
+storageModule.init({ ipcMain, getSettings, send: sendToRenderer, recentScan: (location, maxAgeMs) => clipsModule.recentScan(location, maxAgeMs) });
 // Wires the settings getter only (no process work): a cliplib://settings/clipdip
 // deep link can ask for clipdip status before the deferred services run.
 clipdipModule.init(getSettings);
@@ -1599,15 +1610,19 @@ function scheduleOverflowRescan() {
   }, OVERFLOW_RESCAN_DELAY_MS);
 }
 
+// an overflow only says events were lost, so this only asks which names are new: a listing of the
+// folder. it was a whole getClips (a stat and the name and date reads per clip), and those reads
+// fire last-access events on the recursive watcher, which overflowed it again
 async function runOverflowRescan() {
-  const clips = await clipsModule.getClips(getSettings);
-  const names = Array.isArray(clips) ? clips.map((c) => c.originalName) : [];
+  const settings = await getSettings();
+  const names = await clipsModule.listClipNames(settings.clipLocation);
+  const present = new Set(names);
   const known = new Set(lastClipNames);
-  lastClipNames = names;
+  const added = names.filter((name) => !known.has(name));
+  // newest first like the scan's order, which the warmer goes by
+  lastClipNames = [...added, ...lastClipNames.filter((name) => present.has(name))];
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  for (const name of names) {
-    if (!known.has(name)) mainWindow.webContents.send('new-clip-added', name);
-  }
+  for (const name of added) mainWindow.webContents.send('new-clip-added', name);
 }
 
 ipcMain.handle('get-app-version', () => {

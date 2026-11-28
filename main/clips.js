@@ -11,6 +11,29 @@ const { logActivity } = require('../utils/activity-tracker');
 // count from the last successful getClips(); kept so callers that only need
 // the count (telemetry) skip a rescan. null = no successful scan yet this session
 let lastClipCount = null;
+// names, mtimes and sizes from the last getClips() scan, for passes that would stat every clip again
+let lastScan = null;
+// callers that only want what the scan reads wait for it instead of walking on their own: the
+// renderer's idle-time size poll and the snapshot save can both come before the first scan lands
+let firstScanDone = null;
+const firstScan = new Promise((resolve) => { firstScanDone = resolve; });
+const FIRST_SCAN_WAIT_MS = 20000;
+
+function waitForFirstScan() {
+  return Promise.race([firstScan, new Promise((resolve) => setTimeout(resolve, FIRST_SCAN_WAIT_MS))]);
+}
+
+/** every clip the last scan saw, if it ran for this folder within maxAgeMs; null otherwise */
+function recentScan(location, maxAgeMs) {
+  if (!lastScan || lastScan.location !== location || Date.now() - lastScan.at > maxAgeMs) return null;
+  return [...lastScan.stats].map(([name, st]) => ({ name, ...st }));
+}
+
+/** the last scan's stat of a clip, null when the scan didn't see it */
+function scanStat(location, clipName) {
+  if (!lastScan || lastScan.location !== location) return null;
+  return lastScan.stats.get(clipName) || null;
+}
 
 /** skips dirs starting with '.' and 'icons'; runs in the library worker
  * @param {string} dir
@@ -21,6 +44,13 @@ async function walkClips(dir, baseDir) {
   const walked = await libraryWorker.run('walkClips', { dir, baseDir });
   reportWalkProblems(walked);
   return walked.files.map((f) => ({ name: f.name, date: new Date(f.mtimeMs) }));
+}
+
+/** which clips are in the folder, names only: a listing, no stat or sidecar read per clip */
+async function listClipNames(dir) {
+  const walked = await libraryWorker.run('listClips', { dir });
+  reportWalkProblems(walked);
+  return walked.files.map((f) => f.name);
 }
 
 function reportWalkProblems({ unreadable, dropped }) {
@@ -66,8 +96,12 @@ async function saveCurrentClipList(getSettings) {
       return;
     }
 
-    const files = await walkClips(clipsFolder, clipsFolder);
-    const clipNames = files.map((file) => file.name);
+    // the last scan's names when there was one: a walk stats every clip, and this runs every
+    // 5 minutes and at quit for a file only the watched-clips migration reads
+    if (!lastScan) await waitForFirstScan();
+    const clipNames = lastScan && lastScan.location === clipsFolder
+      ? [...lastScan.stats.keys()]
+      : (await walkClips(clipsFolder, clipsFolder)).map((file) => file.name);
 
     const clipListData = {
       timestamp: Date.now(),
@@ -334,6 +368,9 @@ async function getClips(getSettings) {
     }
     telemetry.metric('library_scan_ms', Date.now() - scanStartedAt, { unit: 'ms' });
     lastClipCount = result.clips.length;
+    lastClipBytes = { location: clipsFolder, bytes: result.clipBytes };
+    lastScan = { location: clipsFolder, at: Date.now(), stats: new Map(result.stats.map(([name, mtimeMs, size, birthtimeMs]) => [name, { mtimeMs, size, birthtimeMs }])) };
+    firstScanDone();
     return result.clips;
   } catch (error) {
     logger.error("Error reading directory:", error);
@@ -363,35 +400,57 @@ async function dirSize(dir) {
   return bytes;
 }
 
-// cached so repeated renderer polls don't re-walk the tree; nothing needs
-// this fresh, so a stale-but-cheap hit within TTL beats another sweep
-let folderSizeCache = { location: null, bytes: 0, at: 0 };
-const FOLDER_SIZE_TTL = 4 * 60 * 1000; // 4 min, comfortably below the 5-min poll
+// clips come from the last scan, which stats them anyway. the rest (.clip_metadata, stray files)
+// is a walk of every file, 17.8k stats and 1.3 s cpu on a 2,300 clip library, so it is redone at
+// most once a day and kept in userData across launches
+let lastClipBytes = { location: null, bytes: 0 };
+const OTHER_BYTES_FILE = 'folder-size.json';
+const OTHER_BYTES_TTL = 24 * 60 * 60 * 1000;
+let otherBytes = null;
+let otherBytesWalk = null;
 
-/** total bytes of the clip folder; recomputed at most once per TTL, cached
- * otherwise. the walk runs in the library worker */
+async function readOtherBytes(clipsFolder) {
+  if (otherBytes && otherBytes.location === clipsFolder) return otherBytes;
+  try {
+    const saved = JSON.parse(await fs.readFile(path.join(app.getPath('userData'), OTHER_BYTES_FILE), 'utf8'));
+    if (saved && saved.location === clipsFolder && Number.isFinite(saved.bytes)) otherBytes = saved;
+  } catch (_) { /* first run, or unreadable: walk */ }
+  return otherBytes && otherBytes.location === clipsFolder ? otherBytes : null;
+}
+
+function refreshOtherBytes(clipsFolder) {
+  otherBytesWalk ??= (async () => {
+    const startedAt = Date.now();
+    const total = await dirSize(clipsFolder);
+    telemetry.metric('folder_size_ms', Date.now() - startedAt, { unit: 'ms' });
+    const clips = lastClipBytes.location === clipsFolder ? lastClipBytes.bytes : 0;
+    otherBytes = { location: clipsFolder, bytes: Math.max(0, total - clips), at: Date.now() };
+    await fs.writeFile(path.join(app.getPath('userData'), OTHER_BYTES_FILE), JSON.stringify(otherBytes)).catch(() => undefined);
+    return otherBytes;
+  })().finally(() => { otherBytesWalk = null; });
+  return otherBytesWalk;
+}
+
+/** total bytes of the clip folder: the scan's clip sizes plus the daily walk of everything else */
 async function getClipsFolderSize(getSettings) {
   const settings = await getSettings();
   const clipsFolder = settings?.clipLocation;
   if (!clipsFolder) return { bytes: 0 };
 
-  const now = Date.now();
-  if (
-    folderSizeCache.location === clipsFolder &&
-    now - folderSizeCache.at < FOLDER_SIZE_TTL
-  ) {
-    return { bytes: folderSizeCache.bytes };
-  }
-
   try {
-    const bytes = await dirSize(clipsFolder);
-    telemetry.metric('folder_size_ms', Date.now() - now, { unit: 'ms' });
-    folderSizeCache = { location: clipsFolder, bytes, at: now };
-    return { bytes };
+    if (lastClipBytes.location !== clipsFolder) await waitForFirstScan();
+    // still no scan for this folder: the walk's total can't be split, so it's returned as is and not kept
+    if (lastClipBytes.location !== clipsFolder) return { bytes: await dirSize(clipsFolder) };
+    let other = await readOtherBytes(clipsFolder);
+    if (!other) other = await refreshOtherBytes(clipsFolder);
+    else if (Date.now() - other.at > OTHER_BYTES_TTL) void refreshOtherBytes(clipsFolder).catch(() => undefined);
+    const clips = lastClipBytes.location === clipsFolder ? lastClipBytes.bytes : 0;
+    return { bytes: clips + other.bytes };
   } catch (error) {
     logger.error('Error computing clips folder size:', error);
     // fall back to the last known value rather than flashing 0
-    return { bytes: folderSizeCache.location === clipsFolder ? folderSizeCache.bytes : 0 };
+    const clips = lastClipBytes.location === clipsFolder ? lastClipBytes.bytes : 0;
+    return { bytes: clips + (otherBytes && otherBytes.location === clipsFolder ? otherBytes.bytes : 0) };
   }
 }
 
@@ -522,6 +581,9 @@ module.exports = {
   stopPeriodicSave,
   getClips,
   getLastClipCount,
+  scanStat,
+  recentScan,
+  listClipNames,
   getClipsFolderSize,
   deleteClip,
   revealClip

@@ -184,9 +184,49 @@ async function setConfig(patch) {
 
 let runningCache = { value: false, at: 0 };
 
-function isRunning() {
+// a status answer on the control port proves it runs, ~1 ms. tasklist is 0.36 s of cpu and ran on
+// every 4 s settings poll, so it's only asked when the port says nothing. no telemetry here, a
+// stopped recorder with a stale control.json is the normal case
+async function answersControl() {
+  let info;
+  try {
+    info = JSON.parse(await fsp.readFile(controlJsonPath(), 'utf8'));
+  } catch {
+    return false;
+  }
+  if (!info || typeof info.port !== 'number' || typeof info.token !== 'string') return false;
+  return new Promise((resolve) => {
+    const socket = net.connect({ host: '127.0.0.1', port: info.port });
+    let buffer = '';
+    const done = (value) => {
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(value);
+    };
+    const timer = setTimeout(() => done(false), 400);
+    socket.on('connect', () => socket.write(`${JSON.stringify({ token: info.token, cmd: 'status' })}\n`));
+    socket.on('data', (chunk) => {
+      buffer += chunk.toString('utf8');
+      const nl = buffer.indexOf('\n');
+      if (nl === -1) return;
+      try {
+        done(JSON.parse(buffer.slice(0, nl))?.ok === true);
+      } catch {
+        done(false);
+      }
+    });
+    socket.on('error', () => done(false));
+    socket.on('close', () => done(false));
+  });
+}
+
+async function isRunning() {
   if (Date.now() - runningCache.at < 2000) {
-    return Promise.resolve(runningCache.value);
+    return runningCache.value;
+  }
+  if (await answersControl()) {
+    runningCache = { value: true, at: Date.now() };
+    return true;
   }
   return new Promise((resolve) => {
     // unfiltered: /FI takes one image name and both count

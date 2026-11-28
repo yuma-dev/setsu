@@ -1,5 +1,6 @@
 import { getLayers } from "./store";
 import { pitchAt, rateAt } from "./model";
+import { onLayerFrame } from "./frameLoop";
 
 // the clip's own speed (the drum) is what playbackRate holds outside speed layers. inside one the
 // loop scales it, and everything that means the clip's speed reads baseRate() instead
@@ -31,9 +32,7 @@ declare global {
 
 export function installSpeedLayers(): () => void {
   window.playerBaseRate = baseRate;
-  let raf = 0;
-  const loop = () => {
-    raf = requestAnimationFrame(loop);
+  const tick = () => {
     const v = video();
     if (!v) return;
     const pr = v.playbackRate;
@@ -54,9 +53,9 @@ export function installSpeedLayers(): () => void {
     const keep = pitch === "keep" || window.legacyState?.wasSpaceHoldBoostActive === true;
     if (v.preservesPitch !== keep) v.preservesPitch = keep;
   };
-  raf = requestAnimationFrame(loop);
+  const stop = onLayerFrame(tick);
   return () => {
-    cancelAnimationFrame(raf);
+    stop();
     const v = video();
     if (v && Math.abs(v.playbackRate - applied) < 1e-6) v.playbackRate = base;
     applied = base;

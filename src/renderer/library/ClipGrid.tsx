@@ -74,11 +74,20 @@ function ClipGrid({
     const grid = gridRef.current;
     if (!grid) return;
     let raf = 0;
+    // the grid grows 16 px a frame while groups stream in at boot; measuring on every one of those
+    // was ~630 forced layouts (0.6 s). only width and the measured card's own size change the hint
+    let width = -1;
+    let card: HTMLElement | null = null;
     const measure = () => {
       raf = 0;
       const content = grid.querySelector<HTMLElement>(".clip-group-content");
-      const card = content?.querySelector<HTMLElement>(".clip-item");
-      if (!content || !card) return;
+      const first = content?.querySelector<HTMLElement>(".clip-item") ?? null;
+      if (!content || !first) return;
+      if (first !== card) {
+        if (card) ro.unobserve(card);
+        card = first;
+        ro.observe(card);
+      }
       const cols = getComputedStyle(content).gridTemplateColumns.split(" ").filter(Boolean).length;
       const gap = parseFloat(getComputedStyle(content).rowGap) || 16;
       const rowH = card.offsetHeight + gap;
@@ -89,8 +98,18 @@ function ClipGrid({
     const schedule = () => {
       if (!raf) raf = requestAnimationFrame(measure);
     };
+    const ro = new ResizeObserver((entries) => {
+      let changed = !card || !card.isConnected;
+      for (const e of entries) {
+        if (e.target !== grid) changed = true;
+        else if (Math.round(e.contentRect.width) !== width) {
+          width = Math.round(e.contentRect.width);
+          changed = true;
+        }
+      }
+      if (changed) schedule();
+    });
     schedule();
-    const ro = new ResizeObserver(schedule);
     ro.observe(grid);
     return () => {
       ro.disconnect();

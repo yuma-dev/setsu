@@ -319,7 +319,7 @@ function runJob(spec) {
 
 function init(d) {
   deps = d;
-  overlaps.init({ getSettings: d.getSettings, send: d.send });
+  overlaps.init({ getSettings: d.getSettings, send: d.send, recentScan: d.recentScan });
   const { ipcMain } = d;
   ipcMain.handle('storage-summary', (_e, force) => summary(Boolean(force)));
   ipcMain.handle('storage-rows', () => rows());
