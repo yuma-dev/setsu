@@ -29,11 +29,12 @@ export async function syncVersions() {
   // (precedes [workspace.dependencies])
   const nextCargoToml = cargoTomlRaw.replace(/^version = "([^"]+)"/m, `version = "${version}"`);
 
-  // Cargo.lock: bump every clipdip* workspace crate (they share the workspace version)
+  // Cargo.lock: bump every workspace crate, clipdip* and cliplib-launcher (they share the workspace version).
+  // missing the launcher left the lock dirty after every release build
   let nextCargoLock = cargoLockRaw;
   if (cargoLockRaw) {
     nextCargoLock = cargoLockRaw.replace(
-      /(name = "clipdip[a-z-]*"\r?\nversion = ")([^"]+)(")/g,
+      /(name = "(?:clipdip[a-z-]*|cliplib-launcher)"\r?\nversion = ")([^"]+)(")/g,
       `$1${version}$3`,
     );
   }
