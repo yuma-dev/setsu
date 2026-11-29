@@ -4,7 +4,7 @@
 
 import { useEffect, useState } from "react";
 import { isStreamingHeld, onStreamingRelease, isRevealed } from "../boot/bootHold";
-import { inputRecently, installInputActivity } from "./inputActivity";
+import { inputRecently, installInputActivity, nearScrollEnd } from "./inputActivity";
 
 // frame budget the streaming may use, and the chunk size bounds
 const TARGET_FRAME_MS = 12;
@@ -16,6 +16,9 @@ const HIDDEN_CHUNK = 160;
 const HIDDEN_TICK_MS = 12;
 // hold streaming this long after input so the interaction gets the frames
 const INPUT_QUIET_MS = 300;
+// except this close to the end of the scroller: the scroll area ends where mounting stopped, so
+// yielding to a fast scroll stopped it dead at the last mounted row until the wheel went quiet
+const RUNWAY_SCREENS = 3;
 
 // shared across lists: chunk size + issue frame + frame slot, so two lists
 // never mount in the same frame
@@ -89,7 +92,7 @@ export function useStreamedSlice<T>(
         return;
       }
       onFrame(frameTs);
-      if (isRevealed() && inputRecently(INPUT_QUIET_MS)) {
+      if (isRevealed() && inputRecently(INPUT_QUIET_MS) && !nearScrollEnd(RUNWAY_SCREENS)) {
         raf = requestAnimationFrame(advance);
         return;
       }
