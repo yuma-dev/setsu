@@ -84,12 +84,24 @@ function removeInputWatch(): void {
   document.removeEventListener("mousedown", onMouseInput);
 }
 
-export function enableGridNavigation(): void {
-  if (getVisibleCards().length === 0) return;
+/** `startName` is the clip to put the ring on, else the first card on screen. card 0 smooth-scrolled
+ * the library back to the top on every player close while any pad was connected */
+export function enableGridNavigation(startName?: string): void {
+  const cards = getVisibleCards();
+  if (cards.length === 0) return;
   enabled = true;
-  focusIndex = 0;
+  const named = startName ? cards.findIndex((card) => card.dataset.originalName === startName) : -1;
+  focusIndex = named >= 0 ? named : firstOnScreen(cards);
   updateGridSelection();
   installInputWatch();
+}
+
+function firstOnScreen(cards: HTMLElement[]): number {
+  const scroller = gridEl()?.closest<HTMLElement>(".clip-scroll");
+  if (!scroller) return 0;
+  const top = scroller.getBoundingClientRect().top;
+  const index = cards.findIndex((card) => card.getBoundingClientRect().bottom > top);
+  return index >= 0 ? index : 0;
 }
 
 export function disableGridNavigation(): void {

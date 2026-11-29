@@ -1647,7 +1647,7 @@ async function closePlayer() {
 
   if (state.gamepadManager && state.gamepadManager.isGamepadConnected() && callbacks.getVisibleClips && callbacks.getVisibleClips().length > 0) {
     setTimeout(() => {
-      if (callbacks.enableGridNavigation) callbacks.enableGridNavigation();
+      if (callbacks.enableGridNavigation) callbacks.enableGridNavigation(originalName);
     }, 200);
   }
 }
