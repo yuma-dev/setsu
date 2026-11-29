@@ -393,7 +393,7 @@ function VideoPlayer({ clipLocation, clips, renameClip, removeClips, markClipsWa
       toggleFavorite: () => toggleFavoriteRef.current(),
       // player re-enables grid nav (library/gridNavigation.ts) on close while a gamepad is
       // connected (player-legacy:1747)
-      enableGridNavigation: () => enableGridNavigation(),
+      enableGridNavigation: (startName?: string) => enableGridNavigation(startName),
       disableGridNavigation: () => disableGridNavigation(),
       openCurrentGridSelection: () => openCurrentGridSelection(),
       moveGridSelection: (direction: GridDirection) => moveGridSelection(direction),
