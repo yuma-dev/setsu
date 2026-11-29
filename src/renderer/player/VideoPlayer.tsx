@@ -13,6 +13,7 @@ import {
 } from "./playerExport";
 import { hideExportProgress, showExportProgress } from "./exportToast";
 import { installUiBlur } from "../ui/uiBlur";
+import { revealClip } from "../library/lastOpened";
 import { useConfirm } from "../ui/ConfirmDialog";
 import { useToast } from "../ui/Toast";
 import { useProfile } from "../shell/useProfile";
@@ -404,7 +405,7 @@ function VideoPlayer({ clipLocation, clips, renameClip, removeClips, markClipsWa
       clearSaveTitleTimeout: () => window.clearTimeout(titleTimerRef.current),
       removeClipTitleEditingListeners: noop,
       updateClipDisplay: noop,
-      smoothScrollToElement: noop,
+      revealClip: (name: string) => revealClip(name),
       getVisibleClips: () => getVisibleCards(),
     };
 

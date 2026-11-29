@@ -13,6 +13,7 @@ import { FavoriteContext, type FavoriteFn } from "./favoriteContext";
 import ContextMenuHost, { type ContextMenuHandle } from "./ContextMenuHost";
 import { useToast } from "../ui/Toast";
 import { useStreamedSlice } from "../ui/useStreamedSlice";
+import { setClipRevealer } from "./lastOpened";
 import type { LocalClip } from "./types";
 
 interface ClipGridProps {
@@ -345,6 +346,43 @@ function ClipGrid({
     }
   }, [collapsed]);
 
+  // player close: scroll to the clip it ended on, only when that card isn't fully on screen
+  const revealRef = useRef({ groups, collapsed, layoutHint });
+  useEffect(() => {
+    revealRef.current = { groups, collapsed, layoutHint };
+  }, [groups, collapsed, layoutHint]);
+  useEffect(
+    () =>
+      setClipRevealer((name) => {
+        const scroller = scrollRef.current;
+        const grid = gridRef.current;
+        if (!scroller || !grid) return;
+        const view = scroller.getBoundingClientRect();
+        const card = grid.querySelector<HTMLElement>(`.clip-item[data-original-name="${CSS.escape(name)}"]`);
+        if (card) {
+          const r = card.getBoundingClientRect();
+          if (r.top >= view.top && r.bottom <= view.bottom) return;
+          const partly = r.bottom > view.top && r.top < view.bottom;
+          const near = r.bottom > view.top - view.height && r.top < view.bottom + view.height;
+          card.scrollIntoView({ block: partly ? "nearest" : "center", behavior: near ? "smooth" : "auto" });
+          if (!near) settleOn(scroller, name);
+          return;
+        }
+        // not mounted: a windowed row of a virtualized group, placed from the group's row layout
+        const { groups: list, collapsed: closed, layoutHint: hint } = revealRef.current;
+        const group = list.find((g) => g.clips.some((c) => c.originalName === name));
+        if (!group || closed[group.name] || !hint) return;
+        const content = grid.querySelector<HTMLElement>(`.clip-group[data-group="${CSS.escape(group.name)}"] .clip-group-virtual`);
+        if (!content) return;
+        const index = group.clips.findIndex((c) => c.originalName === name);
+        // 24 is VirtualClipCards' base padding
+        const top = content.getBoundingClientRect().top - view.top + scroller.scrollTop + 24 + Math.floor(index / hint.cols) * hint.rowH;
+        scroller.scrollTo({ top: top - (scroller.clientHeight - hint.rowH) / 2 });
+        settleOn(scroller, name);
+      }),
+    [],
+  );
+
   return (
     <ObserveContext.Provider value={observe}>
       <HoverContext.Provider value={hover}>
@@ -392,6 +430,20 @@ function ClipGrid({
         </RenameContext.Provider>
       </HoverContext.Provider>
     </ObserveContext.Provider>
+  );
+}
+
+// after a far jump, culled cards near the target un-cull at their real height and can push it off
+// screen; one check two frames later re-centers it
+function settleOn(scroller: HTMLElement, name: string): void {
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      const card = scroller.querySelector<HTMLElement>(`.clip-item[data-original-name="${CSS.escape(name)}"]`);
+      if (!card) return;
+      const view = scroller.getBoundingClientRect();
+      const r = card.getBoundingClientRect();
+      if (r.top < view.top || r.bottom > view.bottom) card.scrollIntoView({ block: "center" });
+    }),
   );
 }
 

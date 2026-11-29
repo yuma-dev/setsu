@@ -1610,28 +1610,13 @@ async function closePlayer() {
     elements.clipTitle.value = "";
   }
 
-  document.querySelectorAll('.clip-item.last-opened').forEach(clip => {
-    clip.classList.remove('last-opened');
-  });
-
   if (originalName) {
     if (callbacks.updateClipDisplay) callbacks.updateClipDisplay(originalName);
-    const clipElement = document.querySelector(`.clip-item[data-original-name="${CSS.escape(originalName)}"]`);
-    if (clipElement) {
-      logger.info('Found clip element to scroll to:', {
-        originalName,
-        elementExists: !!clipElement,
-        elementPosition: clipElement.getBoundingClientRect()
-      });
-
-      clipElement.classList.add('last-opened');
-      
-      setTimeout(() => {
-        if (callbacks.smoothScrollToElement) callbacks.smoothScrollToElement(clipElement);
-      }, 50);
-    } else {
-      logger.warn('Clip element not found for scrolling:', originalName);
-    }
+    // before the gamepad ring below (200 ms), so the card it lands on is mounted and on screen.
+    // the card may be in a windowed row and not mounted yet, the library handles that
+    setTimeout(() => {
+      if (callbacks.revealClip) callbacks.revealClip(originalName);
+    }, 50);
   }
 
   state.currentClip = null;
@@ -2454,11 +2439,6 @@ async function openClip(originalName, customName) {
 
     const currentIndex = state.currentClipList.findIndex(clip => clip.originalName === originalName);
     if (currentIndex !== -1) {
-      const lastOpenedElement = document.querySelector(`.clip-item[data-original-name="${CSS.escape(originalName)}"]`);
-      if (lastOpenedElement) {
-        lastOpenedElement.classList.add('last-opened');
-      }
-
       if (callbacks.updateNavigationButtons) {
         callbacks.updateNavigationButtons();
       }
@@ -2758,7 +2738,7 @@ let callbacks = {
   clearSaveTitleTimeout: null,
   removeClipTitleEditingListeners: null,
   updateClipDisplay: null,
-  smoothScrollToElement: null,
+  revealClip: null,
   getVisibleClips: null
 };
 

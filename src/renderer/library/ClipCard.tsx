@@ -4,6 +4,7 @@ import { useHover } from "./hoverContext";
 import { useSelection } from "./selectionContext";
 import { useRename } from "./renameContext";
 import { useFavorite } from "./favoriteContext";
+import { takeHighlight } from "./lastOpened";
 import { absoluteTime, relativeTime } from "./time";
 import { getCachedGameIcon, loadGameIcon, watchGameIcon, type GameIcon } from "./gameIcon";
 import ParticipantAvatars from "./ParticipantAvatars";
@@ -50,6 +51,7 @@ function ClipCard({ clip, thumbnailPath, grayscaleIcons, showNewIndicators, medi
     const el = ref.current;
     if (!el) return;
     if (selection?.isSelected(clip.originalName)) el.classList.add("selected");
+    takeHighlight(el, clip.originalName);
     return observe ? observe(el) : undefined;
   }, [observe, selection, clip.originalName]);
 
