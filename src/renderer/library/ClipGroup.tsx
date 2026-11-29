@@ -33,7 +33,7 @@ function ClipGroup({ group, thumbnails, grayscaleIcons, showNewIndicators, colla
   const shown = useStreamedSlice(group.clips, expanded && !virtualized, { initial: 12, perFrame: 80 });
 
   return (
-    <section className="clip-group">
+    <section className="clip-group" data-group={group.name}>
       <button
         type="button"
         className="clip-group-header"

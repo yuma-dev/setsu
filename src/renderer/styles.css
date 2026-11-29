@@ -2423,6 +2423,26 @@ body.ui-blur-exit .app-body {
   border-color: transparent;
   box-shadow: 0 0 18px color-mix(in srgb, var(--color-accent-hover) 45%, transparent);
 }
+/* the clip the player just closed on (library/lastOpened.ts): the focus ring's outline and glow,
+   held a moment then faded. no fill-mode, so a focused card's own ring is back once it ends */
+.clip-item.last-opened {
+  z-index: 9;
+}
+.clip-item.last-opened .clip-item-media-container {
+  animation: last-opened-fade 3s ease-out;
+}
+@keyframes last-opened-fade {
+  0%, 35% {
+    outline: 2px solid var(--color-accent-hover);
+    outline-offset: 2px;
+    box-shadow: 0 0 18px color-mix(in srgb, var(--color-accent-hover) 45%, transparent);
+  }
+  100% {
+    outline: 2px solid transparent;
+    outline-offset: 2px;
+    box-shadow: 0 0 18px transparent;
+  }
+}
 .clip-item.grid-focused .clip-item-media-container::after {
   content: "";
   position: absolute;
