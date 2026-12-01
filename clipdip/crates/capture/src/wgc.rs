@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, Context, Result};
 use tracing::{debug, info, warn};
 use windows::core::Interface;
-use windows::Foundation::TypedEventHandler;
+use windows::Foundation::{TimeSpan, TypedEventHandler};
 use windows::Graphics::Capture::{
     Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
 };
@@ -36,6 +36,8 @@ use crate::CapturedFrame;
 const POOL_SIZE: usize = 4;
 /// WGC frame pool depth; 2 is the minimum since we drain to newest every acquire.
 const WGC_BUFFERS: i32 = 2;
+/// 1 ms in 100ns units, so delivery follows the monitor refresh instead of a 16 ms floor.
+const MIN_UPDATE_INTERVAL_100NS: i64 = 10_000;
 /// A session can go silent without firing `Closed` (2026-10-05: 5.5 h of one
 /// still, every save frozen). A fresh session always sends an initial frame, so
 /// reopening after this much quiet is free on a static screen and bounds a dead one.
@@ -107,6 +109,13 @@ impl Session {
             // best-effort: hide the yellow capture border (Win11+)
             if let Err(e) = session.SetIsBorderRequired(false) {
                 info!(error = ?e, "WGC: capture border can't be hidden on this OS");
+            }
+            // default is 16 ms, which snaps to every 3rd refresh at 165 Hz (55 fps) and
+            // left 27% repeats in the 60 Hz tick. 1 ms: 0.1% (examples/wgc_rate.rs)
+            if let Err(e) = session.SetMinUpdateInterval(TimeSpan {
+                Duration: MIN_UPDATE_INTERVAL_100NS,
+            }) {
+                info!(error = ?e, "WGC: MinUpdateInterval not settable on this OS");
             }
 
             let closed = Arc::new(AtomicBool::new(false));
