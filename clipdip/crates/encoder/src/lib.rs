@@ -35,13 +35,12 @@ pub enum CodecPreference {
 /// default). VBR is for callers wanting a hard average bitrate.
 #[derive(Clone, Copy, Debug)]
 pub enum RateControl {
-    /// `qp` scale is codec-specific: H.264/HEVC 0-51, AV1 0-255 (lower = better;
-    /// AV1 ~28 is roughly H.264 QP 20 perceptually).
+    /// `qp` is on the H.264 0-51 scale for both codecs; AV1 gets the measured
+    /// equal-quality value ([`encoder::av1_cq_for`]) times 4 on its 0-255 scale.
     ConstantQp { qp: u32 },
     /// NVENC target-quality VBR (targetQuality + maxBitRate/VBV): behaves like
     /// constant quality below the cap, trades quality for a bounded clip size above it.
-    /// `cq` always uses the H.264 0-51 scale (targetQuality is codec-agnostic
-    /// don't apply AV1's x4 QP scaling). Encoder derates `max_bps` ~0.6x for AV1.
+    /// `cq` is on the H.264 0-51 scale; AV1 gets the matched CQ and 0.75x `max_bps`.
     CappedQuality { cq: u32, max_bps: u32 },
     /// Peak is set to 1.5x `avg_bps` by the encoder.
     Vbr { avg_bps: u32 },
@@ -49,8 +48,8 @@ pub enum RateControl {
 
 impl Default for RateControl {
     fn default() -> Self {
-        // near-lossless default for AV1; H.264 gets a tighter QP via `qp_for_codec`
-        Self::ConstantQp { qp: 28 }
+        // H.264 scale, same as the config default
+        Self::ConstantQp { qp: 27 }
     }
 }
 
