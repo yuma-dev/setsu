@@ -23,7 +23,7 @@ use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use parking_lot::Mutex;
 use serde::Serialize;
 use serde_json::{json, Value};
-use tracing::{debug, info, warn};
+use tracing::{debug, info, trace, warn};
 
 use ipc::{Connection, OP_CLOSE, OP_HANDSHAKE, OP_PING};
 use oauth::{TokenError, TokenResponse, TokenStore};
@@ -728,7 +728,7 @@ fn request(
     if conn.send_command(cmd, args, nonce).is_err() {
         return Err(ReqError::Closed);
     }
-    debug!("discord: -> sent '{cmd}' (nonce {nonce}), awaiting response");
+    trace!("discord: -> sent '{cmd}' (nonce {nonce}), awaiting response");
     let deadline = Instant::now() + timeout;
     loop {
         let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
