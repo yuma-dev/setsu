@@ -33,8 +33,9 @@ export interface ClipdipConfig {
     include_cursor?: boolean;
     gop_seconds?: number;
     codec?: "prefer_av1" | "force_h264" | "force_av1";
-    /** Bitrate ceiling override: absent = automatic per quality tier, 0 = uncapped, n = explicit bps. */
-    quality_cap_bps?: number;
+    /** Bitrate ceiling override: absent = automatic per quality tier, 0 = uncapped, n = bps at the
+     *  1440p60 H.264 reference (scaled to the real setup). null in a patch removes it (back to auto). */
+    quality_cap_bps?: number | null;
     rate_control?: ClipdipRateControl;
     recording_quality?: ClipdipRecordingQuality;
   };

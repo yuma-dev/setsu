@@ -26,6 +26,8 @@ export interface MonitorInfo {
   width: number;
   height: number;
   is_primary?: boolean;
+  /** current refresh rate; missing from older recorder builds, null when windows won't say */
+  refresh_hz?: number | null;
 }
 
 export interface FilenameVariable {
@@ -213,7 +215,9 @@ export function ClipdipProvider({ active, children }: { active: boolean; childre
         const next: ClipdipConfig = structuredClone(prev ?? {});
         const merge = (t: Record<string, unknown>, s: Record<string, unknown>) => {
           for (const [k, v] of Object.entries(s)) {
-            if (
+            if (v === null) {
+              delete t[k];
+            } else if (
               v && typeof v === "object" && !Array.isArray(v) && !("mode" in v) &&
               t[k] && typeof t[k] === "object" && !Array.isArray(t[k])
             ) {

@@ -1,0 +1,512 @@
+/* settings > recorder > video: the quality comparison across the top, compact cards below */
+
+.settings-page.roomy {
+  max-width: 1680px;
+}
+.vset {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.vset-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+.vset-grid > .vcard.wide {
+  grid-column: 1 / -1;
+}
+@media (max-width: 1120px) {
+  .vset-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* cards */
+.vcard {
+  padding: 14px 18px 16px;
+  border: 0.5px solid var(--color-border);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.02);
+}
+.vcard-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.vcard-icon {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  color: var(--color-accent-glyph);
+  background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+  border: 0.5px solid color-mix(in srgb, var(--color-accent-glyph) 22%, transparent);
+}
+.vcard-text {
+  flex: 1;
+  min-width: 0;
+}
+.vcard .vcard-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -0.005em;
+  text-transform: none;
+  color: var(--color-text-primary);
+}
+.vcard-text p {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+.vcard-aside {
+  flex: none;
+}
+.vcard-note {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--color-text-muted);
+}
+.vcard-warn {
+  margin: 0;
+  padding: 11px 14px;
+  border-radius: 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #f3c6a5;
+  background: rgba(240, 150, 90, 0.08);
+  border: 0.5px solid rgba(240, 150, 90, 0.3);
+}
+.vcard-head + .set-row {
+  padding-top: 0;
+}
+.vcard > .set-row:last-child {
+  padding-bottom: 0;
+}
+/* advanced: closed it's just the card header with its toggle */
+.vcard-head:last-child {
+  margin-bottom: 0;
+}
+.vq-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.vq-link:hover {
+  color: var(--color-text-primary);
+  background: rgba(255, 255, 255, 0.06);
+}
+.vq-link svg {
+  transition: transform 160ms ease;
+}
+.vq-link svg.flip {
+  transform: rotate(180deg);
+}
+.vadv .set-row-desc {
+  max-width: 520px;
+}
+.vkbd {
+  padding: 2px 7px;
+  border-radius: 6px;
+  font: 600 11.5px/1.6 ui-monospace, "Cascadia Mono", Consolas, monospace;
+  color: var(--color-text-primary);
+  background: rgba(255, 255, 255, 0.08);
+  border: 0.5px solid var(--color-border-hover);
+}
+
+/* the comparison */
+.vq-hero {
+  padding: 14px 16px 16px;
+  border-radius: 18px;
+  background:
+    radial-gradient(70% 90% at 100% 0%, color-mix(in srgb, var(--color-accent) 16%, transparent), transparent 60%),
+    rgba(255, 255, 255, 0.02);
+}
+.vq-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.vq-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.vq-icon {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  border: 0.5px solid var(--color-border);
+  background: rgba(0, 0, 0, 0.3);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition: color 120ms ease, background 120ms ease;
+}
+.vq-icon:hover {
+  color: var(--color-text-primary);
+  background: rgba(255, 255, 255, 0.08);
+}
+.vq-panes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.vq-pane {
+  margin: 0;
+  min-width: 0;
+}
+.vq-stage {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #000;
+  border: 0.5px solid var(--color-border-hover);
+  cursor: zoom-in;
+  isolation: isolate;
+}
+/* framing and hover zoom set transform from code (useFraming), always from the top left */
+.vq-layer {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 0;
+  transition: transform 180ms ease;
+}
+.vq-paused {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  z-index: 1;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.62);
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+}
+.vq-layer video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.vq-chip {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.62);
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+}
+.vq-chip.accent {
+  background: color-mix(in srgb, var(--color-accent) 72%, rgba(0, 0, 0, 0.5));
+}
+.vq-chip em {
+  font-style: normal;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+/* quality tiles, under the pictures */
+.vq-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+@media (max-width: 1120px) {
+  .vq-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.vq-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 11px 13px;
+  border-radius: 12px;
+  border: 0.5px solid var(--color-border);
+  background: rgba(255, 255, 255, 0.025);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, transform 140ms ease;
+}
+.vq-tile:hover {
+  border-color: var(--color-border-hover);
+  background: rgba(255, 255, 255, 0.04);
+}
+.vq-tile:active {
+  transform: scale(0.99);
+}
+.vq-tile.on {
+  border-color: color-mix(in srgb, var(--color-accent-glyph) 55%, transparent);
+  background:
+    radial-gradient(120% 90% at 100% 0%, color-mix(in srgb, var(--color-accent) 22%, transparent), transparent 70%),
+    rgba(255, 255, 255, 0.04);
+}
+.vq-tile-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-right: 22px;
+}
+.vq-tile-top b {
+  font-size: 13.5px;
+  font-weight: 650;
+}
+.vq-tile-top em {
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  color: var(--color-accent-glyph);
+  background: color-mix(in srgb, var(--color-accent) 18%, transparent);
+}
+.vq-tile-check {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: #fff;
+  background: var(--color-accent-glyph);
+}
+.vq-tile-desc {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--color-text-secondary);
+}
+.vq-tile-size {
+  margin-top: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 3px;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-muted);
+}
+.vq-tile.on .vq-tile-size {
+  color: var(--color-text-secondary);
+}
+.vq-tile:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+/* snap-point picker; the custom chip turns into a number field in place */
+.vopt-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.vopt {
+  flex: 1 1 0;
+  min-width: 64px;
+  min-height: 50px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 7px 8px;
+  border-radius: 10px;
+  border: 0.5px solid var(--color-border);
+  background: rgba(255, 255, 255, 0.025);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+.vopt:hover:not(:disabled) {
+  border-color: var(--color-border-hover);
+}
+.vopt b {
+  font-size: 14px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.vopt span {
+  font-size: 10.5px;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+.vopt.on {
+  border-color: color-mix(in srgb, var(--color-accent-glyph) 55%, transparent);
+  background: color-mix(in srgb, var(--color-accent) 16%, rgba(255, 255, 255, 0.03));
+}
+.vopt.on span {
+  color: var(--color-accent-glyph);
+}
+.vopt.custom:not(.on) {
+  border-style: dashed;
+}
+.vopt.editing {
+  cursor: text;
+}
+.vopt.editing input {
+  width: 100%;
+  max-width: 72px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 650;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  -moz-appearance: textfield;
+}
+.vopt.editing input::-webkit-outer-spin-button,
+.vopt.editing input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.vopt:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+/* segmented control, same as the discord tabs */
+.vq-seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.3);
+  border: 0.5px solid var(--color-border);
+}
+.vq-seg.wide {
+  display: flex;
+}
+.vq-seg button {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+.vq-seg button:hover:not(:disabled) {
+  color: var(--color-text-primary);
+}
+.vq-seg button.on {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--color-text-primary);
+}
+.vq-seg button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+/* fullscreen */
+.vq-full {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 24px 22px;
+  background: rgba(4, 4, 6, 0.97);
+  backdrop-filter: blur(10px);
+  animation: vq-full-in 160ms ease;
+}
+@keyframes vq-full-in {
+  from {
+    opacity: 0;
+  }
+}
+.vq-full-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.vq-full-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  align-items: center;
+}
+/* as wide as the window allows while both 16:9 pictures still fit its height */
+.vq-full-body .vq-panes {
+  width: min(100%, calc((100vh - 160px) * 32 / 9 + 8px));
+  margin: 0 auto;
+}
+.vq-full-foot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+}
+.vq-full-size {
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+}
+.vq-use {
+  height: 34px;
+  padding: 0 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
