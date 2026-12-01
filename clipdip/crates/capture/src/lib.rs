@@ -503,6 +503,8 @@ pub struct OutputInfo {
     pub width: u32,
     pub height: u32,
     pub device_name: String,
+    /// the primary monitor always sits at the desktop origin
+    pub is_primary: bool,
 }
 
 /// Every DXGI output on the display adapter, for picking `video.output_index`.
@@ -527,6 +529,8 @@ pub fn list_outputs() -> Result<Vec<OutputInfo>> {
                         height: (desc.DesktopCoordinates.bottom - desc.DesktopCoordinates.top)
                             as u32,
                         device_name,
+                        is_primary: desc.DesktopCoordinates.left == 0
+                            && desc.DesktopCoordinates.top == 0,
                     });
                     i += 1;
                 }

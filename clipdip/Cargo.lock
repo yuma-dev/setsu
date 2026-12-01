@@ -492,6 +492,7 @@ version = "3.9.0"
 dependencies = [
  "anyhow",
  "clipdip-audio",
+ "clipdip-capture",
  "clipdip-core",
  "clipdip-diagnostics",
  "clipdip-discord",
