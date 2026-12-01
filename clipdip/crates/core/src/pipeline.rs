@@ -1569,7 +1569,7 @@ fn save_clip_with_stem(
         let first_a_pts = pkts.first().map(|p| p.pts_100ns).unwrap_or(t0);
         let offset_secs = (first_a_pts - t0).max(0) as f64 / 1e7;
         let wav_path = cfg.output.directory.join(format!("{stem}.{label}.wav"));
-        match write_wav(&wav_path, *fmt, &pkts) {
+        match write_wav(&wav_path, *fmt, &pkts, t_last) {
             Ok(_) => audio_tracks.push(AudioTrack {
                 path: wav_path,
                 title: friendly_name.clone(),
@@ -1689,7 +1689,12 @@ fn save_clip_with_stem(
 
 /// Write a minimal RIFF/WAVE file. Header sizes are patched after the
 /// payload is written so the file is valid regardless of total length.
-fn write_wav(path: &PathBuf, fmt: WaveFormat, pkts: &[&EncodedPacket]) -> Result<u64> {
+fn write_wav(
+    path: &PathBuf,
+    fmt: WaveFormat,
+    pkts: &[&EncodedPacket],
+    end_100ns: i64,
+) -> Result<u64> {
     if pkts.is_empty() {
         return Ok(0);
     }
@@ -1718,31 +1723,37 @@ fn write_wav(path: &PathBuf, fmt: WaveFormat, pkts: &[&EncodedPacket]) -> Result
     let sample_rate = fmt.sample_rate as i64;
     // half a WASAPI period (~5ms): ignores jitter, catches real dropouts
     const GAP_THRESHOLD_100NS: i64 = 50_000;
+    let pad = |f: &mut File, delta: i64| -> Result<u64> {
+        if delta <= GAP_THRESHOLD_100NS {
+            return Ok(0);
+        }
+        // round to nearest whole frame, never negative
+        let missing_frames = (delta * sample_rate + 5_000_000) / 10_000_000;
+        let silence_bytes = missing_frames.max(0) as u64 * frame_bytes;
+        let chunk = vec![0u8; silence_bytes.min(64 * 1024) as usize];
+        let mut remaining = silence_bytes;
+        while remaining > 0 {
+            let n = remaining.min(chunk.len() as u64) as usize;
+            f.write_all(&chunk[..n])?;
+            remaining -= n as u64;
+        }
+        Ok(silence_bytes)
+    };
     let mut data_bytes = 0u64;
     let mut prev_end_pts: Option<i64> = None;
     for p in pkts {
         if let Some(end) = prev_end_pts {
-            let delta = p.pts_100ns - end;
-            if delta > GAP_THRESHOLD_100NS {
-                // round to nearest whole frame, never negative
-                let missing_frames = (delta * sample_rate + 5_000_000) / 10_000_000;
-                if missing_frames > 0 {
-                    let silence_bytes = (missing_frames as u64) * frame_bytes;
-                    let chunk = vec![0u8; silence_bytes.min(64 * 1024) as usize];
-                    let mut remaining = silence_bytes;
-                    while remaining > 0 {
-                        let n = remaining.min(chunk.len() as u64) as usize;
-                        f.write_all(&chunk[..n])?;
-                        remaining -= n as u64;
-                    }
-                    data_bytes += silence_bytes;
-                }
-            }
+            data_bytes += pad(&mut f, p.pts_100ns - end)?;
         }
         f.write_all(&p.bytes)?;
         data_bytes += p.bytes.len() as u64;
         let num_frames = (p.bytes.len() as u64 / frame_bytes) as i64;
         prev_end_pts = Some(p.pts_100ns + num_frames * 10_000_000 / sample_rate);
+    }
+    // a loopback that went quiet before the save sent nothing after, and the track
+    // ended early (14 of 325 clips, up to 59 s short)
+    if let Some(end) = prev_end_pts {
+        data_bytes += pad(&mut f, end_100ns - end)?;
     }
 
     let total = f.metadata()?.len();
