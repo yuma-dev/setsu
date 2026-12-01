@@ -1259,6 +1259,9 @@ fn video_loop(
             .encode_frame(&frame.texture, pts)
             .context("encode frame")?;
         warn_if_slow("encode_frame", t_enc.elapsed());
+        if frame.was_repeat {
+            ring.note_repeat(pts);
+        }
 
         let _t_push = clipdip_profile::start("pipeline.ring_push");
         let t_push = Instant::now();
@@ -1443,6 +1446,14 @@ fn save_clip_with_stem(
     } else {
         cfg.video.fps as f64
     };
+    // frames that showed something new; a still screen repeats legitimately, a game
+    // that sits well under target fps for a whole clip means capture is starved
+    let repeat_frames = ring.repeats_between(t0, t_last);
+    let new_fps = if span_secs > 0.0 {
+        video_pkts.len().saturating_sub(repeat_frames + 1) as f64 / span_secs
+    } else {
+        0.0
+    };
 
     // ffmpeg auto-detects format from extension; a mismatched .h264 with AV1 OBUs looks broken
     let video_ext = match codec {
@@ -1605,6 +1616,8 @@ fn save_clip_with_stem(
         actual_fps,
         target_fps = cfg.video.fps,
         frames = video_pkts.len(),
+        repeat_frames,
+        new_fps = format!("{new_fps:.1}"),
         span_secs,
         "muxing with measured fps",
     );
@@ -1674,6 +1687,8 @@ fn save_clip_with_stem(
         Some(serde_json::json!({
             "duration_secs": span_secs,
             "actual_fps": actual_fps,
+            "new_fps": new_fps,
+            "repeat_frames": repeat_frames,
             "target_fps": cfg.video.fps,
             "video_packets": video_pkts.len(),
             "mp4_bytes": mp4_bytes,
