@@ -1508,16 +1508,25 @@ fn save_clip_with_stem(
         .inspect_err(|e| report_disk_error("create", e))
         .with_context(|| format!("create {}", video_path.display()))?;
     // ffmpeg's obu demuxer needs every TU (incl. sequence header) to start with a TD, else
-    // "Missing Temporal Delimiter"; nvEncGetSequenceParams gives a bare SEQ_HDR, so wrap it.
+    // "Missing Temporal Delimiter"; nvEncGetSequenceParams gives a bare SEQ_HDR.
+    // a TU of its own took frame slot 0 in the demuxer, so every clip held its keyframe
+    // for two frames and ran one frame behind the audio. it goes inside the first TU now
+    let mut first_written = false;
     if matches!(codec, ActiveCodec::Av1) && !codec_header.is_empty() {
         // OBU_TEMPORAL_DELIMITER, obu_has_size_field=1, payload size=0
         const AV1_TD: [u8; 2] = [0x12, 0x00];
-        vf.write_all(&AV1_TD)
-            .inspect_err(|e| report_disk_error("header", e))
-            .with_context(|| format!("write TD to {}", video_path.display()))?;
-        vf.write_all(codec_header)
-            .inspect_err(|e| report_disk_error("header", e))
-            .with_context(|| format!("write SEQ_HDR to {}", video_path.display()))?;
+        let first = video_pkts.first().map(|p| &p.bytes[..]).unwrap_or(&[]);
+        let (lead, rest): (&[u8], &[u8]) = if first.starts_with(&AV1_TD) {
+            first_written = true;
+            (&AV1_TD, &first[AV1_TD.len()..])
+        } else {
+            (&AV1_TD, &[])
+        };
+        for (part, what) in [(lead, "TD"), (&codec_header[..], "SEQ_HDR"), (rest, "first TU")] {
+            vf.write_all(part)
+                .inspect_err(|e| report_disk_error("header", e))
+                .with_context(|| format!("write {what} to {}", video_path.display()))?;
+        }
     } else if !codec_header.is_empty() {
         vf.write_all(codec_header)
             .inspect_err(|e| report_disk_error("header", e))
@@ -1527,7 +1536,7 @@ fn save_clip_with_stem(
     let total_pkts = video_pkts.len().max(1);
     // every 2% of the packets, plenty for a bar and nothing next to the write itself
     let step = (total_pkts / 50).max(1);
-    for (i, p) in video_pkts.iter().enumerate() {
+    for (i, p) in video_pkts.iter().enumerate().skip(first_written as usize) {
         vf.write_all(&p.bytes)
             .inspect_err(|e| report_disk_error("packet", e))
             .with_context(|| format!("write {}", video_path.display()))?;
