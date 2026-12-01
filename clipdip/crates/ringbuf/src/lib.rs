@@ -86,6 +86,10 @@ pub struct RingStats {
     /// Newest video PTS when the last recording hold was released (`i64::MIN`
     /// = never). Release evicts the whole backlog, so pressure signals near it are expected.
     pub hold_released_pts: i64,
+    /// Video frames buffered, and how many of them re-sent the previous image because
+    /// capture had nothing new. A 55 fps source under a 60 fps tick hid here for months
+    pub video_frames: u64,
+    pub video_repeats: u64,
 }
 
 impl RingStats {
@@ -121,6 +125,8 @@ struct RingInner {
     pressure_eviction_pts: i64,
     /// See [`RingStats::hold_released_pts`].
     hold_released_pts: i64,
+    /// PTS of buffered video frames that were repeats, oldest first; trimmed with the packets
+    repeats: std::collections::VecDeque<i64>,
 }
 
 impl PacketRing {
@@ -140,6 +146,7 @@ impl PacketRing {
                 hold_from_pts: None,
                 pressure_eviction_pts: i64::MIN,
                 hold_released_pts: i64::MIN,
+                repeats: std::collections::VecDeque::new(),
             }),
         }
     }
@@ -183,6 +190,17 @@ impl PacketRing {
         }
     }
 
+    /// Marks the video frame at `pts` as a repeat of the one before it.
+    pub fn note_repeat(&self, pts: i64) {
+        self.inner.lock().repeats.push_back(pts);
+    }
+
+    /// Repeat frames with `t0 <= pts <= t1`.
+    pub fn repeats_between(&self, t0: i64, t1: i64) -> usize {
+        let g = self.inner.lock();
+        g.repeats.iter().filter(|&&t| t >= t0 && t <= t1).count()
+    }
+
     /// Snapshot the current contents. Cheap because packet bytes are Arc'd.
     pub fn snapshot(&self) -> Vec<EncodedPacket> {
         let g = self.inner.lock();
@@ -199,10 +217,12 @@ impl PacketRing {
         let g = self.inner.lock();
         let mut video_bytes: u64 = 0;
         let mut video_keyframe_bytes: u64 = 0;
+        let mut video_frames: u64 = 0;
         let mut first_pts: Option<i64> = None;
         let mut last_pts: i64 = 0;
         for p in g.packets.iter().filter(|p| p.stream_id == STREAM_VIDEO) {
             video_bytes += p.bytes.len() as u64;
+            video_frames += 1;
             if p.is_keyframe {
                 video_keyframe_bytes += p.bytes.len() as u64;
             }
@@ -220,6 +240,8 @@ impl PacketRing {
             newest_video_pts: g.newest_video_pts,
             pressure_eviction_pts: g.pressure_eviction_pts,
             hold_released_pts: g.hold_released_pts,
+            video_frames,
+            video_repeats: g.repeats.len() as u64,
         }
     }
 
@@ -282,6 +304,9 @@ impl RingInner {
                 if let Some(pkt) = self.packets.pop_front() {
                     self.bytes_used -= pkt.size_in_bytes();
                 }
+            }
+            while self.repeats.front().is_some_and(|&t| t < cut_pts) {
+                self.repeats.pop_front();
             }
         }
     }
@@ -360,6 +385,25 @@ mod tests {
         assert!(after[0].stream_id == STREAM_VIDEO && after[0].is_keyframe);
         // should be the second IDR (pts 3), not the first
         assert_eq!(after[0].pts_100ns, 3);
+    }
+
+    #[test]
+    fn repeats_leave_with_their_gop() {
+        let r = PacketRing::new(2000);
+        r.push(video_idr(0, 1000));
+        r.push(video_p(1, 1000));
+        r.note_repeat(1);
+        r.push(video_p(2, 10));
+        r.note_repeat(2);
+        assert_eq!(r.stats().video_repeats, 2);
+        assert_eq!(r.repeats_between(0, 1), 1);
+
+        r.push(video_idr(3, 100));
+        r.push(video_p(4, 10));
+        r.note_repeat(4);
+        let s = r.stats();
+        assert_eq!((s.video_frames, s.video_repeats), (2, 1));
+        assert_eq!(r.repeats_between(0, 10), 1);
     }
 
     #[test]

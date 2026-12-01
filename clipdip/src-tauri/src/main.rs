@@ -2137,9 +2137,17 @@ fn health_loop(
             } else {
                 0.0
             };
+            // new frames per second across the ring; well under target while a game
+            // runs means capture is starved (wgc's 16 ms floor gave 55 at 165 Hz)
+            let new_fps = if span_secs > 0.0 {
+                stats.video_frames.saturating_sub(stats.video_repeats) as f64 / span_secs
+            } else {
+                0.0
+            };
             debug!(
                 frame_idle_secs = idle_secs,
                 ring_span_secs = span_secs,
+                new_fps = format!("{new_fps:.1}"),
                 ring_video_mb = stats.video_bytes / 1_000_000,
                 video_mbps = format!("{video_mbps:.1}"),
                 keyframe_share = format!("{kf_share:.2}"),
