@@ -96,7 +96,10 @@ async function getConfig() {
 
 function deepMerge(target, patch) {
   for (const [key, value] of Object.entries(patch)) {
-    if (
+    // TOML has no null; it means "drop the key" so serde falls back to its default
+    if (value === null) {
+      delete target[key];
+    } else if (
       value && typeof value === 'object' && !Array.isArray(value) &&
       // mode-tagged tables (rate_control, recording_quality) replace whole: merging leaves stale
       // variant fields serde rejects

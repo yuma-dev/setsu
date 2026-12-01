@@ -131,7 +131,9 @@ export default function SettingsView({ lib, filter }: SettingsViewProps) {
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
               key={section}
-              className={`settings-page${section === "discord" ? " wide" : section === "dev-messages" ? " fill" : ""}`}
+              className={`settings-page${
+                section === "discord" ? " wide" : section === "dev-messages" ? " fill" : section === "clipdip-video" ? " roomy" : ""
+              }`}
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -6 }}

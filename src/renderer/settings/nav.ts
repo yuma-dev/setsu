@@ -68,7 +68,7 @@ export const NAV_GROUPS: { label?: string; items: SectionDef[] }[] = [
     label: "Recorder",
     items: [
       { id: "clipdip-general", label: "General", icon: Videotape, blurb: "Process, autostart, and diagnostics" },
-      { id: "clipdip-video", label: "Video", icon: Video, blurb: "Replay buffer, capture, and quality" },
+      { id: "clipdip-video", label: "Video", icon: Video, blurb: "How your clips look, how smooth they are, and how much space they take" },
       { id: "clipdip-audio", label: "Audio", icon: Mic, blurb: "Recorded sources and mixing" },
       { id: "clipdip-output", label: "Output", icon: FolderOpen, blurb: "Where clips land and how they're named" },
       { id: "clipdip-hotkeys", label: "Hotkeys", icon: Keyboard, blurb: "Global capture keys" },
