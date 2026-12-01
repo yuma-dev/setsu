@@ -48,6 +48,7 @@ webview2-com = "0.38"
 windows-core-061 = { package = "windows-core", version = "0.61" }
 
 clipdip-core.workspace = true
+clipdip-capture.workspace = true
 clipdip-ringbuf.workspace = true
 clipdip-hotkey.workspace = true
 clipdip-profile.workspace = true

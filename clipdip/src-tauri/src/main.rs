@@ -3179,6 +3179,43 @@ fn enumerate_monitors() -> Vec<serde_json::Value> {
     monitors
 }
 
+/// `--list-monitors` for the settings screen picker, in the order the recorder picks by:
+/// `video.output_index` counts DXGI outputs on the display adapter (capture lib.rs, wgc.rs), not
+/// EnumDisplayMonitors order, which put a portrait side screen at index 0 on a 4 screen setup
+fn recordable_monitors() -> Result<Vec<serde_json::Value>, String> {
+    let outputs = clipdip_capture::list_outputs().map_err(|e| format!("{e:#}"))?;
+    Ok(outputs
+        .into_iter()
+        .map(|o| {
+            serde_json::json!({
+                "index": o.index,
+                "name": o.device_name,
+                "width": o.width,
+                "height": o.height,
+                "is_primary": o.is_primary,
+                "refresh_hz": refresh_hz(&o.device_name),
+            })
+        })
+        .collect())
+}
+
+/// the settings fps picker offers rates up to this. 0 and 1 mean "hardware default", which says
+/// nothing, so those come back as None
+fn refresh_hz(device_name: &str) -> Option<u32> {
+    use windows::core::PCWSTR;
+    use windows::Win32::Graphics::Gdi::{EnumDisplaySettingsW, DEVMODEW, ENUM_CURRENT_SETTINGS};
+    let wide: Vec<u16> = device_name.encode_utf16().chain(Some(0)).collect();
+    let mut mode = DEVMODEW {
+        dmSize: std::mem::size_of::<DEVMODEW>() as u16,
+        ..Default::default()
+    };
+    // SAFETY: `wide` is NUL-terminated and outlives the call; `mode` is a sized DEVMODEW.
+    unsafe { EnumDisplaySettingsW(PCWSTR(wide.as_ptr()), ENUM_CURRENT_SETTINGS, &mut mode) }
+        .as_bool()
+        .then_some(mode.dmDisplayFrequency)
+        .filter(|&hz| hz > 1)
+}
+
 /// handles stateless query flags ClipLib shells out for, before tauri/
 /// single-instance init so they work regardless of a running instance.
 /// prints one JSON line and exits (0/1), or returns normally.
@@ -3192,7 +3229,7 @@ fn handle_cli_query_flags() {
                     .map_err(|e| format!("{e:#}")),
             )
         } else if argv.iter().any(|a| a == "--list-monitors") {
-            Some(Ok(serde_json::json!({ "monitors": enumerate_monitors() })))
+            Some(recordable_monitors().map(|monitors| serde_json::json!({ "monitors": monitors })))
         } else if argv.iter().any(|a| a == "--filename-variables") {
             let variables: Vec<serde_json::Value> = clipdip_core::filename::VARIABLES
                 .iter()
