@@ -13,7 +13,7 @@ use anyhow::{anyhow, Result};
 use crossbeam_channel::{Receiver, Sender};
 use parking_lot::Mutex;
 use serde_json::Value;
-use tracing::debug;
+use tracing::trace;
 use windows::Win32::Foundation::{CloseHandle, ERROR_IO_PENDING, ERROR_MORE_DATA, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows::Win32::Storage::FileSystem::{ReadFile, WriteFile, FILE_FLAG_OVERLAPPED};
 use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
@@ -219,7 +219,8 @@ fn read_loop(reader: File, tx: Sender<Frame>, stop: Arc<AtomicBool>) {
             acc.drain(0..8 + len);
             let val: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
             let preview: String = String::from_utf8_lossy(&body).chars().take(160).collect();
-            debug!("discord: <- op={op} len={len} {preview}");
+            // trace: the 2 s voice poll made these 86% of the log, a 256 KB tail held ~20 min
+            trace!("discord: <- op={op} len={len} {preview}");
             if tx.send((op, val)).is_err() {
                 return; // manager gone
             }
