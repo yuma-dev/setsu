@@ -2,6 +2,10 @@ import React, { useEffect, useState, useCallback, useMemo, useRef } from "react"
 import { invoke, listen } from "@/lib/tauri";
 import UpdateBanner from "@/components/UpdateBanner";
 import {
+  QUALITY_PRESETS, RECORDING_PRESETS, DEFAULT_QP, DEFAULT_RECORDING_QP,
+  capScale, estimate, fmtMb, type Codec,
+} from "./videoQuality";
+import {
   Plus, Trash2, ExternalLink,
   Film, Video, Mic, FolderOpen, Keyboard, Bell,
   Monitor, Cpu, Gauge, MousePointer2, Music2,
@@ -1567,22 +1571,6 @@ function OnboardingModal({
 
 // panel: video
 
-// QP 0-51 (H.264 scale, AV1 matched internally), +6 QP is roughly half the size; each tier's Mbps
-// cap (max_bps_for_quality) is a 1440p60 reference.
-const QUALITY_PRESETS = [
-  { qp: 32, label: "Space saver",  desc: "Visibly compressed, roughly a quarter of High quality's file size. Busy scenes cap out around 25 Mbps." },
-  { qp: 26, label: "Balanced",     desc: "Looks great in motion at about half of High quality's file size. Busy scenes cap out around 60 Mbps." },
-  { qp: 20, label: "High quality", desc: "Crisp, clean picture. The default. Busy scenes cap out around 80 Mbps." },
-  { qp: 16, label: "Maximum",      desc: "Near-perfect picture. Files get large. Busy scenes cap out around 100 Mbps." },
-];
-
-// quality while a manual recording runs, defaults higher than replay; qp: null means "match clips"
-const RECORDING_PRESETS: { qp: number | null; label: string; desc: string }[] = [
-  { qp: null, label: "Match clips",   desc: "Recordings use the same quality as replay clips." },
-  { qp: 16,   label: "High",          desc: "Noticeably crisper than clips with a modest size bump." },
-  { qp: 14,   label: "Studio",        desc: "About twice the clip bitrate — clean enough to master a YouTube upload from. The default." },
-  { qp: 12,   label: "Near-lossless", desc: "Practically indistinguishable from the source. Files get very large on long recordings." },
-];
 
 type BufferStats = {
   measuring: boolean;
@@ -1594,8 +1582,102 @@ type BufferStats = {
   budget_mb?: number;
 };
 
-/// live file-size readout from the actual encoded bytes in the replay ring
-function SizeEstimate({ replaySeconds }: { replaySeconds: number }) {
+const INFOBOX: React.CSSProperties = {
+  marginTop: 2,
+  padding: "10px 12px",
+  borderRadius: 10,
+  background: "rgb(20,20,25)",
+  boxShadow: "inset 0 0 0 1px rgba(255,255,255,0.045)",
+  display: "flex", gap: 9, alignItems: "flex-start",
+  font: "400 11.5px/1.45 Inter, sans-serif",
+  color: "rgba(255,255,255,0.62)",
+};
+const INFO_STRONG: React.CSSProperties = { color: "rgba(255,255,255,0.85)", fontWeight: 600 };
+
+type SizeShape = { width: number; height: number; fps: number; codec: Codec; audioTracks: number; audioBps: number };
+
+function sizeShape(config: Config, monitors: MonitorInfo[]): SizeShape {
+  const mon = monitors.find(m => m.index === config.video.output_index);
+  // same track count as the recorder's mux: per-process sources aren't separate tracks
+  const sources = config.audio.sources.filter(s => s.kind !== "process_loopback").length;
+  return {
+    width: mon?.width ?? 1920,
+    height: mon?.height ?? 1080,
+    fps: config.video.fps,
+    // prefer_av1 shows AV1; the table says how H.264 GPUs differ
+    codec: config.video.codec === "force_h264" ? "h264" : "av1",
+    audioTracks: sources + (config.audio.include_mix && sources >= 2 ? 1 : 0),
+    audioBps: config.output.audio_bitrate_bps,
+  };
+}
+
+/// pre-measured, not live: the live buffer only ever saw this settings window
+function SizeTable({ config, shape, presetIdx }: { config: Config; shape: SizeShape; presetIdx: number }) {
+  const rc = config.video.rate_control;
+  const capRef = config.video.quality_cap_bps;
+  const replay = config.replay_seconds;
+  const where = `${shape.width} × ${shape.height}, ${shape.fps} fps, ${shape.codec === "av1" ? "AV1" : "H.264"}`;
+  const clip = (mbMin: number) => fmtMb((mbMin * replay) / 60);
+
+  if (rc.mode === "vbr") {
+    const e = estimate({ ...shape, qp: DEFAULT_QP, vbrBps: rc.avg_bps, capRef });
+    return (
+      <div style={INFOBOX}>
+        <Gauge size={13} style={{ flexShrink: 0, marginTop: 1, color: ACCENT_TIP + "99" }} />
+        <span>About <b style={INFO_STRONG}>{fmtMb(e.busy)} per minute</b> in any game, a {replay} s clip is about {clip(e.busy)}.</span>
+      </div>
+    );
+  }
+
+  const rows = QUALITY_PRESETS.map((p, i) => ({
+    label: p.label,
+    active: i === presetIdx,
+    e: estimate({ ...shape, qp: p.qp, vbrBps: null, capRef }),
+  }));
+  if (presetIdx === -1) {
+    rows.push({
+      label: `Custom (QP ${rc.qp})`,
+      active: true,
+      e: estimate({ ...shape, qp: rc.qp, vbrBps: null, capRef }),
+    });
+  }
+  const active = rows.find(r => r.active);
+
+  return (
+    <div style={INFOBOX}>
+      <Gauge size={13} style={{ flexShrink: 0, marginTop: 1, color: ACCENT_TIP + "99" }} />
+      <div>
+        <div>Estimated size per minute at {where}, calm game to fast game:</div>
+        <table style={{ margin: "6px 0", borderCollapse: "collapse", fontVariantNumeric: "tabular-nums" }}>
+          <tbody>
+            {rows.map(r => (
+              <tr key={r.label} style={r.active ? INFO_STRONG : undefined}>
+                <td style={{ padding: "1px 18px 1px 0" }}>{r.label}</td>
+                <td style={{ padding: "1px 0" }}>
+                  {fmtMb(r.e.calm)} to {fmtMb(r.e.busy)}{r.e.capped ? " (limit)" : ""}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {active && (
+          <div>
+            A {replay} s clip at {active.label}: about{" "}
+            <b style={INFO_STRONG}>{clip(active.e.calm)} to {clip(active.e.busy)}</b>.
+            {active.e.capped ? " Fast games reach the bitrate limit here, so their busiest scenes get softer." : ""}
+          </div>
+        )}
+        <div style={{ marginTop: 4, opacity: 0.75 }}>
+          Measured on real gameplay, from calm scenes to Rocket League.
+          {config.video.codec === "prefer_av1" ? " GPUs before RTX 40 record H.264 instead, about 30% bigger." : ""}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/// the live buffer still knows when memory, not the replay length, limits what it holds
+function MemoryLimitNote({ replaySeconds }: { replaySeconds: number }) {
   const [stats, setStats] = useState<BufferStats | null>(null);
 
   useEffect(() => {
@@ -1610,47 +1692,17 @@ function SizeEstimate({ replaySeconds }: { replaySeconds: number }) {
     return () => { alive = false; window.clearInterval(id); };
   }, []);
 
-  const fmt = (n: number) => (n >= 100 ? Math.round(n).toString() : n.toFixed(1));
-
+  if (!stats?.measuring || !stats.memory_limited) return null;
+  const budget = stats.budget_mb ?? 0;
   return (
-    <div style={{
-      marginTop: 2,
-      padding: "10px 12px",
-      borderRadius: 10,
-      background: "rgb(20,20,25)",
-      boxShadow: "inset 0 0 0 1px rgba(255,255,255,0.045)",
-      display: "flex", gap: 9, alignItems: "flex-start",
-      font: "400 11.5px/1.45 Inter, sans-serif",
-      color: "rgba(255,255,255,0.62)",
-    }}>
+    <div style={INFOBOX}>
       <Gauge size={13} style={{ flexShrink: 0, marginTop: 1, color: ACCENT_TIP + "99" }} />
-      {stats?.measuring && stats.memory_limited ? (
-        <span>
-          Memory limit reached: the buffer holds{" "}
-          <b style={{ color: "rgba(255,255,255,0.85)", fontWeight: 600 }}>
-            {Math.round(stats.buffered_secs)} s
-          </b>
-          {" "}of your {replaySeconds} s replay length at the{" "}
-          {(stats.budget_mb ?? 0) >= 1000
-            ? `${((stats.budget_mb ?? 0) / 1000).toFixed(1)} GB`
-            : `${Math.round(stats.budget_mb ?? 0)} MB`}{" "}
-          cap. Lower quality or shorten the replay length.
-        </span>
-      ) : stats?.measuring ? (
-        <span>
-          At current screen activity: ≈{" "}
-          <b style={{ color: "rgba(255,255,255,0.85)", fontWeight: 600 }}>
-            {fmt(stats.mb_per_minute)} MB per minute
-          </b>
-          {" "}— a {replaySeconds} s clip ≈{" "}
-          <b style={{ color: "rgba(255,255,255,0.85)", fontWeight: 600 }}>
-            {fmt(stats.clip_mb)} MB
-          </b>
-          . Quality changes apply right away (the replay buffer restarts and refills).
-        </span>
-      ) : (
-        <span>Measuring clip size from the live buffer…</span>
-      )}
+      <span>
+        Memory limit reached: the buffer holds <b style={INFO_STRONG}>{Math.round(stats.buffered_secs)} s</b> of
+        your {replaySeconds} s replay length at the{" "}
+        {budget >= 1000 ? `${(budget / 1000).toFixed(1)} GB` : `${Math.round(budget)} MB`} cap.
+        Lower quality or shorten the replay length.
+      </span>
     </div>
   );
 }
@@ -1687,6 +1739,19 @@ function VideoPanel({
     ? 0
     : RECORDING_PRESETS.findIndex(p => p.qp === (config.video.recording_quality as { mode: "constant_qp"; qp: number }).qp);
 
+  const shape = sizeShape(config, monitors);
+  const capRef = config.video.quality_cap_bps;
+  const capMode = capRef === undefined ? "auto" : capRef === 0 ? "off" : "custom";
+  // the limit is stored as a 1440p60 H.264 reference; the slider shows real Mbps for this setup
+  const capFactor = capScale(shape.width, shape.height, shape.fps) * (shape.codec === "av1" ? 0.75 : 1);
+  const rc = config.video.rate_control;
+  const current = estimate({
+    ...shape,
+    qp: rc.mode === "constant_qp" ? rc.qp : DEFAULT_QP,
+    vbrBps: rc.mode === "vbr" ? rc.avg_bps : null,
+    capRef,
+  });
+
   return (
     <PanelShell>
       <PanelHeader Icon={Video} title="Video" subtitle="ClipDip keeps a rolling buffer of recent gameplay. Tune what gets captured and how heavy the file is." />
@@ -1707,7 +1772,7 @@ function VideoPanel({
             width={240}
           />
         </Row>
-        <Row Icon={Gauge} label="Frame rate" hint="Higher is smoother but produces larger files.">
+        <Row Icon={Gauge} label="Frame rate" hint="Higher is smoother but bigger. 120 fps makes files about 1.9 times bigger than 60 fps.">
           <DesignSlider
             value={config.video.fps}
             onChange={v => patchVideo("fps", v)}
@@ -1732,11 +1797,7 @@ function VideoPanel({
           label="Quality & size"
           hint={presetIdx === -1
             ? "Custom encoder settings are active (see Advanced). Moving this slider replaces them with a preset."
-            : config.video.quality_cap_bps === 0
-              ? `${QUALITY_PRESETS[presetIdx].desc.split(". Busy scenes")[0]}. Bitrate cap disabled in the config file.`
-              : typeof config.video.quality_cap_bps === "number"
-                ? `${QUALITY_PRESETS[presetIdx].desc.split(". Busy scenes")[0]}. Custom bitrate cap set in the config file.`
-                : QUALITY_PRESETS[presetIdx].desc}
+            : QUALITY_PRESETS[presetIdx].desc}
         >
           <DesignSlider
             value={presetIdx === -1 ? 2 : presetIdx}
@@ -1745,6 +1806,43 @@ function VideoPanel({
             format={i => (presetIdx === -1 ? "Custom" : QUALITY_PRESETS[i]?.label ?? "Custom")}
           />
         </Row>
+        {rc.mode === "constant_qp" && (
+          <Row
+            Icon={Gauge}
+            label="Bitrate limit"
+            hint={capMode === "off"
+              ? "No limit. Very busy scenes can make clips much bigger."
+              : capMode === "auto"
+                ? `Set by the quality preset, ${Math.round(current.capBps / 1e6)} Mbps here. Only very busy scenes reach it.`
+                : `Scenes that need more than this get softer instead of bigger. At ${shape.width} × ${shape.height}, ${shape.fps} fps${
+                    config.video.codec === "prefer_av1" ? ", AV1. H.264 GPUs get a third more." : "."}`}
+          >
+            <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+              {capMode === "custom" && (
+                <DesignSlider
+                  value={Math.round(((capRef ?? 0) * capFactor) / 1e6)}
+                  onChange={mbps => patchVideo("quality_cap_bps", Math.round((mbps * 1e6) / capFactor))}
+                  min={5} max={150} step={1}
+                  format={v => `${v} Mbps`}
+                />
+              )}
+              <DesignSelect<"auto" | "custom" | "off">
+                value={capMode}
+                onChange={v => patchVideo(
+                  "quality_cap_bps",
+                  // undefined drops the key on save, which is what auto means
+                  v === "auto" ? undefined : v === "off" ? 0 : Math.round((current.capBps || 40_000_000) / capFactor),
+                )}
+                options={[
+                  { value: "auto",   label: "Auto",   sub: "Recommended" },
+                  { value: "custom", label: "Custom", sub: "Pick a limit" },
+                  { value: "off",    label: "Off",    sub: "No limit" },
+                ]}
+                width={150}
+              />
+            </div>
+          </Row>
+        )}
         <Row
           Icon={Disc}
           label="Recording quality"
@@ -1767,7 +1865,8 @@ function VideoPanel({
             format={i => (recPresetIdx === -1 ? "Custom" : RECORDING_PRESETS[i]?.label ?? "Custom")}
           />
         </Row>
-        <SizeEstimate replaySeconds={config.replay_seconds} />
+        <SizeTable config={config} shape={shape} presetIdx={presetIdx} />
+        <MemoryLimitNote replaySeconds={config.replay_seconds} />
         <Row Icon={MousePointer2} label="Include cursor" hint="Draws the mouse cursor into the captured frame.">
           <DesignToggle value={config.video.include_cursor} onChange={v => patchVideo("include_cursor", v)} />
         </Row>
@@ -1779,7 +1878,7 @@ function VideoPanel({
               onChange={mode => {
                 const next: RateControl =
                   mode === "constant_qp"
-                    ? { mode: "constant_qp", qp: 20 }
+                    ? { mode: "constant_qp", qp: DEFAULT_QP }
                     : { mode: "vbr", avg_bps: config.video.bitrate_bps };
                 patchVideo("rate_control", next);
               }}
@@ -1791,7 +1890,7 @@ function VideoPanel({
             />
           </Row>
           {config.video.rate_control.mode === "constant_qp" ? (
-            <Row Icon={Gauge} label="Quality (QP)" hint="Lower = better quality, larger files. 0–51 scale (AV1 is matched internally). +6 ≈ half the file size." badge="adv">
+            <Row Icon={Gauge} label="Quality (QP)" hint="Lower is better quality and bigger files. H.264 0-51 scale, AV1 gets the matching quality. +6 about halves the size." badge="adv">
               <DesignSlider
                 value={config.video.rate_control.qp}
                 onChange={qp => patchVideo("rate_control", { mode: "constant_qp", qp })}
@@ -2578,7 +2677,7 @@ export default function MainWindow() {
       .catch(() => {
         setConfig({
           replay_seconds: 60,
-          video: { output_index: 0, capture_backend: "auto", fps: 60, bitrate_bps: 30_000_000, include_cursor: true, gop_seconds: 2.0, codec: "prefer_av1", rate_control: { mode: "constant_qp", qp: 20 }, recording_quality: { mode: "constant_qp", qp: 14 } },
+          video: { output_index: 0, capture_backend: "auto", fps: 60, bitrate_bps: 30_000_000, include_cursor: true, gop_seconds: 2.0, codec: "prefer_av1", rate_control: { mode: "constant_qp", qp: DEFAULT_QP }, recording_quality: { mode: "constant_qp", qp: DEFAULT_RECORDING_QP } },
           audio: { sources: [{ kind: "system_loopback" }, { kind: "microphone" }], include_mix: true },
           output: { directory: "C:\\Users\\User\\Videos\\Clipdip", filename_stem: "[app] [HH].[mm].[ss] - [dd].[MM].[yyyy]", ffmpeg_path: null, keep_sidecars: false, audio_bitrate_bps: 192_000 },
           hotkey: { save_clip: "Ctrl+Alt+F10", rename_clip: "Ctrl+F10", toggle_recording: "Ctrl+Alt+F9" },

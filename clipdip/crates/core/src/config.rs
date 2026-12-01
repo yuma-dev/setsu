@@ -30,7 +30,7 @@ pub struct Config {
 }
 
 /// Bump when adding a migration to [`Config::migrate`].
-pub const CONFIG_REVISION: u32 = 2;
+pub const CONFIG_REVISION: u32 = 3;
 
 // markers from rev 1 builds hold "1"; a marker we can't read still means rev 1 ran
 fn marker_revision(marker: &Path) -> u32 {
@@ -215,6 +215,27 @@ impl Config {
             self.metadata.enabled = true;
             self.metadata.capture_icon = true;
         }
+        if pending(3) {
+            // rev 3: presets re-measured; each old preset QP moves to the new preset of the
+            // same name. custom QPs stay, the encoder's AV1 remap already changes what they mean
+            if let RateControlCfg::ConstantQp { qp } = &mut self.video.rate_control {
+                *qp = match *qp {
+                    32 => 31,
+                    26 => 29,
+                    20 => 27,
+                    16 => 23,
+                    q => q,
+                };
+            }
+            if let RecordingQualityCfg::ConstantQp { qp } = &mut self.video.recording_quality {
+                *qp = match *qp {
+                    16 => 22,
+                    14 => 19,
+                    12 => 16,
+                    q => q,
+                };
+            }
+        }
         self.config_revision = CONFIG_REVISION;
         true
     }
@@ -315,7 +336,7 @@ pub struct VideoConfig {
     /// via [`max_bps_for_quality`] (issue #4: 98 Mbps at "Balanced"). `Some(0)` = uncapped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quality_cap_bps: Option<u32>,
-    /// Quality while a manual recording is active; defaults higher (QP 14, ~2x
+    /// Quality while a manual recording is active; defaults higher (QP 19, ~2.5x
     /// bitrate) than the replay buffer. Applied via NVENC reconfigure on start/stop.
     pub recording_quality: RecordingQualityCfg,
 }
@@ -362,8 +383,8 @@ pub enum CodecPreferenceCfg {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum RateControlCfg {
-    /// `qp` is codec-specific (H.264 ~20, AV1 ~28 default). With
-    /// [`VideoConfig::quality_cap_bps`] this caps runaway scenes only.
+    /// `qp` is on the H.264 0-51 scale; the encoder maps it to the AV1 CQ with the
+    /// same picture. With [`VideoConfig::quality_cap_bps`] this caps runaway scenes only.
     ConstantQp {
         #[serde(default = "default_qp")]
         qp: u32,
@@ -378,19 +399,24 @@ impl Default for RateControlCfg {
     }
 }
 
-/// Referenced to 1440p60 H264 (scaled by pixel rate, AV1 derated ~0.6x).
-/// Generous on purpose: bounds the runaway tail, not ordinary clips.
+/// Referenced to 1440p60 H264 (scaled by pixel rate, AV1 gets 0.75x in the encoder).
+/// Bounds the runaway tail, not ordinary clips: each tier is ~1.6x what lossless Rocket
+/// League 1080p60 averaged at that preset (Dec 2026), ~1.3x its busiest second.
+/// The settings UIs mirror these tiers for their size estimates.
 pub fn max_bps_for_quality(qp: u32) -> u32 {
     match qp {
-        q if q >= 32 => 25_000_000,  // Space saver
-        q if q >= 26 => 60_000_000,  // Balanced
-        q if q >= 20 => 80_000_000,  // High quality
-        _ => 100_000_000,            // Maximum
+        q if q >= 30 => 40_000_000,  // Space saver (31)
+        q if q >= 28 => 50_000_000,  // Balanced (29)
+        q if q >= 25 => 65_000_000,  // High quality (27)
+        q if q >= 21 => 110_000_000, // Maximum (23)
+        _ => 150_000_000,
     }
 }
 
 fn default_qp() -> u32 {
-    20 // H.264 0-51 range, visually-lossless-ish; also fine for AV1's 0-255 scale
+    // High quality. VMAF 95 on lossless Rocket League, the level picked by eye against
+    // the old QP 20 clips, ~35% smaller
+    27
 }
 
 /// Only meaningful under `ConstantQp`: NVENC can't switch rate-control mode
@@ -417,7 +443,7 @@ impl Default for RecordingQualityCfg {
 }
 
 fn default_recording_qp() -> u32 {
-    14 // +6 QP ~ half bitrate, so ~2x the QP-20 clip default: upload-clean, not lossless-sized
+    19 // Studio, VMAF ~99: upload-clean, ~2.5x the clip default, not lossless-sized
 }
 
 // audio
@@ -933,12 +959,54 @@ mod tests {
 
     #[test]
     fn quality_cap_ladder_is_generous_and_monotonic() {
-        assert_eq!(max_bps_for_quality(32), 25_000_000); // Space saver
-        assert_eq!(max_bps_for_quality(26), 60_000_000); // Balanced
-        assert_eq!(max_bps_for_quality(20), 80_000_000); // High (default)
-        assert_eq!(max_bps_for_quality(16), 100_000_000); // Maximum
-        // issue #4: Balanced bursts measured ~98 Mbps, capped at 60, still above ShadowPlay's 40
-        assert!(max_bps_for_quality(26) > 40_000_000);
+        assert_eq!(max_bps_for_quality(31), 40_000_000); // Space saver
+        assert_eq!(max_bps_for_quality(29), 50_000_000); // Balanced
+        assert_eq!(max_bps_for_quality(27), 65_000_000); // High (default)
+        assert_eq!(max_bps_for_quality(23), 110_000_000); // Maximum
+        let mut prev = 0;
+        for qp in (1..=51).rev() {
+            assert!(max_bps_for_quality(qp) >= prev, "qp {qp}");
+            prev = max_bps_for_quality(qp);
+        }
+        // the High cap at 1080p60 (0.5625x) must clear lossless Rocket League's busiest
+        // second at that preset: 28.9 Mbps H.264, 21.4 Mbps AV1 (0.75x)
+        let high_1080 = max_bps_for_quality(27) as u64 * 9 / 16;
+        assert!(high_1080 > 28_900_000);
+        assert!(high_1080 * 75 / 100 > 21_400_000);
+    }
+
+    #[test]
+    fn migration_moves_old_presets_to_same_named_new_ones() {
+        let rev2 = |qp: u32, rec: u32| {
+            format!(
+                "replay_seconds = 60\nconfig_revision = 2\n[video.rate_control]\nmode = \"constant_qp\"\nqp = {qp}\n[video.recording_quality]\nmode = \"constant_qp\"\nqp = {rec}\n"
+            )
+        };
+        let qps = |cfg: &Config| match (cfg.video.rate_control, cfg.video.recording_quality) {
+            (RateControlCfg::ConstantQp { qp }, RecordingQualityCfg::ConstantQp { qp: rec }) => (qp, rec),
+            other => panic!("{other:?}"),
+        };
+        for ((old, old_rec), (new, new_rec)) in [
+            ((32, 16), (31, 22)),
+            ((26, 14), (29, 19)),
+            ((20, 14), (27, 19)),
+            ((16, 12), (23, 16)),
+            ((24, 18), (24, 18)), // custom values stay
+        ] {
+            let mut cfg: Config = toml::from_str(&rev2(old, old_rec)).unwrap();
+            assert!(cfg.migrate(2));
+            assert_eq!(qps(&cfg), (new, new_rec), "from {old}/{old_rec}");
+        }
+
+        // chosen after rev 3 (20 is a custom value by then): kept
+        let mut cfg: Config =
+            toml::from_str(&rev2(20, 14).replace("config_revision = 2", "config_revision = 3")).unwrap();
+        assert!(!cfg.migrate(3));
+        assert_eq!(qps(&cfg), (20, 14));
+
+        // fresh defaults are already the new presets
+        let cfg = Config::default();
+        assert_eq!(qps(&cfg), (27, 19));
     }
 
     #[test]
@@ -984,7 +1052,7 @@ mod tests {
         let mut cfg: Config =
             toml::from_str("replay_seconds = 60\nconfig_revision = 2\n[metadata]\nenabled = false\n")
                 .unwrap();
-        assert!(!cfg.migrate(2));
+        assert!(cfg.migrate(2)); // rev 3 still pending
         assert!(!cfg.metadata.enabled);
 
         // stamp stripped by an old binary, marker already at 2: restamp only

@@ -812,8 +812,21 @@ fn read_leb128(bytes: &[u8]) -> Option<(u64, usize)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{av1_level, read_leb128, scan_for_keyframe_av1, scan_for_keyframe_h264};
+    use super::{av1_cq_for, av1_level, read_leb128, scan_for_keyframe_av1, scan_for_keyframe_h264};
     use crate::sys::NV_ENC_LEVEL_AV1_AUTOSELECT;
+
+    #[test]
+    fn av1_cq_matches_measured_equal_quality() {
+        // H.264 -> AV1 pairs that scored the same VMAF on the lossless capture, +-1
+        for (h264, av1) in [(22, 26), (24, 29), (26, 33), (28, 36), (30, 39)] {
+            assert!(av1_cq_for(h264).abs_diff(av1) <= 1, "h264 {h264} -> {}", av1_cq_for(h264));
+        }
+        // the presets
+        assert_eq!(av1_cq_for(27), 34);
+        assert_eq!(av1_cq_for(23), 28);
+        assert_eq!(av1_cq_for(1), 1);
+        assert_eq!(av1_cq_for(51), 51);
+    }
 
     #[test]
     fn av1_level_follows_resolution_fps_and_cap() {
@@ -1072,11 +1085,24 @@ fn av1_level(width: u32, height: u32, fps_num: u32, fps_den: u32, peak_bps: Opti
 
 /// Writes `rc` into `rc_params`; shared by init and reconfigure_rate_control
 /// so both scale/clamp QP identically.
+/// AV1 CQ that matches an H.264 CQ's quality. measured Dec 2026 on lossless Rocket League
+/// 1080p60 (VMAF, p4 low latency): H.264 22/24/26/28/30 = AV1 26/29.5/32.7/35.7/38.6, so
+/// feeding the H.264 number straight to AV1 aimed ~6 steps too high and every clip hit the cap
+pub fn av1_cq_for(h264_cq: u32) -> u32 {
+    // av1 = 1.575 * h264 - 8.65, rounded
+    ((h264_cq as i64 * 63 - 346 + 20).div_euclid(40)).clamp(1, 51) as u32
+}
+
+/// AV1 bitrate at equal quality, out of 100. same measurement: 0.74 at H.264 31, 0.77 at 27,
+/// 0.86 at 22, so 75 holds the cap above AV1's busy scenes across the presets
+const AV1_BITRATE_PERCENT: u64 = 75;
+
 fn apply_rate_control(rc_params: &mut NV_ENC_RC_PARAMS, codec: ActiveCodec, rc: RateControl) {
     match rc {
         RateControl::ConstantQp { qp } => {
+            // AV1 constant QP is 0-255; 4x the matched CQ scored the same (QP 136 ~ CQ 34.5)
             let scaled_qp = match codec {
-                ActiveCodec::Av1 => qp * 4,
+                ActiveCodec::Av1 => av1_cq_for(qp) * 4,
                 _ => qp,
             };
             let final_qp = clamp_qp_for_codec(codec, scaled_qp);
@@ -1102,28 +1128,35 @@ fn apply_rate_control(rc_params: &mut NV_ENC_RC_PARAMS, codec: ActiveCodec, rc: 
             // target-quality VBR: averageBitRate=0 + targetQuality puts NVENC in CQ
             // mode; maxBitRate + a 1s VBV cap the worst case, only engaging on bursts.
             //
-            // AV1 gets ~0.6x the cap: it needs far fewer bits than H.264 at equal
-            // quality, so an H264-sized ceiling would never engage on AV1.
+            // the cap is sized for H.264; AV1 needs fewer bits for the same picture
             let cap = match codec {
-                ActiveCodec::Av1 => (max_bps as u64 * 6 / 10) as u32,
+                ActiveCodec::Av1 => (max_bps as u64 * AV1_BITRATE_PERCENT / 100) as u32,
                 _ => max_bps,
             };
             rc_params.rateControlMode = NV_ENC_PARAMS_RC_VBR;
-            // targetQuality is codec-agnostic 0-51, no AV1 x4 scaling (u8 field, 26x4
-            // would be garbage). floored at 1: 0 means "auto" to NVENC.
+            // targetQuality is 0-51 for both codecs (u8 field, no x4), but the same number
+            // means a much better picture on AV1, hence the remap. floored at 1: 0 means "auto"
             let cq = cq.clamp(1, 51);
-            rc_params.targetQuality = cq as u8;
+            let (target, hint_qp, hint_intra) = match codec {
+                ActiveCodec::Av1 => {
+                    let q = av1_cq_for(cq) * 4;
+                    (av1_cq_for(cq), q, q.saturating_sub(16))
+                }
+                _ => (cq, cq, cq.saturating_sub(4)),
+            };
+            rc_params.targetQuality = target as u8;
             rc_params.targetQualityLSB = 0;
             rc_params.averageBitRate = 0;
             rc_params.maxBitRate = cap;
             rc_params.vbvBufferSize = cap;
             rc_params.vbvInitialDelay = 0;
             // same keyframe headroom as ConstantQp: initialRCQP seeds the rate
-            // controller's starting hint, intra ~4 QP better. bit 2 is enableInitialRCQP.
+            // controller's starting hint, in the codec's own QP scale (AV1 0-255).
+            // bit 2 is enableInitialRCQP.
             rc_params.initialRCQP = NV_ENC_QP {
-                qpInterP: cq,
-                qpInterB: cq,
-                qpIntra: cq.saturating_sub(4).max(1),
+                qpInterP: hint_qp,
+                qpInterB: hint_qp,
+                qpIntra: hint_intra.max(1),
             };
             rc_params.bitfields |= 1 << 2;
             // VBR ignores constQP; zero the preset leftovers for tidiness.
