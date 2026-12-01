@@ -486,3 +486,70 @@ fn progress_climbs_to_the_end_on_both_strategies() {
         assert!(std::fs::metadata(&output).unwrap().len() > 0);
     }
 }
+
+// ffmpeg's obu demuxer squeezed 90/144/165 fps av1 into a fraction of a second, 60 fps never showed it
+#[test]
+fn av1_at_90_fps_keeps_its_length_on_both_strategies() {
+    let Some(ffmpeg) = resolve_ffmpeg() else {
+        return;
+    };
+    let fixture = Fixture::with_duration_and_tracks(ffmpeg, "4", 2);
+    let video = fixture.dir.0.join("video.obu");
+    // low delay, no b-frames, like nvenc
+    fixture.run_ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=320x180:rate=90",
+        "-t",
+        "4",
+        "-c:v",
+        "libsvtav1",
+        "-preset",
+        "12",
+        "-g",
+        "180",
+        "-svtav1-params",
+        "pred-struct=1",
+        "-f",
+        "obu",
+        video.to_str().unwrap(),
+    ]);
+    for strategy in [MuxStrategy::SinglePass, MuxStrategy::ParallelTracks] {
+        let output = fixture.dir.0.join(format!("av1-90-{strategy:?}.mp4"));
+        mux_with_options(
+            &fixture.ffmpeg,
+            &video,
+            VideoBitstream::Av1,
+            90.0,
+            &fixture.tracks,
+            true,
+            &output,
+            MuxOptions { strategy, encoder: AacEncoder::Native },
+        )
+        .unwrap_or_else(|error| panic!("mux {strategy:?}: {error:#}"));
+        let out = fixture.run_ffmpeg(&[
+            "-i",
+            output.to_str().unwrap(),
+            "-map",
+            "0:v:0",
+            "-c",
+            "copy",
+            "-progress",
+            "pipe:1",
+            "-nostats",
+            "-f",
+            "null",
+            "-",
+        ]);
+        let secs = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|l| l.strip_prefix("out_time_us="))
+            .last()
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .expect("out_time_us")
+            / 1e6;
+        assert!((secs - 4.0).abs() < 0.05, "{strategy:?}: video is {secs} s, want 4");
+        assert_eq!(fixture.frames(&output), 360, "{strategy:?}");
+    }
+}

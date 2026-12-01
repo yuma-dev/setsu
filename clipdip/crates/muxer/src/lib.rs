@@ -376,6 +376,15 @@ impl MuxJob<'_> {
             .arg(self.video);
     }
 
+    // ffmpeg's obu demuxer (8.1.2) stamps frames in 1/1200000 and at 90, 144 or 165 fps every
+    // frame after ~20 landed 1 tick apart, a 60 s clip played as 0.25 s. 60/120/240 were fine.
+    // stamping N/fps ourselves fixes it. h264 sidecars carry vui timing and never hit this
+    fn video_timestamps(&self, cmd: &mut Command) {
+        if self.bitstream == VideoBitstream::Av1 {
+            cmd.arg("-bsf:v").arg(format!("setts=ts=round(N/({:.6}*TB))", self.fps));
+        }
+    }
+
     // no -itsoffset: it writes an elst edit-list atom that Chrome's <audio> clamps
     // desyncing downstream tools. offset is materialized as real silence via adelay.
     fn delay_filter(t: &AudioTrack) -> String {
@@ -479,6 +488,7 @@ impl MuxJob<'_> {
                 out_a_idx += 1;
             }
             cmd.arg("-c:v").arg("copy");
+            self.video_timestamps(&mut cmd);
             if !self.tracks.is_empty() {
                 cmd.arg("-c:a").arg(enc.ffmpeg_name());
                 let mut a_idx = 0usize;
@@ -610,6 +620,7 @@ impl MuxJob<'_> {
                 .arg(if i == 0 { "default" } else { "0" });
         }
         cmd.arg("-c").arg("copy");
+        self.video_timestamps(&mut cmd);
         Self::output_flags(&mut cmd);
         cmd.arg(self.output);
         self.run(&mut cmd, "remux", used)?;
