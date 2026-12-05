@@ -184,8 +184,8 @@ export async function exportClipWithFileSelection(
   return true;
 }
 
-/** savePath null = clipboard */
-async function exportClipFromDisk(originalName: string, kind: "video" | "audio", savePath: string | null, onProgress?: ProgressFn): Promise<void> {
+/** a clip's saved trim, volume, speed and track mix, what an export of it from the grid uses */
+export async function savedExportArgs(originalName: string) {
   const info = await window.clips.getClipInfo(originalName);
   const trim = await window.clips.getTrim(originalName);
   const start = trim ? trim.start : 0;
@@ -196,6 +196,12 @@ async function exportClipFromDisk(originalName: string, kind: "video" | "audio",
   const mix = await savedMix(originalName, tracks, detail);
   // a matched multi-track clip carries the gain on its tracks, the master stays at 1
   const volume = mix && detail.source !== "custom" ? 1 : detail.volume;
+  return { start, end, volume, speed, mix };
+}
+
+/** savePath null = clipboard */
+async function exportClipFromDisk(originalName: string, kind: "video" | "audio", savePath: string | null, onProgress?: ProgressFn): Promise<void> {
+  const { start, end, volume, speed, mix } = await savedExportArgs(originalName);
   const clipboard = savePath === null;
   onProgress?.(0, 100, clipboard);
   const res =

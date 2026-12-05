@@ -3648,6 +3648,12 @@ body.ui-blur-exit .app-body {
   flex-shrink: 0;
 }
 
+/* the pointer can sit over another app while this waits, the cursor is what's left to show it */
+body.drag-exporting,
+body.drag-exporting * {
+  cursor: progress !important;
+}
+
 /* selection bar (library/SelectionBar.tsx), docked over the bottom of the grid */
 .selbar {
   position: absolute;

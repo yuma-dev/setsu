@@ -116,6 +116,7 @@ if (!app.isPackaged && process.env.CLIPS_PERF_STARTUP === '1') {
     'import-steelseries-clips',
     'export-video',
     'export-trimmed-video',
+    'clip-drag-export',
     'export-audio',
     'storage-run',
     'save-recap-card',
@@ -576,6 +577,12 @@ require('./main/clip-properties').init({
   getSettings,
   thumbnails: thumbnailsModule,
   scanStat: (location, clipName) => clipsModule.scanStat(location, clipName)
+});
+require('./main/drag-export').init({
+  ipcMain,
+  getSettings,
+  wrap: (work) => withoutWarmer(work),
+  dragIcon: require('./main/clip-properties').dragIcon
 });
 // Wires the settings getter only (no process work): a cliplib://settings/clipdip
 // deep link can ask for clipdip status before the deferred services run.

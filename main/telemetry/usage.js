@@ -27,7 +27,7 @@ const MAX_DISTINCT_CLIPS = 20000;
 const MAX_ENUM_ROWS = 20;
 
 const EXPORT_FORMATS = ['video', 'audio'];
-const EXPORT_DESTINATIONS = ['file', 'clipboard', 'trimmed_clipboard', 'share_upload'];
+const EXPORT_DESTINATIONS = ['file', 'clipboard', 'trimmed_clipboard', 'share_upload', 'drag'];
 const IMPORT_SOURCES = ['steelseries'];
 // share_clip's `status` is whatever the share server returned, so it's whitelisted like any other enum
 const SHARE_STATUSES = ['processing', 'queued', 'ready', 'complete', 'completed', 'failed', 'error'];

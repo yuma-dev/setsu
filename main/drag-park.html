@@ -1,0 +1,104 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>
+  /* card size, gap and padding must match CARD_W, CARD_H, GAP and PAD in drag-export.js */
+  html, body { margin: 0; background: transparent; overflow: hidden; user-select: none; }
+  #list { display: flex; flex-direction: column; gap: 6px; padding: 10px; }
+  .card {
+    position: relative; box-sizing: border-box; width: 248px; height: 56px; display: flex; align-items: center; gap: 10px;
+    padding: 0 12px 0 8px; border-radius: 12px; background: rgba(14, 15, 18, .96); border: .5px solid rgba(255, 255, 255, .13);
+    box-shadow: 0 4px 10px rgba(0, 0, 0, .45); color: #f1f1f4; cursor: default;
+    font: 12px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; animation: card-in 160ms cubic-bezier(.2, .8, .2, 1);
+  }
+  .card.ready, .card.ready * { cursor: grab; }
+  .card.ready:hover { background: rgba(24, 25, 30, .97); }
+  @keyframes card-in { from { opacity: 0; transform: scale(.94); } }
+  .thumb { position: relative; flex: none; width: 70px; height: 40px; border-radius: 7px; overflow: hidden; background: #22242a; }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; transition: filter 200ms; }
+  .card:not(.ready):not(.copied) .thumb img { filter: brightness(.45); }
+  .ring {
+    position: absolute; left: 50%; top: 50%; width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: 50%;
+    background: conic-gradient(#c774e0 calc(var(--p, 0) * 360deg), rgba(255, 255, 255, .2) 0);
+    -webkit-mask: radial-gradient(circle, transparent 6px, #000 6.5px);
+  }
+  .card.ready .ring, .card.copied .ring, .card.failed .ring { display: none; }
+  .tick {
+    display: none; position: absolute; right: 3px; bottom: 3px; width: 16px; height: 16px; border-radius: 50%;
+    background: #c774e0; align-items: center; justify-content: center;
+  }
+  .card.ready .tick, .card.copied .tick { display: flex; }
+  .text { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+  .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sub { color: rgba(241, 241, 244, .55); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .card.failed .sub { color: #ff7a7a; }
+  .x {
+    position: absolute; top: -5px; right: -5px; width: 18px; height: 18px; border-radius: 50%; border: 0; padding: 0;
+    background: #2a2c33; color: #e6e6ea; display: flex; align-items: center; justify-content: center; opacity: 0;
+    transition: opacity 120ms; box-shadow: 0 1px 4px rgba(0, 0, 0, .5); cursor: default !important;
+  }
+  .card:hover .x { opacity: 1; }
+  .x:hover { background: #3a3d46; }
+</style>
+</head>
+<body>
+<div id="list"></div>
+<script>
+  const list = document.getElementById('list');
+  const els = new Map();
+  const TICK = '<svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 5.2l2 2L8 3" fill="none" stroke="#0e0f12" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const X = '<svg width="8" height="8" viewBox="0 0 8 8"><path d="M1.5 1.5l5 5M6.5 1.5l-5 5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
+
+  function sub(c) {
+    if (c.state === 'ready') return 'Ready';
+    if (c.state === 'copied') return 'Copied';
+    if (c.state === 'failed') return 'Export failed';
+    if (c.state === 'wait') return 'Waiting';
+    return `${Math.round(c.progress * 100)}%`;
+  }
+
+  function make(c) {
+    const el = document.createElement('div');
+    el.className = 'card';
+    el.innerHTML = `<div class="thumb"><img alt=""><span class="ring"></span><span class="tick">${TICK}</span></div>
+      <div class="text"><div class="title"></div><div class="sub"></div></div><button class="x" title="Close">${X}</button>`;
+    el.querySelector('.x').addEventListener('click', (e) => {
+      e.stopPropagation();
+      window.park.send('close', c.id);
+    });
+    // the file is handed to a real os drag from main, chromium's own would carry the card's html
+    el.addEventListener('dragstart', (e) => {
+      e.preventDefault();
+      window.park.send('drag', c.id);
+    });
+    el.addEventListener('click', () => {
+      if (el.classList.contains('ready')) window.park.send('copy', c.id);
+    });
+    return el;
+  }
+
+  window.park.onState((cards) => {
+    const keep = new Set(cards.map((c) => c.id));
+    for (const [id, el] of els) if (!keep.has(id)) { el.remove(); els.delete(id); }
+    cards.forEach((c, i) => {
+      let el = els.get(c.id);
+      if (!el) {
+        el = make(c);
+        els.set(c.id, el);
+      }
+      if (list.children[i] !== el) list.insertBefore(el, list.children[i] || null);
+      el.className = `card ${c.state}`;
+      el.draggable = c.state === 'ready';
+      el.style.setProperty('--p', String(c.progress));
+      el.querySelector('.title').textContent = c.title || 'Clip';
+      el.querySelector('.sub').textContent = sub(c);
+      const img = el.querySelector('img');
+      if (c.thumb && img.getAttribute('src') !== c.thumb) img.src = c.thumb;
+      img.style.visibility = c.thumb ? 'visible' : 'hidden';
+    });
+  });
+</script>
+</body>
+</html>
