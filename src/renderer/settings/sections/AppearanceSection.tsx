@@ -5,6 +5,7 @@ import { useSettings } from "../SettingsContext";
 import { useEffect, useState } from "react";
 import { UI_FONTS, UI_FONT_DEFAULT, ensureWebfonts, fontStack } from "../fonts";
 import { anyCachedGameIconPath } from "../../library/gameIcon";
+import { NewTabLabel, NewTabLine } from "../../library/NewTab";
 
 /** mini clip card used by both library previews */
 function MockCard({
@@ -18,7 +19,8 @@ function MockCard({
 }) {
   return (
     <div className={`mock-card${isNew ? " is-new" : ""}`} aria-hidden="true">
-      <div className="mock-card-thumb" />
+      <div className="mock-card-thumb">{isNew ? <NewTabLine /> : null}</div>
+      {isNew ? <NewTabLabel /> : null}
       <div className="mock-card-foot">
         <div className="mock-card-text">
           <div className="mock-card-name">

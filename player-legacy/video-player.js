@@ -1555,6 +1555,11 @@ async function closePlayer() {
     callbacks.logCurrentWatchSession();
   }
 
+  // where playback stopped, for the library's watched mark. read before the frame engine and the
+  // video are released
+  const stoppedAt = elements.videoPlayer.currentTime;
+  const clipLength = elements.videoPlayer.duration;
+
   document.removeEventListener("keydown", handleKeyPress);
   document.removeEventListener("keyup", handleKeyRelease);
   setVolumeSource({ source: 'default' });
@@ -1583,7 +1588,6 @@ async function closePlayer() {
   elements.playerOverlay.style.display = "none";
   elements.fullscreenPlayer.style.display = "none";
   document.body.classList.remove('player-open');
-  if (window.uiBlur) window.uiBlur.disable();
 
   // signals any in-flight multi-track init for this clip to discard itself
   // instead of attaching to a closed player
@@ -1615,7 +1619,7 @@ async function closePlayer() {
     // before the gamepad ring below (200 ms), so the card it lands on is mounted and on screen.
     // the card may be in a windowed row and not mounted yet, the library handles that
     setTimeout(() => {
-      if (callbacks.revealClip) callbacks.revealClip(originalName);
+      if (callbacks.revealClip) callbacks.revealClip(originalName, stoppedAt, clipLength);
     }, 50);
   }
 
@@ -1938,7 +1942,6 @@ function abortOpenUnreadable(originalName, customName) {
   elements.playerOverlay.style.display = "none";
   elements.fullscreenPlayer.style.display = "none";
   document.body.classList.remove('player-open');
-  if (window.uiBlur) window.uiBlur.disable();
   if (callbacks.isBenchmarkMode || !callbacks.showCustomAlert) return;
   const name = customName || originalName;
   callbacks.showCustomAlert(`Error opening clip: "${name}" could not be read, it may be corrupted or still recording.`);
@@ -2012,10 +2015,6 @@ async function openClip(originalName, customName) {
     elements.volumeSlider.style.display = '';
   }
 
-  document.querySelectorAll('.clip-item.last-opened').forEach(clip => {
-    clip.classList.remove('last-opened');
-  });
-
   if (callbacks.initializeVolumeControls) {
     callbacks.initializeVolumeControls();
   }
@@ -2040,15 +2039,9 @@ async function openClip(originalName, customName) {
   elements.videoPlayer.style.opacity = '0';
 
   // show player overlay immediately with thumbnail while video loads in the background
-  const wasPlayerAlreadyOpen =
-    elements.playerOverlay.style.display === "block" ||
-    document.body.classList.contains('player-open');
   elements.playerOverlay.style.display = "block";
   elements.fullscreenPlayer.style.display = "block";
   document.body.classList.add('player-open');
-  if (!wasPlayerAlreadyOpen && window.uiBlur) {
-    window.uiBlur.enable();
-  }
   mark('playerVisibleEarly');
 
   let clipInfo, trimData, clipTags, thumbnailPath;
@@ -2423,6 +2416,11 @@ async function openClip(originalName, customName) {
     }
     mark('afterAudioTracks');
 
+    // skipped past (prev/next held down) or closed meanwhile. going on would set presence for the
+    // wrong clip, and after a close its play() never starts: 5 s later every one of them hid the
+    // player and raised an error alert
+    if (openGen !== clipOpenGeneration) throw createAbortError('Clip open superseded');
+
     startPlayheadLoop();
 
     if (state.settings?.ambientGlow?.enabled && ambientGlowManager) {
@@ -2548,7 +2546,6 @@ async function openClip(originalName, customName) {
     elements.playerOverlay.style.display = "none";
     elements.fullscreenPlayer.style.display = "none";
     document.body.classList.remove('player-open');
-    if (window.uiBlur) window.uiBlur.disable();
 
     if (!callbacks.isBenchmarkMode) {
       if (callbacks.showCustomAlert) {

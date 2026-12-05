@@ -6,11 +6,34 @@
   position: fixed;
   inset: 0;
   z-index: 3000;
-  background: rgba(0, 0, 0, 0.6);
+  /* no dim of its own, .stage-light below is the backdrop */
+  background: transparent;
   font-family: var(--font-sans);
   color: var(--color-text-primary);
   /* a drag on the timeline, trim handles or mixer painted a selection over the labels and title */
   user-select: none;
+}
+/* the player's backdrop (library/stageLight.ts): dark except a soft spot on the watched card, the
+   spot's centre and radii come from js. the dim matches what the old overlay + blurred, darkened grid
+   came to */
+.stage-light {
+  position: fixed;
+  inset: 0;
+  z-index: 2999;
+  pointer-events: none;
+  background: radial-gradient(var(--rx, 1px) var(--ry, 1px) at var(--sx, 50%) var(--sy, 50%), rgba(2, 3, 5, 0) 62%, rgba(2, 3, 5, 0.72) 100%);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 160ms ease, visibility 0s linear 160ms;
+}
+.stage-light.on {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 160ms ease;
+}
+/* --fade comes from stageLight.ts, shorter when the card didn't have to be scrolled to */
+.stage-light.fading {
+  transition: opacity var(--fade, 900ms) cubic-bezier(0.4, 0, 0.2, 1), visibility 0s linear var(--fade, 900ms);
 }
 /* only fields you type in, and only from a press inside them */
 #player-overlay :is(input[type="text"], input:not([type]), textarea) {

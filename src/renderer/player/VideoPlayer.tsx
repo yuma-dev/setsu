@@ -12,8 +12,8 @@ import {
   type ProgressFn,
 } from "./playerExport";
 import { hideExportProgress, showExportProgress } from "./exportToast";
-import { installUiBlur } from "../ui/uiBlur";
 import { revealClip } from "../library/lastOpened";
+import { stageOpen, stageRelease } from "../library/stageLight";
 import { useConfirm } from "../ui/ConfirmDialog";
 import { useToast } from "../ui/Toast";
 import { useProfile } from "../shell/useProfile";
@@ -274,10 +274,6 @@ function VideoPlayer({ clipLocation, clips, renameClip, removeClips, markClipsWa
     if (!player || !state || initedRef.current) return;
     initedRef.current = true;
 
-    // legacy calls window.uiBlur.enable/disable on open/close; install the real refcounted blur
-    // before player.init so the grid actually blurs behind it
-    installUiBlur();
-
     state.clipLocation = clipLocation;
     window.clips
       .getSettings()
@@ -405,7 +401,7 @@ function VideoPlayer({ clipLocation, clips, renameClip, removeClips, markClipsWa
       clearSaveTitleTimeout: () => window.clearTimeout(titleTimerRef.current),
       removeClipTitleEditingListeners: noop,
       updateClipDisplay: noop,
-      revealClip: (name: string) => revealClip(name),
+      revealClip: (name: string, at?: number, duration?: number) => revealClip(name, at, duration),
       getVisibleClips: () => getVisibleCards(),
     };
 
@@ -420,6 +416,7 @@ function VideoPlayer({ clipLocation, clips, renameClip, removeClips, markClipsWa
         (window as unknown as { __perf?: { interaction(l: string): void } }).__perf?.interaction("open-clip");
         // opening the player marks watched (grid click + prev/next land here); hover previews don't
         markWatchedRef.current([originalName]);
+        stageOpen(originalName);
         document.addEventListener("keydown", player.handleKeyPress);
         document.addEventListener("keyup", player.handleKeyRelease);
         return rawOpenClip(originalName, customName);
@@ -476,9 +473,12 @@ function VideoPlayer({ clipLocation, clips, renameClip, removeClips, markClipsWa
     };
     document.addEventListener("audio-track-focus", onFocus);
     // open/close both go through body.player-open in legacy
+    let wasOpen = document.body.classList.contains("player-open");
     const observer = new MutationObserver(() => {
       const open = document.body.classList.contains("player-open");
       setIsOpen(open);
+      if (wasOpen && !open) stageRelease();
+      wasOpen = open;
       if (!open) {
         setSession(null);
         setTracks(null);
