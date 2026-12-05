@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { LocalClip } from "./types";
 import { bootMark } from "../perf/bootMarks";
 import { whenCommitsAllowed } from "../boot/bootHold";
+import { forgetThumbColor, loadThumbColors } from "./thumbColors";
 
 // forces consecutive whole-grid commits onto separate frames
 const nextFrame = (pauseMs = 0) =>
@@ -49,8 +50,12 @@ export interface UseClips {
   /** thumbnails still being generated, 0 = idle */
   generatingCount: number;
   removeClips: (names: string[]) => void;
+  /** puts removed clips back where they sort (newest first), for the delete undo */
+  restoreClips: (clips: LocalClip[]) => void;
   /** clears "new" highlight immediately, persists via IPC */
   markClipsWatched: (names: string[]) => void;
+  /** grid "Mark as new", the reverse of markClipsWatched */
+  markClipsNew: (names: string[]) => void;
   /** persists via IPC, reflects into the open legacy player */
   renameClip: (originalName: string, newName: string) => Promise<boolean>;
   /** persists via IPC, reflects into the legacy player; drives grid "Manage tags" */
@@ -179,6 +184,7 @@ export function useClips(): UseClips {
       );
 
       const names = list.map((c) => c.originalName);
+      loadThumbColors();
 
       // authoritative thumbnail batch; missing ones generate below
       const batch = (await window.clips
@@ -209,6 +215,7 @@ export function useClips(): UseClips {
       unsubs.push(
         window.clips.onThumbnailGenerated((payload: { clipName?: string; thumbnailPath?: string }) => {
           if (!payload?.clipName) return;
+          forgetThumbColor(payload.clipName);
           tmap.set(payload.clipName, payload.thumbnailPath ?? null); // keeps the cache snapshot fresh
           setThumbnails((prev) => {
             const next = new Map(prev);
@@ -314,6 +321,24 @@ export function useClips(): UseClips {
     setClips((prev) => prev.filter((c) => !set.has(c.originalName)));
   }, []);
 
+  const restoreClips = useCallback((back: LocalClip[]) => {
+    if (back.length === 0) return;
+    setClips((prev) => {
+      const have = new Set(prev.map((c) => c.originalName));
+      const add = back.filter((c) => !have.has(c.originalName)).sort((a, b) => b.createdAt - a.createdAt);
+      if (add.length === 0) return prev;
+      // one merge pass, the list is newest first
+      const out: LocalClip[] = [];
+      let i = 0;
+      for (const c of prev) {
+        while (i < add.length && add[i].createdAt > c.createdAt) out.push(add[i++]);
+        out.push(c);
+      }
+      while (i < add.length) out.push(add[i++]);
+      return out;
+    });
+  }, []);
+
   const markClipsWatched = useCallback((names: string[]) => {
     const set = new Set(names);
     setClips((prev) =>
@@ -326,6 +351,14 @@ export function useClips(): UseClips {
         : prev,
     );
     window.clips.markClipsWatched(names).catch(() => {});
+  }, []);
+
+  const markClipsNew = useCallback((names: string[]) => {
+    const set = new Set(names);
+    setClips((prev) =>
+      prev.map((c) => (set.has(c.originalName) && !c.isNewSinceLastSession ? { ...c, isNewSinceLastSession: true } : c)),
+    );
+    window.clips.markClipsUnwatched(names).catch(() => {});
   }, []);
 
   const renameClip = useCallback(async (originalName: string, rawName: string) => {
@@ -414,7 +447,9 @@ export function useClips(): UseClips {
       thumbnails,
       generatingCount,
       removeClips,
+      restoreClips,
       markClipsWatched,
+      markClipsNew,
       renameClip,
       setClipTags,
       setFavorite,
@@ -428,7 +463,9 @@ export function useClips(): UseClips {
       thumbnails,
       generatingCount,
       removeClips,
+      restoreClips,
       markClipsWatched,
+      markClipsNew,
       renameClip,
       setClipTags,
       setFavorite,

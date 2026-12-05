@@ -8,11 +8,13 @@ interface ContextMenuProps {
   y: number;
   onClose: () => void;
   children: ReactNode;
+  /** grow upward from y, for menus opened from something docked at the bottom */
+  above?: boolean;
 }
 
 /** Right-click menu anchored at a point (vs Popover, which anchors to an element).
  * Clamps to viewport; closes on Escape, outside pointerdown, scroll, resize. */
-export default function ContextMenu({ open, x, y, onClose, children }: ContextMenuProps) {
+export default function ContextMenu({ open, x, y, onClose, children, above = false }: ContextMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: x, top: y });
 
@@ -25,13 +27,13 @@ export default function ContextMenu({ open, x, y, onClose, children }: ContextMe
       const h = el?.offsetHeight ?? 0;
       setPos({
         left: Math.max(margin, Math.min(x, window.innerWidth - w - margin)),
-        top: Math.max(margin, Math.min(y, window.innerHeight - h - margin)),
+        top: Math.max(margin, Math.min(above ? y - h - 6 : y, window.innerHeight - h - margin)),
       });
     };
     place();
     const raf = requestAnimationFrame(place);
     return () => cancelAnimationFrame(raf);
-  }, [open, x, y]);
+  }, [open, x, y, above]);
 
   useEffect(() => {
     if (!open) return;

@@ -8,6 +8,7 @@ import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { updateMyProfile, removeMyBanner, type UpdateProfileBody } from "./api";
 import { useToast } from "../ui/Toast";
+import { usePressOrigin } from "../ui/Modal";
 
 const GRADIENT_PRESETS: { name: string; css: string }[] = [
   { name: "sunset", css: "linear-gradient(135deg, #ff6b35, #f72585)" },
@@ -66,6 +67,7 @@ export default function EditProfileModal({
     };
   }, [open, initialBio, initialAccentColor, initialBannerGradient, initialBannerType]);
 
+  const grow = usePressOrigin(open);
   if (!open) return null;
 
   const handleSave = async () => {
@@ -136,7 +138,7 @@ export default function EditProfileModal({
       onKeyDown={(e) => e.stopPropagation()}
       onKeyUp={(e) => e.stopPropagation()}
     >
-      <div className="share-modal edit-profile-modal" role="dialog" aria-label="Edit profile">
+      <div className={"share-modal edit-profile-modal" + grow.className} style={grow.style} role="dialog" aria-label="Edit profile">
         <div className="share-modal-head">
           <h2>Edit Profile</h2>
           <button type="button" className="share-modal-close" aria-label="Close" onClick={onClose}>

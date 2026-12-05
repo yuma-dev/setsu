@@ -1,9 +1,10 @@
-import { memo, useDeferredValue } from "react";
+import { memo, useDeferredValue, useRef } from "react";
 import type React from "react";
 import ClipCard from "./ClipCard";
 import VirtualClipCards from "./VirtualClipCards";
 import { useStreamedSlice } from "../ui/useStreamedSlice";
 import type { ClipGroupData } from "./grouping";
+import { useGroupStats } from "./groupStats";
 
 export interface GridLayoutHint {
   /** Columns the grid currently lays out, and one row's height plus gap. */
@@ -32,19 +33,33 @@ function ClipGroup({ group, thumbnails, grayscaleIcons, showNewIndicators, colla
   const virtualized = group.clips.length > 80;
   const shown = useStreamedSlice(group.clips, expanded && !virtualized, { initial: 12, perFrame: 80 });
 
+  const sectionRef = useRef<HTMLElement>(null);
+  const headerRef = useRef<HTMLButtonElement>(null);
+  const stats = useGroupStats(headerRef, group.name, group.clips);
+
+  const onHeaderClick = () => {
+    const section = sectionRef.current;
+    const scroller = section?.closest<HTMLElement>(".clip-scroll");
+    // collapsing from the stuck header would leave you deep in whatever group comes next
+    if (!collapsed && section && scroller) {
+      const above = scroller.getBoundingClientRect().top - section.getBoundingClientRect().top;
+      if (above > 1) scroller.scrollTop -= above;
+    }
+    onToggle(group.name);
+  };
+
   return (
-    <section className="clip-group" data-group={group.name}>
-      <button
-        type="button"
-        className="clip-group-header"
-        onClick={() => onToggle(group.name)}
-        aria-expanded={!collapsed}
-      >
-        {/* gradient diamond, rotates 45deg when the group is open (design). */}
-        <span className={`clip-group-diamond${collapsed ? "" : " open"}`} aria-hidden="true" />
-        <h2 className="clip-group-title">{group.name}</h2>
-        <span className="clip-group-count">{group.clips.length}</span>
-        <span className="clip-group-divider" />
+    <section className="clip-group" data-group={group.name} ref={sectionRef}>
+      <button type="button" className="clip-group-header" ref={headerRef} onClick={onHeaderClick} aria-expanded={!collapsed}>
+        {/* the bar is what the stuck styling paints, scroll-state queries only reach descendants */}
+        <span className="clip-group-bar">
+          {/* gradient diamond, rotates 45deg when the group is open (design). */}
+          <span className={`clip-group-diamond${collapsed ? "" : " open"}`} aria-hidden="true" />
+          <h2 className="clip-group-title">{group.name}</h2>
+          <span className="clip-group-count">{group.clips.length}</span>
+          <span className="clip-group-divider" />
+          {stats ? <span className="clip-group-meta">{stats}</span> : null}
+        </span>
       </button>
 
       {expanded && virtualized ? (

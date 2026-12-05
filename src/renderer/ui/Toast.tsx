@@ -1,17 +1,24 @@
-import { AnimatePresence, motion } from "framer-motion";
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { Toaster, toast as sonner } from "sonner";
+
+// sonner does the stacking, hover fan-out, pause on hover and swipe; this file keeps the app's
+// useToast() shape so call sites never import sonner themselves
 
 type ToastKind = "info" | "success" | "error";
 
-interface ToastItem {
-  id: number;
-  kind: ToastKind;
-  message: ReactNode;
+/** how a toast went away: its timer ran out, it was clicked away or replaced, or its action ran */
+export type ToastCloseReason = "timeout" | "dismiss" | "action";
+
+export interface ToastOptions {
+  action?: { label: string; onClick: () => void };
+  /** runs once, however the toast goes away. an undo toast commits on anything but "action" */
+  onClose?: (reason: ToastCloseReason) => void;
+  /** small picture on the left, a file path or url */
+  thumb?: string | null;
 }
 
 interface ToastApi {
-  show: (message: ReactNode, kind?: ToastKind, durationMs?: number) => number;
+  show: (message: ReactNode, kind?: ToastKind, durationMs?: number, opts?: ToastOptions) => number;
   dismiss: (id: number) => void;
 }
 
@@ -23,49 +30,72 @@ export function useToast(): ToastApi {
   return ctx;
 }
 
-export function ToastProvider({ children }: { children: ReactNode }) {
-  const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const idRef = useRef(0);
+let seq = 0;
 
-  const dismiss = useCallback((id: number) => {
-    setToasts((current) => current.filter((toast) => toast.id !== id));
-  }, []);
-
-  const show = useCallback(
-    (message: ReactNode, kind: ToastKind = "info", durationMs = 3200) => {
-      const id = (idRef.current += 1);
-      setToasts((current) => [...current, { id, kind, message }]);
-      if (durationMs > 0) window.setTimeout(() => dismiss(id), durationMs);
-      return id;
+function show(message: ReactNode, kind: ToastKind = "info", durationMs = 3200, opts?: ToastOptions): number {
+  const id = ++seq;
+  // sonner reports a dismiss after an action too (toast.dismiss below), first reason wins
+  let settled = false;
+  const settle = (reason: ToastCloseReason) => {
+    if (settled) return;
+    settled = true;
+    try {
+      opts?.onClose?.(reason);
+    } catch (err) {
+      console.error("[toast] onClose failed", err);
+    }
+  };
+  const thumb = opts?.thumb ? (/^(https?|file|data|blob):/.test(opts.thumb) ? opts.thumb : `file://${opts.thumb}`) : null;
+  sonner.custom(
+    () => (
+      <div className={`toast toast-${kind}${thumb ? " has-thumb" : ""}`} onClick={() => sonner.dismiss(id)}>
+        {thumb ? <img className="toast-thumb" src={thumb} alt="" draggable={false} /> : null}
+        <span className="toast-msg">{message}</span>
+        {opts?.action ? (
+          <button
+            type="button"
+            className="toast-action"
+            onClick={(e) => {
+              e.stopPropagation();
+              settle("action");
+              opts.action!.onClick();
+              sonner.dismiss(id);
+            }}
+          >
+            {opts.action.label}
+          </button>
+        ) : null}
+        {durationMs > 0 ? (
+          <span className="toast-countdown" style={{ animationDuration: `${durationMs}ms` }} aria-hidden="true" />
+        ) : null}
+      </div>
+    ),
+    {
+      id,
+      duration: durationMs > 0 ? durationMs : Infinity,
+      onAutoClose: () => settle("timeout"),
+      onDismiss: () => settle("dismiss"),
     },
-    [dismiss],
   );
+  return id;
+}
 
-  const api = useMemo(() => ({ show, dismiss }), [show, dismiss]);
+const api: ToastApi = { show, dismiss: (id) => void sonner.dismiss(id) };
 
+export function ToastProvider({ children }: { children: ReactNode }) {
+  const value = useMemo(() => api, []);
   return (
-    <ToastContext.Provider value={api}>
+    <ToastContext.Provider value={value}>
       {children}
-      {createPortal(
-        <div className="toast-stack">
-          <AnimatePresence>
-            {toasts.map((toast) => (
-              <motion.div
-                key={toast.id}
-                className={`toast toast-${toast.kind}`}
-                initial={{ opacity: 0, y: 12, scale: 0.98 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 8 }}
-                transition={{ duration: 0.16 }}
-                onClick={() => dismiss(toast.id)}
-              >
-                <span>{toast.message}</span>
-              </motion.div>
-            ))}
-          </AnimatePresence>
-        </div>,
-        document.body,
-      )}
+      <Toaster
+        theme="dark"
+        position="bottom-right"
+        offset={20}
+        gap={8}
+        visibleToasts={4}
+        // above modals' backdrop (4000) is too much, toasts sat at 300 before and the player is 3000
+        style={{ zIndex: 300, ["--width" as string]: "370px" }}
+      />
     </ToastContext.Provider>
   );
 }

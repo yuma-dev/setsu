@@ -10,7 +10,10 @@ import { HoverContext } from "./hoverContext";
 import { SelectionContext, type SelectionApi } from "./selectionContext";
 import { RenameContext, type RenameFn } from "./renameContext";
 import { FavoriteContext, type FavoriteFn } from "./favoriteContext";
-import ContextMenuHost, { type ContextMenuHandle } from "./ContextMenuHost";
+import ContextMenuHost, { type ClipAction, type ContextMenuHandle } from "./ContextMenuHost";
+import { publishSelection, useSelectionStore } from "./selectionStore";
+import SelectionBar from "./SelectionBar";
+import Scrubber from "./Scrubber";
 import { useToast } from "../ui/Toast";
 import { useStreamedSlice } from "../ui/useStreamedSlice";
 import { setClipRevealer } from "./lastOpened";
@@ -25,7 +28,10 @@ interface ClipGridProps {
   previewVolume: number;
   clipLocation: string;
   removeClips: (names: string[]) => void;
+  restoreClips: (clips: LocalClip[]) => void;
   renameClip: RenameFn;
+  markClipsWatched: (names: string[]) => void;
+  markClipsNew: (names: string[]) => void;
   setClipTags: (originalName: string, tags: string[]) => void;
   setFavorite: FavoriteFn;
   globalTags: string[];
@@ -51,7 +57,10 @@ function ClipGrid({
   previewVolume,
   clipLocation,
   removeClips,
+  restoreClips,
   renameClip,
+  markClipsWatched,
+  markClipsNew,
   setClipTags,
   setFavorite,
   globalTags,
@@ -63,9 +72,14 @@ function ClipGrid({
   const observerRef = useRef<IntersectionObserver | null>(null);
   const selectedRef = useRef<Set<string>>(new Set());
   const anchorRef = useRef<string | null>(null);
+  // a drag that ends over the card can still deliver its click, which would open the player
+  const draggedRef = useRef(false);
   // Live clip list for the context menu (selectionApi is memoized without it).
   const clipsRef = useRef(clips);
   clipsRef.current = clips;
+  const thumbsRef = useRef(thumbnails);
+  thumbsRef.current = thumbnails;
+  const thumbnailFor = useCallback((name: string) => thumbsRef.current.get(name) ?? null, []);
   const menuHostRef = useRef<ContextMenuHandle>(null);
   const [hover, setHover] = useState<LibraryHover | null>(null);
   // Columns + row height of the grid, for content-visibility-skipped groups'
@@ -214,25 +228,89 @@ function ClipGrid({
     };
   }, []);
 
-  // Selection: imperative class toggles, no re-render.
+  // Selection: imperative class toggles, no re-render. the store only feeds the selection bar
+  const publish = useCallback(() => {
+    const sel = selectedRef.current;
+    publishSelection(sel.size ? orderedNamesRef.current.filter((n) => sel.has(n)) : []);
+  }, []);
   const clearSelection = useCallback(() => {
     gridRef.current?.querySelectorAll(".clip-item.selected").forEach((el) => el.classList.remove("selected"));
     selectedRef.current.clear();
     anchorRef.current = null;
-  }, []);
+    publish();
+  }, [publish]);
+  const selectAll = useCallback(() => {
+    const names = orderedNamesRef.current;
+    if (names.length === 0) return;
+    selectedRef.current = new Set(names);
+    anchorRef.current = names[0];
+    gridRef.current?.querySelectorAll<HTMLElement>(".clip-item").forEach((n) => n.classList.add("selected"));
+    publish();
+  }, [publish]);
+  useEffect(() => {
+    useSelectionStore.setState({ clear: clearSelection });
+    return () => {
+      publishSelection([]);
+      useSelectionStore.setState({ clear: () => undefined });
+    };
+  }, [clearSelection]);
 
+  // explorer-style keys on the selection, else the keyboard ring's card, else the card under the
+  // pointer. off while typing, while a dialog, menu or the player is up, and on other routes
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") clearSelection();
+      if (e.defaultPrevented) return;
+      const grid = gridRef.current;
+      if (!grid || grid.closest(".route-host.hidden")) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest?.("input, textarea, select, [contenteditable='true']")) return;
+      if (document.body.classList.contains("player-open")) return;
+      if (document.querySelector("[role='dialog'], .popover")) return;
+      const ctrl = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+      if (e.key === "Escape") {
+        if (selectedRef.current.size) clearSelection();
+        return;
+      }
+      if (ctrl && !e.shiftKey && !e.altKey && key === "a") {
+        e.preventDefault();
+        selectAll();
+        return;
+      }
+      let action: ClipAction | null = null;
+      if (e.key === "F2" && !ctrl && !e.altKey) action = "rename";
+      else if (e.key === "Delete" && !ctrl && !e.altKey) action = "delete";
+      else if (e.key === "Enter" && e.altKey && !ctrl) action = "properties";
+      else if (ctrl && !e.shiftKey && !e.altKey && key === "c") {
+        // copying text someone selected on the page wins
+        if (window.getSelection()?.toString()) return;
+        action = "copy";
+      } else if (key === "f" && !ctrl && !e.altKey && !e.shiftKey) action = "favorite";
+      if (!action) return;
+      const byName = new Map(clipsRef.current.map((c) => [c.originalName, c]));
+      let names: string[];
+      if (selectedRef.current.size) names = orderedNamesRef.current.filter((n) => selectedRef.current.has(n));
+      else {
+        const card = grid.querySelector<HTMLElement>(".clip-item.grid-focused") ?? grid.querySelector<HTMLElement>(".clip-item:hover");
+        names = card?.dataset.originalName ? [card.dataset.originalName] : [];
+      }
+      const targets = names.map((n) => byName.get(n)).filter((c): c is LocalClip => Boolean(c));
+      if (targets.length === 0) return;
+      e.preventDefault();
+      menuHostRef.current?.run(action, targets);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [clearSelection]);
+  }, [clearSelection, selectAll]);
 
   const selectionApi = useMemo<SelectionApi>(
     () => ({
       isSelected: (name) => selectedRef.current.has(name),
       onCardClick: (e, clip) => {
+        if (draggedRef.current) {
+          draggedRef.current = false;
+          return;
+        }
         const el = e.currentTarget as HTMLElement;
         const name = clip.originalName;
         if (e.ctrlKey || e.metaKey) {
@@ -244,6 +322,7 @@ function ClipGrid({
             el.classList.add("selected");
             anchorRef.current = name;
           }
+          publish();
         } else if (e.shiftKey) {
           const grid = gridRef.current;
           if (!grid) return;
@@ -265,6 +344,7 @@ function ClipGrid({
             selectedRef.current.add(name);
           }
           if (!anchorRef.current) anchorRef.current = name;
+          publish();
         } else if (selectedRef.current.size > 0) {
           clearSelection();
         } else if (window.legacyPlayer) {
@@ -284,16 +364,36 @@ function ClipGrid({
             : undefined;
         menuHostRef.current?.open(e.clientX, e.clientY, clip, selection);
       },
+      onCardDragStart: (e, clip) => {
+        // chromium's own drag would carry the card's html; main starts an os file drag instead
+        e.preventDefault();
+        draggedRef.current = true;
+        window.addEventListener("pointerdown", () => (draggedRef.current = false), { capture: true, once: true });
+        const sel = selectedRef.current;
+        const names = sel.has(clip.originalName) && sel.size > 1 ? orderedNamesRef.current.filter((n) => sel.has(n)) : [clip.originalName];
+        window.clips.startClipDrag(names);
+      },
     }),
-    [clearSelection, toast],
+    [clearSelection, publish, toast],
   );
+
+  const clipsFor = useCallback((names: string[]) => {
+    const byName = new Map(clipsRef.current.map((c) => [c.originalName, c]));
+    return names.map((n) => byName.get(n)).filter((c): c is LocalClip => Boolean(c));
+  }, []);
+  const runOn = useCallback((action: ClipAction, list: LocalClip[]) => menuHostRef.current?.run(action, list), []);
+  const openMenuAt = useCallback((anchor: HTMLElement, list: LocalClip[], panel?: "tags" | "game") => {
+    if (list.length === 0) return;
+    const r = anchor.getBoundingClientRect();
+    menuHostRef.current?.open(r.left, r.top, list[0], list, panel, true);
+  }, []);
 
   const handleDeleted = useCallback(
     (name: string) => {
-      selectedRef.current.delete(name);
+      if (selectedRef.current.delete(name)) publish();
       removeClips([name]);
     },
-    [removeClips],
+    [removeClips, publish],
   );
 
   // Stabilize: groupClips builds fresh arrays every run even if unchanged;
@@ -417,14 +517,20 @@ function ClipGrid({
                 ) : null}
               </div>
             </div>
+            <Scrubber scrollRef={scrollRef} gridRef={gridRef} groups={groups} collapsed={collapsed} layoutHint={layoutHint} shuffled={shuffled} />
             <ContextMenuHost
               ref={menuHostRef}
               onDeleted={handleDeleted}
+              onRestored={restoreClips}
               setClipTags={setClipTags}
               setFavorite={setFavorite}
+              markClipsWatched={markClipsWatched}
+              markClipsNew={markClipsNew}
+              thumbnailFor={thumbnailFor}
               globalTags={globalTags}
               addGlobalTag={addGlobalTag}
             />
+            <SelectionBar clipsFor={clipsFor} run={runOn} openMenu={openMenuAt} />
           </SelectionContext.Provider>
           </FavoriteContext.Provider>
         </RenameContext.Provider>

@@ -571,6 +571,12 @@ analysisModule.init({
   send: sendToRenderer
 });
 storageModule.init({ ipcMain, getSettings, send: sendToRenderer, recentScan: (location, maxAgeMs) => clipsModule.recentScan(location, maxAgeMs) });
+require('./main/clip-properties').init({
+  ipcMain,
+  getSettings,
+  thumbnails: thumbnailsModule,
+  scanStat: (location, clipName) => clipsModule.scanStat(location, clipName)
+});
 // Wires the settings getter only (no process work): a cliplib://settings/clipdip
 // deep link can ask for clipdip status before the deferred services run.
 clipdipModule.init(getSettings);
@@ -1263,6 +1269,7 @@ async function createWindow() {
   } catch (error) {
     logger.error('Thumbnail cache init failed; thumbnails will be regenerated on demand:', error);
   }
+  require('./main/thumb-colors').init({ ipcMain, cacheDir: thumbnailsModule.getCacheDir() });
   if (!isBenchmarkMode) {
     gameBackfillModule.init({
       getSettings,
@@ -2326,6 +2333,10 @@ ipcMain.handle('get-clips-folder-size', async () => {
 
 ipcMain.handle('mark-clips-watched', async (event, clipNames) => {
   return await clipsModule.markClipsWatched(clipNames);
+});
+
+ipcMain.handle('mark-clips-unwatched', async (event, clipNames) => {
+  return await clipsModule.markClipsUnwatched(clipNames);
 });
 
 ipcMain.handle('save-clip-list-immediately', async () => {

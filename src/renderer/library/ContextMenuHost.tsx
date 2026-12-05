@@ -1,45 +1,129 @@
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
-import { Ban, Check, ChevronLeft, ChevronRight, FolderOpen, Gamepad2, Plus, RotateCcw, Scissors, Search, Star, StarOff, Tag, Trash2, Upload } from "lucide-react";
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  AudioLines,
+  Ban,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  ClipboardCopy,
+  Copy,
+  ExternalLink,
+  Eye,
+  FileVideo,
+  FolderOpen,
+  Gamepad2,
+  Info,
+  Merge,
+  Pencil,
+  Play,
+  Plus,
+  RotateCcw,
+  Scissors,
+  Search,
+  Sparkles,
+  Star,
+  StarOff,
+  Tag,
+  Trash2,
+  Type,
+  Upload,
+} from "lucide-react";
 import ContextMenu from "../ui/ContextMenu";
 import { MenuDivider, MenuItem, MenuList } from "../ui/Menu";
 import { useToast } from "../ui/Toast";
 import { useConfirm } from "../ui/ConfirmDialog";
-import { exportClipToClipboard } from "../player/playerExport";
+import { exportClipToClipboard, exportClipWithFileSelection } from "../player/playerExport";
 import { hideExportProgress, showExportProgress } from "../player/exportToast";
+import { formatBytes, formatDuration } from "../storage/jobs";
 import type { LocalClip } from "./types";
-import { Merge } from "lucide-react";
 import { mergePair, pairsFor } from "../storage/overlaps";
 import { getGameOfClip, getLibraryGames, listIconUrl } from "./games";
-import type { GameSearchResult } from "../../types/clips";
+import { getCachedGameIcon } from "./gameIcon";
+import { relativeTime } from "./time";
+import { requestRename } from "./renameContext";
+import ClipProperties from "./ClipProperties";
+import type { ClipProperties as FileProps, GameSearchResult } from "../../types/clips";
+
+/** what the library's keys can run without opening the menu (ClipGrid's key handler) */
+export type ClipAction = "open" | "rename" | "properties" | "copy" | "favorite" | "delete";
 
 export interface ContextMenuHandle {
-  /** With `selection` > 1 clip, menu switches to bulk mode: actions apply to all. */
-  open(x: number, y: number, clip: LocalClip, selection?: LocalClip[]): void;
+  /** With `selection` > 1 clip, menu switches to bulk mode: actions apply to all. `panel` opens
+   * straight into a submenu, `above` grows it upward from y (the selection bar) */
+  open(x: number, y: number, clip: LocalClip, selection?: LocalClip[], panel?: "tags" | "game", above?: boolean): void;
+  run(action: ClipAction, targets: LocalClip[]): void;
 }
 
 interface ContextMenuHostProps {
   onDeleted: (originalName: string) => void;
+  /** a delete undone inside its toast's window */
+  onRestored: (clips: LocalClip[]) => void;
   /** Persist + propagate a clip's tag list (drives the "Manage tags" panel). */
   setClipTags: (originalName: string, tags: string[]) => void;
   setFavorite: (names: string[], favorite: boolean) => void;
+  markClipsWatched: (names: string[]) => void;
+  markClipsNew: (names: string[]) => void;
   /** Assignable global tags, in display order. */
   globalTags: string[];
   /** Create a brand-new global tag. */
   addGlobalTag: (tag: string) => void;
+  thumbnailFor: (originalName: string) => string | null;
 }
 
-type View = "root" | "tags" | "game";
+type View = "root" | "tags" | "game" | "export" | "copy";
+
+type Info =
+  | { kind: "one"; props: FileProps | null }
+  | { kind: "many"; size: number; duration: number | null }
+  | null;
+
+function SubmenuItem({ icon, children, onClick }: { icon: ReactNode; children: ReactNode; onClick: () => void }) {
+  return (
+    <button type="button" role="menuitem" className="menu-item ctx-submenu" onClick={onClick}>
+      <span className="menu-icon">{icon}</span>
+      <span className="menu-label">{children}</span>
+      <ChevronRight size={14} className="ctx-submenu-caret" />
+    </button>
+  );
+}
+
+function PanelHead({ children, onBack }: { children: ReactNode; onBack: () => void }) {
+  return (
+    <button type="button" className="ctx-tags-head" onClick={onBack}>
+      <ChevronLeft size={14} />
+      <span>{children}</span>
+    </button>
+  );
+}
+
+/** 1440p60, the way people say it */
+function shortVideo(p: FileProps | null): string | null {
+  const v = p?.video;
+  if (!v?.height) return null;
+  return `${v.height}p${v.fps ? Math.round(v.fps) : ""}`;
+}
+
+function gameName(name: string): string | null {
+  const id = getGameOfClip().get(name);
+  const fromList = id ? getLibraryGames().find((g) => g.id === id)?.name : undefined;
+  return fromList ?? getCachedGameIcon(name)?.game?.name ?? null;
+}
 
 /**
  * Isolated context-menu host: own open/position/clip state so opening it does
  * NOT re-render the (2000-card) grid; cards trigger it via the ref handle.
  */
 const ContextMenuHost = forwardRef<ContextMenuHandle, ContextMenuHostProps>(function ContextMenuHost(
-  { onDeleted, setClipTags, setFavorite, globalTags, addGlobalTag },
+  { onDeleted, onRestored, setClipTags, setFavorite, markClipsWatched, markClipsNew, globalTags, addGlobalTag, thumbnailFor },
   ref,
 ) {
-  const [state, setState] = useState<{ x: number; y: number; clips: LocalClip[] } | null>(null);
+  const [state, setState] = useState<{ x: number; y: number; clips: LocalClip[]; above?: boolean } | null>(null);
   const [view, setView] = useState<View>("root");
+  const [info, setInfo] = useState<Info>(null);
+  const openSeq = useRef(0);
+  // kept after close so the modal doesn't blank during its exit animation
+  const [propsClip, setPropsClip] = useState<LocalClip | null>(null);
+  const [propsOpen, setPropsOpen] = useState(false);
   // Seeded on open for instant checkbox feedback, without waiting on the grid.
   const [tagMap, setTagMap] = useState<Map<string, Set<string>>>(new Map());
   const [query, setQuery] = useState("");
@@ -53,28 +137,86 @@ const ContextMenuHost = forwardRef<ContextMenuHandle, ContextMenuHostProps>(func
   useImperativeHandle(
     ref,
     () => ({
-      open: (x, y, clip, selection) => {
+      open: (x, y, clip, selection, panel, above) => {
         const clips = selection && selection.length > 1 ? selection : [clip];
-        setState({ x, y, clips });
-        setView("root");
+        setState({ x, y, clips, above });
+        setView(panel ?? "root");
+        if (panel === "tags") requestAnimationFrame(() => searchRef.current?.focus());
+        if (panel === "game") requestAnimationFrame(() => gameSearchRef.current?.focus());
         setQuery("");
         setGameQuery("");
         setTagMap(new Map(clips.map((c) => [c.originalName, new Set(c.tags)])));
+        // header facts load after the menu is up, a right-click never waits on the disk
+        const seq = ++openSeq.current;
+        if (clips.length === 1) {
+          setInfo({ kind: "one", props: null });
+          window.clips
+            .getClipProperties(clip.originalName)
+            .then((props) => seq === openSeq.current && setInfo({ kind: "one", props }))
+            .catch(() => undefined);
+        } else {
+          setInfo(null);
+          window.clips
+            .getClipStats(clips.map((c) => c.originalName))
+            .then(
+              (s) =>
+                seq === openSeq.current &&
+                setInfo({ kind: "many", size: s.size, duration: s.missingDurations === 0 ? s.duration : null }),
+            )
+            .catch(() => undefined);
+        }
       },
+      run: (action, targets) => runRef.current(action, targets),
     }),
     [],
   );
 
   const close = () => setState(null);
+  // the handle is created once; the actions it calls close over this render's props
+  const runRef = useRef<(action: ClipAction, targets: LocalClip[]) => void>(() => undefined);
   const clips = state?.clips ?? [];
   const clip = clips[0];
   const multi = clips.length > 1;
+  const names = () => clips.map((c) => c.originalName);
 
   // mixed selection adds; remove only once every clip in scope is a favorite
   const allFavorite = clips.length > 0 && clips.every((c) => c.isFavorite);
-  const toggleFavorite = () => {
+  const toggleFavorite = (targets = clips) => {
+    if (targets.length === 0) return;
+    setFavorite(
+      targets.map((c) => c.originalName),
+      !targets.every((c) => c.isFavorite),
+    );
+    close();
+  };
+
+  // same rule as favorites: mixed selection marks new, watched only once all of them are new
+  const allNew = clips.length > 0 && clips.every((c) => c.isNewSinceLastSession);
+  const toggleNew = () => {
     if (clips.length === 0) return;
-    setFavorite(clips.map((c) => c.originalName), !allFavorite);
+    if (allNew) markClipsWatched(names());
+    else markClipsNew(names());
+    close();
+  };
+
+
+  const play = (target = clip) => {
+    if (!target) return;
+    close();
+    if (window.legacyPlayer) void window.legacyPlayer.openClip(target.originalName, target.customName);
+    else toast.show("Player is still loading...");
+  };
+  const rename = (target = clip) => {
+    if (!target) return;
+    const name = target.originalName;
+    close();
+    // after the menu's own close, or its pointer handling steals the input's focus
+    requestAnimationFrame(() => requestRename(name));
+  };
+  const openProperties = (target = clip) => {
+    if (!target) return;
+    setPropsClip(target);
+    setPropsOpen(true);
     close();
   };
 
@@ -82,6 +224,14 @@ const ContextMenuHost = forwardRef<ContextMenuHandle, ContextMenuHostProps>(func
     if (clip) window.clips.revealClip(clip.originalName);
     close();
   };
+  const openExternal = async () => {
+    if (!clip) return;
+    const name = clip.originalName;
+    close();
+    const res = await window.clips.openClipExternal(name).catch(() => null);
+    if (!res?.success) toast.show("Couldn't open the file", "error");
+  };
+
   // Clipboard export is single-clip only, so it's offered outside multi-select.
   const exportClip = async () => {
     if (!clip) return;
@@ -94,6 +244,57 @@ const ContextMenuHost = forwardRef<ContextMenuHandle, ContextMenuHostProps>(func
       toast.show(msg ? `Export failed: ${msg}` : "Export failed", "error");
     }
   };
+  const exportToFile = async (kind: "video" | "audio") => {
+    if (!clip) return;
+    const own = clip;
+    close();
+    try {
+      await exportClipWithFileSelection(own.originalName, own.customName, kind, showExportProgress);
+    } catch (err) {
+      hideExportProgress();
+      const msg = (err as Error)?.message;
+      toast.show(msg ? `Export failed: ${msg}` : "Export failed", "error");
+    }
+  };
+
+  const copyText = async (text: string, what: string) => {
+    close();
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.show(`${what} copied`, "success");
+    } catch {
+      toast.show(`Couldn't copy the ${what.toLowerCase()}`, "error");
+    }
+  };
+  const copyFiles = async (targets = clips) => {
+    if (!targets.length) return;
+    const names = targets.map((c) => c.originalName);
+    close();
+    const res = await window.clips.copyClipFile(names).catch(() => null);
+    if (res?.success) {
+      toast.show(
+        <span className="toast-two">
+          <b>{names.length > 1 ? `${names.length} files copied` : "File copied"}</b>
+          <small>Paste {names.length > 1 ? "them" : "it"} into Discord or Explorer</small>
+        </span>,
+        "success",
+        3600,
+        { thumb: thumbnailFor(names[0]) },
+      );
+    } else toast.show(names.length > 1 ? "Couldn't copy the files" : "Couldn't copy the file", "error");
+  };
+  const copyPaths = async (targets = clips) => {
+    const list = targets.map((c) => c.originalName);
+    const paths = await window.clips.getClipPaths(list).catch(() => null);
+    if (!paths) {
+      close();
+      toast.show("Couldn't copy the path", "error");
+      return;
+    }
+    await copyText(paths.join("\n"), list.length > 1 ? "Paths" : "Path");
+  };
+  const copyNames = () => copyText(clips.map((c) => c.customName).join("\n"), multi ? "Names" : "Name");
+
   // the pair sharing the most footage; the rest are listed in Settings > Storage
   const overlap = !multi && clip ? pairsFor(clip.originalName)[0] : undefined;
   const mergeOverlap = async () => {
@@ -138,31 +339,73 @@ const ContextMenuHost = forwardRef<ContextMenuHandle, ContextMenuHostProps>(func
       toast.show(multi ? `Cached metadata reset on ${targets.length} clips` : "Cached metadata reset", "success");
     else toast.show(`Failed to reset cache on ${failed} of ${targets.length} clips`, "error");
   };
-  const deleteClips = async () => {
-    if (clips.length === 0) return;
-    const targets = clips;
+  // the cards go at once and the files wait out the undo toast; a quit inside that window leaves
+  // them on disk. 10+ clips still ask first, ctrl+a then del is one slip away from the whole library
+  const deleteClips = async (targets = clips) => {
+    if (targets.length === 0) return;
+    const many = targets.length > 1;
     close();
-    const ok = await confirm({
-      title: multi ? `Delete ${targets.length} clips` : "Delete clip",
-      message: multi
-        ? `Move ${targets.length} selected clips to the Recycle Bin?`
-        : `Move “${targets[0].customName}” to the Recycle Bin?`,
-      confirmLabel: "Delete",
-      danger: true,
-    });
-    if (!ok) return;
-    let failed = 0;
-    for (const t of targets) {
-      try {
-        const res = await window.clips.deleteClip(t.originalName);
-        if (res && res.success === false) throw new Error(res.error);
-        onDeleted(t.originalName);
-      } catch {
-        failed++;
-      }
+    if (targets.length >= 10) {
+      const ok = await confirm({
+        title: `Delete ${targets.length} clips`,
+        message: `Move ${targets.length} clips to the Recycle Bin?`,
+        confirmLabel: "Delete",
+        danger: true,
+      });
+      if (!ok) return;
     }
-    if (failed === 0) toast.show(multi ? `${targets.length} clips moved to the Recycle Bin` : "Moved to the Recycle Bin", "success");
-    else toast.show(`Failed to delete ${failed} of ${targets.length} clips`, "error");
+    for (const t of targets) onDeleted(t.originalName);
+    const commit = async () => {
+      const failed: LocalClip[] = [];
+      for (const t of targets) {
+        try {
+          const res = await window.clips.deleteClip(t.originalName);
+          if (res && res.success === false) throw new Error(res.error);
+        } catch {
+          failed.push(t);
+        }
+      }
+      if (failed.length === 0) return;
+      onRestored(failed);
+      toast.show(
+        many ? `Couldn't delete ${failed.length} of ${targets.length} clips` : "Couldn't delete the clip",
+        "error",
+        5000,
+      );
+    };
+    toast.show(
+      many ? (
+        <span className="toast-two">
+          <b>{targets.length} clips deleted</b>
+          <small>They go to the Recycle Bin</small>
+        </span>
+      ) : (
+        <span className="toast-two">
+          <b>Deleted</b>
+          <small className="toast-ellipsis">{targets[0].customName}</small>
+        </span>
+      ),
+      "info",
+      6000,
+      {
+        thumb: many ? null : thumbnailFor(targets[0].originalName),
+        action: { label: "Undo", onClick: () => onRestored(targets) },
+        onClose: (reason) => {
+          if (reason !== "action") void commit();
+        },
+      },
+    );
+  };
+
+  runRef.current = (action, targets) => {
+    if (targets.length === 0) return;
+    const one = targets.length === 1 ? targets[0] : null;
+    if (action === "open" && one) play(one);
+    else if (action === "rename" && one) rename(one);
+    else if (action === "properties" && one) openProperties(one);
+    else if (action === "copy") void copyFiles(targets);
+    else if (action === "favorite") toggleFavorite(targets);
+    else if (action === "delete") void deleteClips(targets);
   };
 
   // game panel: empty query lists the library's own games, typing searches Discord's list too
@@ -197,11 +440,11 @@ const ContextMenuHost = forwardRef<ContextMenuHandle, ContextMenuHostProps>(func
   }, [view, clips]);
 
   const pickGame = async (game: GameSearchResult | null) => {
-    const names = clips.map((c) => c.originalName);
+    const list = names();
     close();
     try {
-      await window.clips.setClipGame(names, game);
-      const what = multi ? `${names.length} clips` : "Clip";
+      await window.clips.setClipGame(list, game);
+      const what = multi ? `${list.length} clips` : "Clip";
       toast.show(game ? `${what} set to ${game.name}` : `${what} marked as not a game`, "success");
     } catch {
       toast.show("Failed to set the game", "error");
@@ -264,66 +507,76 @@ const ContextMenuHost = forwardRef<ContextMenuHandle, ContextMenuHostProps>(func
     requestAnimationFrame(() => searchRef.current?.focus());
   };
 
-  return (
-    <ContextMenu open={state !== null} x={state?.x ?? 0} y={state?.y ?? 0} onClose={close}>
-      {view === "root" ? (
+  const head = () => {
+    if (multi) {
+      const sum = info?.kind === "many" ? [formatBytes(info.size), info.duration != null ? formatDuration(info.duration) : null] : [];
+      return (
+        <div className="ctx-head ctx-head-multi">
+          <div className="ctx-head-text">
+            <strong>{clips.length} clips selected</strong>
+            <span>{sum.length ? sum.filter(Boolean).join(" · ") : "..."}</span>
+          </div>
+        </div>
+      );
+    }
+    if (!clip) return null;
+    const props = info?.kind === "one" ? info.props : null;
+    const thumb = thumbnailFor(clip.originalName);
+    const game = gameName(clip.originalName);
+    const facts = props
+      ? [formatDuration(props.duration), formatBytes(props.size), shortVideo(props)]
+      : null;
+    return (
+      <div className="ctx-head">
+        {thumb ? <img className="ctx-head-thumb" src={`file://${thumb}`} alt="" draggable={false} /> : <span className="ctx-head-thumb" />}
+        <div className="ctx-head-text">
+          <strong title={clip.customName}>{clip.customName}</strong>
+          <span>{facts ? facts.filter(Boolean).join(" · ") : "..."}</span>
+          <span title={new Date(clip.createdAt).toLocaleString()}>
+            {[game, relativeTime(clip.createdAt)].filter(Boolean).join(" · ")}
+          </span>
+        </div>
+      </div>
+    );
+  };
+
+  const panel = () => {
+    if (view === "export") {
+      return (
         <MenuList>
-          {multi ? (
-            <>
-              <div className="ctx-multi-head">{clips.length} clips selected</div>
-              <MenuDivider />
-            </>
-          ) : null}
-          {!multi ? (
-            <MenuItem icon={<Upload size={15} />} onClick={exportClip}>
-              Export to clipboard
-            </MenuItem>
-          ) : null}
-          <button type="button" role="menuitem" className="menu-item ctx-submenu" onClick={openTags}>
-            <span className="menu-icon">
-              <Tag size={15} />
-            </span>
-            <span className="menu-label">Manage tags</span>
-            <ChevronRight size={14} className="ctx-submenu-caret" />
-          </button>
-          <button type="button" role="menuitem" className="menu-item ctx-submenu" onClick={openGame}>
-            <span className="menu-icon">
-              <Gamepad2 size={15} />
-            </span>
-            <span className="menu-label">Set game</span>
-            <ChevronRight size={14} className="ctx-submenu-caret" />
-          </button>
-          <MenuItem icon={allFavorite ? <StarOff size={15} /> : <Star size={15} />} onClick={toggleFavorite}>
-            {allFavorite ? "Remove from favorites" : "Add to favorites"}
+          <PanelHead onBack={() => setView("root")}>Export</PanelHead>
+          <MenuItem icon={<ClipboardCopy size={15} />} onClick={exportClip}>
+            Copy video to clipboard
           </MenuItem>
-          <MenuDivider />
-          <MenuItem icon={<Scissors size={15} />} onClick={resetTrim}>
-            Reset trim
+          <MenuItem icon={<FileVideo size={15} />} onClick={() => void exportToFile("video")}>
+            Save video as...
           </MenuItem>
-          <MenuItem icon={<RotateCcw size={15} />} onClick={resetCache}>
-            Reset cached metadata
-          </MenuItem>
-          {!multi ? (
-            <MenuItem icon={<FolderOpen size={15} />} onClick={revealClip}>
-              Reveal in Explorer
-            </MenuItem>
-          ) : null}
-          {overlap ? (
-            <MenuItem icon={<Merge size={15} />} onClick={mergeOverlap}>
-              Merge with overlapping save
-            </MenuItem>
-          ) : null}
-          <MenuDivider />
-          <MenuItem icon={<Trash2 size={15} />} danger onClick={deleteClips}>
-            {multi ? `Delete ${clips.length} clips` : "Delete"}
+          <MenuItem icon={<AudioLines size={15} />} onClick={() => void exportToFile("audio")}>
+            Save audio as...
           </MenuItem>
         </MenuList>
-      ) : view === "game" ? (
+      );
+    }
+    if (view === "copy") {
+      return (
+        <MenuList>
+          <PanelHead onBack={() => setView("root")}>{multi ? `Copy · ${clips.length} clips` : "Copy"}</PanelHead>
+          <MenuItem icon={<Copy size={15} />} hint="Ctrl C" onClick={() => void copyFiles()}>
+            {multi ? "Files" : "File"}
+          </MenuItem>
+          <MenuItem icon={<FolderOpen size={15} />} onClick={() => void copyPaths()}>
+            {multi ? "Paths" : "Path"}
+          </MenuItem>
+          <MenuItem icon={<Type size={15} />} onClick={() => void copyNames()}>
+            {multi ? "Names" : "Name"}
+          </MenuItem>
+        </MenuList>
+      );
+    }
+    if (view === "game") {
+      return (
         <div className="menu ctx-tags">
-          <button type="button" className="ctx-tags-head" onClick={() => setView("root")}>
-            <ChevronLeft size={14} />
-            <span>{multi ? `Set game · ${clips.length} clips` : "Set game"}</span>
-          </button>
+          <PanelHead onBack={() => setView("root")}>{multi ? `Set game · ${clips.length} clips` : "Set game"}</PanelHead>
           <div className="ctx-tags-search-row">
             <label className="ctx-tags-search">
               <Search size={13} />
@@ -377,12 +630,12 @@ const ContextMenuHost = forwardRef<ContextMenuHandle, ContextMenuHostProps>(func
             {gameResults.length === 0 && gameQuery ? <div className="ctx-tags-empty">No matching games</div> : null}
           </div>
         </div>
-      ) : (
+      );
+    }
+    if (view === "tags") {
+      return (
         <div className="menu ctx-tags">
-          <button type="button" className="ctx-tags-head" onClick={() => setView("root")}>
-            <ChevronLeft size={14} />
-            <span>{multi ? `Manage tags · ${clips.length} clips` : "Manage tags"}</span>
-          </button>
+          <PanelHead onBack={() => setView("root")}>{multi ? `Manage tags · ${clips.length} clips` : "Manage tags"}</PanelHead>
           <div className="ctx-tags-search-row">
             <label className="ctx-tags-search">
               <Search size={13} />
@@ -451,8 +704,88 @@ const ContextMenuHost = forwardRef<ContextMenuHandle, ContextMenuHostProps>(func
             ) : null}
           </div>
         </div>
-      )}
-    </ContextMenu>
+      );
+    }
+    return (
+      <div className="menu ctx-root" role="menu">
+        {head()}
+        <MenuDivider />
+        {!multi ? (
+          <>
+            <MenuItem icon={<Play size={15} />} hint="Enter" onClick={() => play()}>
+              Open
+            </MenuItem>
+            <MenuItem icon={<Pencil size={15} />} hint="F2" onClick={() => rename()}>
+              Rename
+            </MenuItem>
+            <MenuItem icon={<Info size={15} />} hint="Alt Enter" onClick={() => openProperties()}>
+              Properties
+            </MenuItem>
+            <MenuDivider />
+            <SubmenuItem icon={<Upload size={15} />} onClick={() => setView("export")}>
+              Export
+            </SubmenuItem>
+          </>
+        ) : null}
+        <SubmenuItem icon={<Copy size={15} />} onClick={() => setView("copy")}>
+          Copy
+        </SubmenuItem>
+        <MenuDivider />
+        <SubmenuItem icon={<Tag size={15} />} onClick={openTags}>
+          Manage tags
+        </SubmenuItem>
+        <SubmenuItem icon={<Gamepad2 size={15} />} onClick={openGame}>
+          Set game
+        </SubmenuItem>
+        <MenuItem icon={allFavorite ? <StarOff size={15} /> : <Star size={15} />} hint="F" onClick={() => toggleFavorite()}>
+          {allFavorite ? "Remove from favorites" : "Add to favorites"}
+        </MenuItem>
+        <MenuItem icon={allNew ? <Eye size={15} /> : <Sparkles size={15} />} onClick={toggleNew}>
+          {allNew ? "Mark as watched" : "Mark as new"}
+        </MenuItem>
+        <MenuDivider />
+        {!multi ? (
+          <>
+            <MenuItem icon={<ExternalLink size={15} />} onClick={() => void openExternal()}>
+              Open with default app
+            </MenuItem>
+            <MenuItem icon={<FolderOpen size={15} />} onClick={revealClip}>
+              Reveal in Explorer
+            </MenuItem>
+            <MenuDivider />
+          </>
+        ) : null}
+        {overlap ? (
+          <MenuItem icon={<Merge size={15} />} onClick={mergeOverlap}>
+            Merge with overlapping save
+          </MenuItem>
+        ) : null}
+        <MenuItem icon={<Scissors size={15} />} onClick={resetTrim}>
+          Reset trim
+        </MenuItem>
+        <MenuItem icon={<RotateCcw size={15} />} onClick={resetCache}>
+          Reset cached metadata
+        </MenuItem>
+        <MenuDivider />
+        <MenuItem icon={<Trash2 size={15} />} danger hint="Del" onClick={() => void deleteClips()}>
+          {multi ? `Delete ${clips.length} clips` : "Delete"}
+        </MenuItem>
+      </div>
+    );
+  };
+
+  return (
+    <>
+      <ContextMenu open={state !== null} x={state?.x ?? 0} y={state?.y ?? 0} above={state?.above} onClose={close}>
+        {panel()}
+      </ContextMenu>
+      <ClipProperties
+        open={propsOpen}
+        clip={propsClip}
+        thumbnail={propsClip ? thumbnailFor(propsClip.originalName) : null}
+        onClose={() => setPropsOpen(false)}
+      />
+    </>
   );
 });
 

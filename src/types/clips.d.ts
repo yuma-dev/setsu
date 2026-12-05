@@ -637,6 +637,45 @@ export interface RecapWatchTop {
   speed: number;
 }
 
+export interface ClipVideoStream {
+  codec: string | null;
+  width: number | null;
+  height: number | null;
+  fps: number | null;
+  /** bits per second, null without a detail probe */
+  bitRate: number | null;
+  pixFmt: string | null;
+}
+
+export interface ClipAudioStream {
+  name: string;
+  codec: string | null;
+  channels: number | null;
+  layout: string | null;
+  sampleRate: number | null;
+  bitRate: number | null;
+  language: string | null;
+  isDefault: boolean;
+}
+
+export interface ClipProperties {
+  path: string;
+  folder: string;
+  fileName: string;
+  size: number;
+  /** ms since epoch, file system times */
+  createdAt: number;
+  modifiedAt: number;
+  /** the recorder's .date, null for clips without one */
+  recordedAt: number | null;
+  /** seconds, null when the probe failed */
+  duration: number | null;
+  /** whole-file average, bits per second */
+  bitRate: number | null;
+  video: ClipVideoStream | null;
+  audio: ClipAudioStream[];
+}
+
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export interface ClipsApi {
   getClips(): Promise<any[]>;
@@ -658,6 +697,19 @@ export interface ClipsApi {
   runStorageJob(spec: StorageJobSpec): Promise<StorageJobResult>;
   getStorageJob(): Promise<StorageJobProgress | null>;
   markClipsWatched(clipNames: string[]): Promise<void>;
+  /** clips count as new again until next opened */
+  markClipsUnwatched(clipNames: string[]): Promise<void>;
+  /** detail runs a real ffprobe for bitrates, pixel format and channel layout; the default reads the moov only */
+  getClipProperties(clipName: string, detail?: boolean): Promise<ClipProperties>;
+  /** summed size and cached durations; missingDurations counts clips never probed */
+  getClipStats(clipNames: string[]): Promise<{ size: number; duration: number; missingDurations: number }>;
+  openClipExternal(clipName: string): Promise<{ success: boolean; error?: string }>;
+  /** puts the file itself on the clipboard, pastes in Explorer like a copied file */
+  /** one clip or several, as files Explorer and Discord can paste */
+  copyClipFile(clipNames: string | string[]): Promise<{ success: boolean }>;
+  /** hands the files to an os drag; call from dragstart after preventDefault */
+  startClipDrag(clipNames: string[]): void;
+  getClipPaths(clipNames: string[]): Promise<string[]>;
   deleteClip(clip: any): Promise<any>;
   saveClipListImmediately(): Promise<any>;
   getClipLocation(): Promise<string>;
@@ -774,6 +826,9 @@ export interface ClipsApi {
 
   getThumbnailPath(...args: any[]): Promise<any>;
   getThumbnailPathsBatch(...args: any[]): Promise<any>;
+  /** average thumbnail colour per clip name, "#rrggbb" */
+  getThumbColors(): Promise<Record<string, string>>;
+  setThumbColors(colors: Record<string, string>): void;
   generateThumbnailsProgressively(...args: any[]): Promise<any>;
   regenerateThumbnailForTrim(...args: any[]): Promise<any>;
 

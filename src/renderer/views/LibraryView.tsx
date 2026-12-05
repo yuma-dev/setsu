@@ -54,7 +54,10 @@ function LibraryView({
           previewVolume={previewVolume}
           clipLocation={lib.clipLocation}
           removeClips={lib.removeClips}
+          restoreClips={lib.restoreClips}
           renameClip={lib.renameClip}
+          markClipsWatched={lib.markClipsWatched}
+          markClipsNew={lib.markClipsNew}
           setClipTags={lib.setClipTags}
           setFavorite={lib.setFavorite}
           globalTags={globalTags}

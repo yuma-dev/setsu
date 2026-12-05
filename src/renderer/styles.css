@@ -60,6 +60,13 @@ body {
 /* structural (non-color) tokens for the shell chrome */
 :root {
   --line: rgba(255, 255, 255, 0.08);
+  /* floating surfaces (menus, toasts, modals, suggestions) are the rail's near-black, not a grey
+     slab: see-through enough for their blur to pick up what's behind */
+  --color-bg-float: rgba(14, 15, 18, 0.82);
+  --color-bg-float-solid: rgba(14, 15, 18, 0.96);
+  --color-border-float: rgba(255, 255, 255, 0.09);
+  --float-blur: blur(18px) saturate(1.3);
+  --float-shadow: 0 18px 54px rgba(0, 0, 0, 0.6), inset 0 0.5px 0 rgba(255, 255, 255, 0.06);
   /* audio analysis and everything it drives: the rail pill, matched volume, the loudness page.
      aqua to violet, an even band across the library; solid uses take the aqua end */
   --analysis-clr: #6ee7f0;
@@ -375,6 +382,31 @@ body.ui-blur-exit .app-body {
   color: #c774e0; /* brand accent: people tokens */
   font-weight: 600;
 }
+/* a finished token reads as a chip; paint only, the input above still owns the text metrics */
+.r-search-hl .chip {
+  border-radius: 4px;
+}
+.r-search-hl .tok-tag.chip {
+  background: rgba(125, 211, 252, 0.13);
+  box-shadow: 0 0 0 2px rgba(125, 211, 252, 0.13);
+}
+.r-search-hl .tok-mention.chip {
+  background: rgba(199, 116, 224, 0.15);
+  box-shadow: 0 0 0 2px rgba(199, 116, 224, 0.15);
+}
+.search-suggest-group {
+  display: contents;
+}
+.search-suggest-game {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border-radius: 5px;
+  object-fit: cover;
+}
+.search-suggest-game.blank {
+  background: rgba(255, 255, 255, 0.08);
+}
 
   /* portaled to <body> so the rail's overflow can't clip it; positioned from the input rect */
 .search-suggest {
@@ -384,9 +416,10 @@ body.ui-blur-exit .app-body {
   overflow-y: auto;
   padding: 5px;
   border-radius: 12px;
-  background: var(--color-bg-card);
-  border: 0.5px solid var(--color-border);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+  background: var(--color-bg-float);
+  border: 0.5px solid var(--color-border-float);
+  box-shadow: var(--float-shadow);
+  backdrop-filter: var(--float-blur);
   animation: railTipIn 120ms var(--rail-ease);
 }
 .search-suggest-head {
@@ -411,7 +444,8 @@ body.ui-blur-exit .app-body {
   text-align: left;
   cursor: pointer;
 }
-.search-suggest-row.active {
+.search-suggest-row.active,
+.search-suggest-row.hoverable:hover {
   background: rgba(255, 255, 255, 0.08);
 }
 .search-suggest-hash {
@@ -696,6 +730,44 @@ body.ui-blur-exit .app-body {
 }
 .rail-game-icon.blank {
   background: rgba(255, 255, 255, 0.08);
+}
+/* when you last clipped it and eight weeks of clips, oldest week left. muted, the name leads */
+.rail-games .rail-label {
+  flex: 1;
+  min-width: 0;
+}
+.rail-games .rail-collection-count {
+  margin-left: 0;
+  min-width: 22px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.rail-game-age {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.rail-game-strip {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 12px;
+  padding-bottom: 1px;
+  /* one faint baseline instead of a dot per empty week */
+  background: linear-gradient(rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.1)) bottom / 100% 1px no-repeat;
+}
+.rail-game-strip i {
+  width: 3px;
+  border-radius: 1.5px 1.5px 0 0;
+  background: rgba(199, 116, 224, 0.8);
+}
+.rail-game-strip i.none {
+  height: 0;
+}
+.rail-collection.active .rail-game-strip i:not(.none) {
+  background: #d79bea;
 }
 .rail-collection .rail-label {
   overflow: hidden;
@@ -1701,13 +1773,13 @@ body.ui-blur-exit .app-body {
   pointer-events: none;
   padding: 6px 11px;
   border-radius: 8px;
-  background: var(--color-bg-card);
-  border: 0.5px solid var(--color-border);
+  background: var(--color-bg-float-solid);
+  border: 0.5px solid var(--color-border-float);
   color: var(--color-text-primary);
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--float-shadow);
   animation: railTipIn 120ms var(--rail-ease);
 }
 @keyframes railTipIn {
@@ -1816,32 +1888,72 @@ body.ui-blur-exit .app-body {
   background: #8f2a25;
 }
 
-/* modal */
+/* modal (ui/Modal.tsx, base-ui dialog): backdrop and viewport are siblings, the viewport centers */
 .modal-backdrop {
   position: fixed;
   inset: 0;
   /* above the video player overlay (z-index 3000) so confirm/alert dialogs from the player stay clickable */
   z-index: 4000;
+  background: rgba(0, 0, 0, 0.5);
+  /* blurs whatever is behind the modal */
+  backdrop-filter: blur(10px);
+  transition: opacity 140ms ease;
+}
+.modal-backdrop[data-starting-style],
+.modal-backdrop[data-ending-style] {
+  opacity: 0;
+}
+.modal-viewport {
+  position: fixed;
+  inset: 0;
+  z-index: 4000;
   display: grid;
   place-items: center;
   padding: 32px;
-  background: rgba(0, 0, 0, 0.5);
-  /* doubles as the ui-blur behind overlays */
-  backdrop-filter: blur(10px);
 }
 
 .modal-panel {
-  max-height: min(80vh, 720px);
+  max-height: min(88vh, 820px);
   display: flex;
   flex-direction: column;
-  border: 0.5px solid var(--color-border);
+  border: 0.5px solid var(--color-border-float);
   border-radius: 16px;
-  background: var(--color-bg-card);
-  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.6);
+  /* the backdrop already blurs; a backdrop-filter here would only see the backdrop's own dim */
+  background: var(--color-bg-float-solid);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.6), inset 0 0.5px 0 rgba(255, 255, 255, 0.06);
   overflow: hidden;
+  outline: 0;
+  transform-origin: var(--press-origin, 50% 50%);
+  transition:
+    opacity 160ms ease,
+    transform 160ms ease;
+}
+.modal-panel[data-starting-style] {
+  opacity: 0;
+  transform: translateY(18px) scale(0.985);
+}
+.modal-panel[data-ending-style] {
+  opacity: 0;
+  transform: translateY(12px);
+}
+/* opened by a click: grows out of where it was pressed, with a little overshoot */
+.modal-panel.from-press {
+  transition:
+    opacity 160ms ease,
+    transform 240ms cubic-bezier(0.2, 0.9, 0.3, 1.08);
+}
+.modal-panel.from-press[data-starting-style] {
+  transform: scale(0.86);
+}
+.modal-panel.from-press[data-ending-style] {
+  transform: scale(0.9);
+  transition:
+    opacity 140ms ease,
+    transform 140ms ease;
 }
 
 .modal-header {
+  margin: 0;
   display: flex;
   align-items: center;
   gap: 9px;
@@ -1880,11 +1992,11 @@ body.ui-blur-exit .app-body {
 .menu {
   min-width: 200px;
   padding: 6px;
-  border: 0.5px solid var(--color-border);
+  border: 0.5px solid var(--color-border-float);
   border-radius: 11px;
-  background: color-mix(in srgb, var(--color-bg-card) 97%, transparent);
-  box-shadow: 0 18px 54px rgba(0, 0, 0, 0.55);
-  backdrop-filter: blur(14px);
+  background: var(--color-bg-float);
+  box-shadow: var(--float-shadow);
+  backdrop-filter: var(--float-blur);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -1907,6 +2019,39 @@ body.ui-blur-exit .app-body {
   cursor: pointer;
 }
 
+.menu-item.has-hint {
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+}
+.menu-kbd {
+  padding: 0 5px;
+  border: 0.5px solid rgba(255, 255, 255, 0.1);
+  border-radius: 5px;
+  color: var(--color-text-muted);
+  font: 500 10.5px/17px var(--font-sans);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.menu-item:hover .menu-kbd {
+  color: var(--color-text-secondary);
+}
+.menu-item.danger .menu-kbd {
+  color: rgba(240, 138, 122, 0.6);
+  border-color: rgba(240, 138, 122, 0.2);
+}
+.toast-two {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.toast-two small {
+  color: var(--color-text-muted);
+  font-size: 11.5px;
+}
+.toast-two .toast-ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .menu-item:hover:not(:disabled),
 .menu-item:focus-visible:not(:disabled) {
   background: rgba(255, 255, 255, 0.06);
@@ -1955,13 +2100,61 @@ body.ui-blur-exit .app-body {
   width: 244px;
   gap: 0;
 }
-/* bulk-menu header: "N clips selected" above the multi-selection actions */
-.ctx-multi-head {
-  padding: 4px 8px 2px;
-  font-size: 11px;
-  font-weight: 550;
-  color: var(--color-text-muted);
+/* the right-click menu's root: clip header on top, everything else below. tall enough to need a
+   scroll on short windows */
+.menu.ctx-root {
+  width: 284px;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.ctx-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 4px 2px;
   cursor: default;
+}
+.ctx-head-thumb {
+  flex: none;
+  width: 76px;
+  aspect-ratio: 16 / 9;
+  border-radius: 6px;
+  object-fit: cover;
+  background: rgba(255, 255, 255, 0.05);
+}
+.ctx-head-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ctx-head-text strong,
+.ctx-head-text span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ctx-head-text strong {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--color-text-primary);
+  /* long save names get a second line before the ellipsis */
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+.ctx-head-text span {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.ctx-head-multi {
+  padding: 4px 8px 2px;
 }
 .ctx-tags-head {
   display: flex;
@@ -2106,31 +2299,202 @@ body.ui-blur-exit .app-body {
   text-align: center;
 }
 
-/* toast */
-.toast-stack {
-  position: fixed;
-  right: 20px;
-  bottom: 20px;
-  z-index: 300;
+/* clip properties panel, opened from the grid's right-click menu */
+.clip-props {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  align-items: flex-end;
+  gap: 16px;
 }
-
-.toast {
+.clip-props-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px 24px;
+}
+.clip-props .clip-props-pair dl {
+  grid-template-columns: 84px minmax(0, 1fr);
+}
+/* audio is the one full-width list, Elgato's track names are long */
+.clip-props .clip-props-audio dl {
+  grid-template-columns: 236px minmax(0, 1fr);
+}
+.clip-props-hero {
   display: flex;
   align-items: center;
-  gap: 9px;
-  max-width: 380px;
-  padding: 10px 14px;
-  border: 0.5px solid var(--color-border);
-  border-radius: 11px;
-  background: var(--color-bg-card);
+  gap: 14px;
+}
+.clip-props-hero img,
+.clip-props-thumb-empty {
+  flex: none;
+  width: 152px;
+  aspect-ratio: 16 / 9;
+  border-radius: 9px;
+  object-fit: cover;
+  background: rgba(255, 255, 255, 0.05);
+}
+.clip-props-title {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.clip-props-title strong,
+.clip-props-title > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.clip-props-title strong {
+  font-size: 15px;
+  font-weight: 650;
   color: var(--color-text-primary);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+.clip-props-title > span {
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+.clip-props-title > .clip-props-path {
+  font-size: 11px;
+  direction: rtl;
+  text-align: left;
+  user-select: text;
+}
+.clip-props-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+.clip-props-chips span {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--color-text-secondary);
+  font-size: 11px;
+}
+.clip-props h4 {
+  margin: 0 0 7px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+.clip-props dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: 136px minmax(0, 1fr);
+  gap: 6px 14px;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.clip-props dt {
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+.clip-props dd {
+  margin: 0;
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+  user-select: text;
+  font-variant-numeric: tabular-nums;
+}
+.clip-props-none,
+.clip-props-error {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--color-text-muted);
+}
+.clip-props-error {
+  color: #f08a7a;
+}
+.clip-props-actions {
+  margin-top: 0;
+}
+.clip-props-actions .btn-primary {
+  margin-left: auto;
+}
+
+/* toast card (ui/Toast.tsx); sonner owns the stack, its positions, the hover fan-out and timers */
+.toast {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: var(--width, 370px);
+  min-height: 42px;
+  padding: 9px 14px;
+  box-sizing: border-box;
+  border: 0.5px solid var(--color-border-float);
+  border-radius: 11px;
+  background: var(--color-bg-float);
+  color: var(--color-text-primary);
+  box-shadow: var(--float-shadow);
+  backdrop-filter: var(--float-blur);
+  font-family: var(--app-font-family, var(--font-sans));
   font-size: 13px;
   cursor: pointer;
+  overflow: hidden;
+}
+.toast.has-thumb {
+  padding-left: 8px;
+}
+.toast-msg {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.4;
+}
+.toast-thumb {
+  flex: none;
+  width: 48px;
+  aspect-ratio: 16 / 9;
+  border-radius: 5px;
+  object-fit: cover;
+  background: rgba(255, 255, 255, 0.05);
+}
+.toast-action {
+  flex: none;
+  margin: -4px -6px -4px 4px;
+  padding: 4px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: rgba(199, 116, 224, 0.14);
+  color: var(--color-accent-glyph);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.toast-action:hover {
+  background: rgba(199, 116, 224, 0.24);
+}
+.toast-countdown {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: rgba(199, 116, 224, 0.55);
+  transform-origin: 0 50%;
+  animation: toast-countdown linear forwards;
+}
+.toast-success .toast-countdown {
+  background: rgba(107, 209, 138, 0.5);
+}
+.toast-error .toast-countdown {
+  background: rgba(240, 138, 122, 0.55);
+}
+/* sonner holds the timer while the stack is fanned out, the line holds with it */
+[data-sonner-toast][data-expanded="true"] .toast-countdown {
+  animation-play-state: paused;
+}
+@keyframes toast-countdown {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
 }
 
 .toast-success .dia {
@@ -2201,6 +2565,142 @@ body.ui-blur-exit .app-body {
 .clip-scroll::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.22);
   background-clip: content-box;
+}
+
+/* library/Scrubber.tsx draws the library's scrollbar; the thumb follows this timeline on the
+   compositor, timeline-scope lets the scrubber (a sibling) see it */
+.library-view {
+  timeline-scope: --lib-scroll;
+}
+.library-view .clip-scroll {
+  scroll-timeline: --lib-scroll block;
+  scrollbar-width: none;
+}
+.library-view .clip-scroll::-webkit-scrollbar {
+  display: none;
+}
+.scrubber {
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  right: 0;
+  width: 18px;
+  z-index: 20;
+  cursor: default;
+  touch-action: none;
+  user-select: none;
+}
+.scrubber.idle {
+  display: none;
+}
+.scrubber-track,
+.scrubber-thumb {
+  position: absolute;
+  right: 4px;
+  width: 4px;
+  border-radius: 99px;
+  transition: width 140ms ease, background-color 140ms ease;
+}
+.scrubber-track {
+  top: 0;
+  bottom: 0;
+  background: transparent;
+}
+.scrubber-thumb {
+  top: 0;
+  height: var(--thumb-h, 28px);
+  background: rgba(255, 255, 255, 0.14);
+  animation: scrubber-thumb linear both;
+  animation-timeline: --lib-scroll;
+}
+@keyframes scrubber-thumb {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(calc(var(--track, 0px) - var(--thumb-h, 28px)));
+  }
+}
+.scrubber:hover .scrubber-track,
+.scrubber.dragging .scrubber-track {
+  width: 8px;
+  background: rgba(255, 255, 255, 0.05);
+}
+.scrubber:hover .scrubber-thumb,
+.scrubber.dragging .scrubber-thumb {
+  width: 8px;
+  background: rgba(255, 255, 255, 0.3);
+}
+.scrubber.dragging .scrubber-thumb {
+  background: var(--color-accent-glyph);
+}
+/* group labels as small pills left of the rail, months as ticks on the track */
+.scrubber-marks,
+.scrubber-ticks {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  pointer-events: none;
+  animation: scrubber-in 140ms ease both;
+}
+.scrubber-marks {
+  right: 20px;
+  width: 0;
+}
+.scrubber-ticks {
+  right: 4px;
+  width: 8px;
+}
+.scrubber-ticks i {
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.32);
+}
+.scrubber-mark {
+  position: absolute;
+  right: 0;
+  transform: translateY(-50%);
+  padding: 2px 8px;
+  border-radius: 6px;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-text-secondary, rgba(255, 255, 255, 0.72));
+  background: var(--color-bg-float-solid);
+  border: 0.5px solid var(--color-border-float);
+  transition: opacity 100ms ease;
+}
+.scrubber-mark.covered {
+  opacity: 0;
+}
+.scrubber-bubble {
+  position: absolute;
+  top: 0;
+  right: 20px;
+  margin-top: -13px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+  color: var(--color-text-primary);
+  background: var(--color-bg-float-solid);
+  border: 0.5px solid rgba(255, 255, 255, 0.16);
+  box-shadow: var(--float-shadow);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.scrubber:hover .scrubber-bubble,
+.scrubber.dragging .scrubber-bubble {
+  opacity: 1;
+}
+@keyframes scrubber-in {
+  from {
+    opacity: 0;
+  }
 }
 
 .clip-grid {
@@ -2332,6 +2832,66 @@ body.ui-blur-exit .app-body {
   );
 }
 
+/* library headers stay on top of their group while it scrolls past. no backdrop-filter, it would
+   re-blur the moving grid every frame; a solid fade only once stuck */
+.clip-grid > .clip-group > .clip-group-header {
+  position: sticky;
+  top: 0;
+  z-index: 12; /* over .grid-focused cards (10) */
+  padding: 0;
+  container-type: scroll-state;
+}
+.clip-group-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+.clip-grid .clip-group-bar {
+  padding: 14px 4px 12px;
+  margin: 0 -22px;
+  padding-inline: 26px;
+  width: calc(100% + 44px);
+  position: relative;
+  transition: background-color 160ms ease;
+}
+/* the fade hangs below the bar instead of padding it, a taller header while stuck would shove the grid */
+.clip-grid .clip-group-bar::after {
+  content: "";
+  position: absolute;
+  inset: 100% 0 auto;
+  height: 18px;
+  background: linear-gradient(to bottom, rgb(5, 6, 8), rgba(5, 6, 8, 0));
+  opacity: 0;
+  transition: opacity 160ms ease;
+  pointer-events: none;
+}
+@container scroll-state(stuck: top) {
+  .clip-grid .clip-group-bar {
+    background-color: rgb(5, 6, 8);
+  }
+  .clip-grid .clip-group-bar::after {
+    opacity: 1;
+  }
+}
+.clip-group-meta {
+  flex: none;
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+  transition: opacity 200ms ease;
+}
+.clip-group-header:hover .clip-group-meta {
+  opacity: 1;
+}
+@container scroll-state(stuck: top) {
+  .clip-group-meta {
+    opacity: 1;
+  }
+}
+
 .clip-group-content {
   display: grid;
   /* column min-width comes from the titlebar card size slider (library/gridDensity.ts) */
@@ -2396,6 +2956,16 @@ body.ui-blur-exit .app-body {
   height: 100%;
   object-fit: cover;
   display: block;
+}
+/* the thumbnail's average colour (library/thumbColors.ts) holds its place until it is decoded */
+.clip-item > .clip-item-media-container {
+  background-color: var(--ph, #000);
+}
+.clip-item-media-container > img:not(.ph-in) {
+  opacity: 0;
+}
+.clip-item-media-container > img.ph-fade {
+  transition: opacity 220ms ease;
 }
 
 /* multi-select highlight: accent outline + faint purple wash (plan D10) */
@@ -2493,9 +3063,19 @@ body.ui-blur-exit .app-body {
   overflow-y: auto;
   padding: 18px 20px;
   border-radius: 16px;
-  border: 1px solid var(--color-border);
-  background: var(--color-bg-card);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+  border: 0.5px solid var(--color-border-float);
+  background: var(--color-bg-float-solid);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5), inset 0 0.5px 0 rgba(255, 255, 255, 0.06);
+}
+/* opened by a click: grows out of where it was pressed (ui/Modal.tsx usePressOrigin) */
+.share-modal.grow-in {
+  animation: modal-grow 220ms cubic-bezier(0.2, 0.9, 0.3, 1.05);
+}
+@keyframes modal-grow {
+  from {
+    opacity: 0;
+    transform: scale(0.86);
+  }
 }
 .share-modal-head {
   display: flex;
@@ -2777,9 +3357,10 @@ body.ui-blur-exit .app-body {
   max-width: 260px;
   padding: 12px 16px;
   border-radius: 12px;
-  border: 1px solid var(--color-border);
-  background: var(--color-bg-card);
-  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.4), 0 8px 10px -6px rgba(0, 0, 0, 0.4);
+  border: 0.5px solid var(--color-border-float);
+  background: var(--color-bg-float);
+  box-shadow: var(--float-shadow);
+  backdrop-filter: var(--float-blur);
 }
 .user-popover-head {
   display: flex;
@@ -3067,6 +3648,81 @@ body.ui-blur-exit .app-body {
   flex-shrink: 0;
 }
 
+/* selection bar (library/SelectionBar.tsx), docked over the bottom of the grid */
+.selbar {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  z-index: 40;
+  translate: -50% 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 6px 5px 14px;
+  border: 0.5px solid var(--color-border-float);
+  border-radius: 14px;
+  background: var(--color-bg-float);
+  box-shadow: var(--float-shadow);
+  backdrop-filter: var(--float-blur);
+  white-space: nowrap;
+}
+.selbar-count {
+  display: flex;
+  flex-direction: column;
+  min-width: 84px;
+  margin-right: 6px;
+  line-height: 1.25;
+}
+.selbar-count b {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--color-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.selbar-count span {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.selbar-sep {
+  width: 0.5px;
+  height: 22px;
+  margin: 0 6px;
+  background: rgba(255, 255, 255, 0.1);
+}
+.selbar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.selbar-btn.icon-only {
+  width: 32px;
+  padding: 0;
+  justify-content: center;
+}
+.selbar-btn:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--color-text-primary);
+}
+.selbar-btn.danger:hover {
+  background: rgba(240, 138, 122, 0.1);
+  color: #ff9f90;
+}
+/* the thumbnail progress pill shares the bottom center, it steps up while the bar is there */
+.library-view:has(.selbar) .thumb-gen-indicator {
+  bottom: 74px;
+}
+
 .thumb-gen-indicator {
   position: absolute;
   bottom: 16px;
@@ -3074,11 +3730,13 @@ body.ui-blur-exit .app-body {
   transform: translateX(-50%);
   padding: 7px 14px;
   border-radius: 999px;
-  background: var(--color-bg-card);
-  border: 0.5px solid var(--color-border);
+  background: var(--color-bg-float);
+  border: 0.5px solid var(--color-border-float);
   color: var(--color-text-secondary);
   font-size: 12px;
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--float-shadow);
+  backdrop-filter: var(--float-blur);
+  transition: bottom 200ms ease;
 }
 
 /* settings (phase 6) */
@@ -3246,6 +3904,25 @@ body.ui-blur-exit .app-body {
 .settings-hit-text small {
   font-size: 11.5px;
   color: var(--color-text-muted);
+}
+/* cmdk root and list are layout-transparent, the rail lays the input and hits out as before */
+.settings-cmd,
+.settings-hits,
+.settings-hits [cmdk-list-sizer] {
+  display: contents;
+}
+.settings-hit[data-selected="true"] {
+  background: rgba(255, 255, 255, 0.055);
+  color: var(--color-text-primary);
+}
+.settings-hit-text mark {
+  background: none;
+  color: var(--color-text-primary);
+  font-weight: 600;
+}
+::highlight(settings-search) {
+  background-color: color-mix(in srgb, var(--color-accent) 38%, transparent);
+  color: var(--color-text-primary);
 }
 .settings-hit-empty {
   padding: 14px 11px;
