@@ -4,7 +4,8 @@ import { useHover } from "./hoverContext";
 import { useSelection } from "./selectionContext";
 import { onRenameRequest, useRename } from "./renameContext";
 import { useFavorite } from "./favoriteContext";
-import { takeHighlight } from "./lastOpened";
+import { useWatchedMark, type WatchedMark } from "./lastOpened";
+import { NewTabLabel, NewTabLine } from "./NewTab";
 import { absoluteTime, relativeTime } from "./time";
 import { getCachedGameIcon, loadGameIcon, watchGameIcon, type GameIcon } from "./gameIcon";
 import ParticipantAvatars from "./ParticipantAvatars";
@@ -33,6 +34,8 @@ function ClipCard({ clip, thumbnailPath, grayscaleIcons, showNewIndicators, medi
   const rename = useRename();
   const setFavorite = useFavorite();
   const overlaps = useHasOverlap(clip.originalName);
+  const watched = useWatchedMark(clip.originalName);
+  const isNew = showNewIndicators && Boolean(clip.isNewSinceLastSession);
   const [errored, setErrored] = useState(false);
   const [editing, setEditing] = useState(false);
   const [icon, setIcon] = useState<GameIcon | null>(() => getCachedGameIcon(clip.originalName) ?? null);
@@ -55,7 +58,6 @@ function ClipCard({ clip, thumbnailPath, grayscaleIcons, showNewIndicators, medi
     const el = ref.current;
     if (!el) return;
     if (selection?.isSelected(clip.originalName)) el.classList.add("selected");
-    takeHighlight(el, clip.originalName);
     return observe ? observe(el) : undefined;
   }, [observe, selection, clip.originalName]);
 
@@ -97,7 +99,7 @@ function ClipCard({ clip, thumbnailPath, grayscaleIcons, showNewIndicators, medi
 
   return (
     <div
-      className={`clip-item${showNewIndicators && clip.isNewSinceLastSession ? " is-new" : ""}`}
+      className={`clip-item${isNew ? " is-new" : ""}`}
       ref={ref}
       data-original-name={clip.originalName}
       onMouseEnter={() => {
@@ -162,7 +164,9 @@ function ClipCard({ clip, thumbnailPath, grayscaleIcons, showNewIndicators, medi
             <Star size={14} strokeWidth={2.2} fill={clip.isFavorite ? "currentColor" : "none"} />
           </button>
         ) : null}
+        {isNew ? <NewTabLine /> : null}
       </div>
+      {isNew ? <NewTabLabel /> : null}
 
       <div className="clip-foot">
         <div className="clip-info">
@@ -221,6 +225,7 @@ function ClipCard({ clip, thumbnailPath, grayscaleIcons, showNewIndicators, medi
                 <span className="tag more-tags">+{extraTags.length}</span>
               </Tooltip>
             ) : null}
+            {watched ? <WatchedChip mark={watched} /> : null}
           </div>
         </div>
 
@@ -236,6 +241,27 @@ function ClipCard({ clip, thumbnailPath, grayscaleIcons, showNewIndicators, medi
         ) : null}
       </div>
     </div>
+  );
+}
+
+function clock(sec: number): string {
+  const s = Math.floor(sec);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+/** where the last closed clip stopped, the pie is the share watched */
+function WatchedChip({ mark }: { mark: WatchedMark }) {
+  const pct = Math.min(100, (mark.at / mark.duration) * 100);
+  // only the close that set it plays the entrance, a windowed row remounting later shows it settled
+  const fresh = performance.now() - mark.since < 2500;
+  return (
+    <span className={`clip-watched${fresh ? " fresh" : ""}`} title={`Stopped at ${clock(mark.at)} of ${clock(mark.duration)}`}>
+      <svg className="clip-watched-pie" viewBox="0 0 12 12" aria-hidden="true">
+        <circle cx="6" cy="6" r="4.5" pathLength={100} />
+        <circle cx="6" cy="6" r="4.5" pathLength={100} strokeDasharray={`${pct} 100`} />
+      </svg>
+      Watched {clock(mark.at)}
+    </span>
   );
 }
 

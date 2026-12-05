@@ -107,26 +107,6 @@ button {
   position: relative;
 }
 
-/* ui-blur (window.uiBlur, src/renderer/ui/uiBlur.ts): blurs sidebar+grid behind the legacy player and other non-portaled overlays
-   portaled React modals blur via .modal-backdrop instead */
-body.ui-blur .app-body {
-  filter: blur(6px) brightness(0.7);
-  transition: filter 180ms ease;
-  will-change: filter;
-}
-
-/* clip the blur bleed so the filtered grid can't expand the scrollable area */
-body.ui-blur .app-body,
-body.ui-blur-exit .app-body {
-  overflow: clip;
-  clip-path: inset(0);
-}
-
-/* exit frame: snap the blur off without a reverse transition */
-body.ui-blur-exit .app-body {
-  transition: none;
-}
-
 /* dynamic mode: rail floats over the grid (absolute overlay) so hover flies out without resizing the grid
    grid reserves only the collapsed footprint */
 .app-body.rail-floating .rail.dynamic {
@@ -3005,6 +2985,102 @@ body.ph-preview .clip-item-media-container > img {
   opacity: 0 !important;
 }
 
+/* new since last session (library/NewTab.tsx): a tab cut into the thumbnail's bottom-left corner,
+   the accent border running in around it. the cut is a mask, so the page shows through the tab.
+   no glow and no hover shadow, their edge drew a line along the bottom of the cut. before
+   .selected/.grid-focused so their border and outline still win */
+.clip-item.is-new::before {
+  display: none;
+}
+.clip-item.is-new .clip-item-media-container,
+.mock-card.is-new .mock-card-thumb {
+  position: relative;
+  /* 1px: chrome snaps borders to whole device pixels and the detour line doesn't snap, 1.5 drew a
+     dimmer line around the tab than along the edges */
+  border: 1px solid var(--color-accent-glyph);
+  /* the black otherwise fringes past the rounded border */
+  background-clip: padding-box;
+  /* under the tab anyway, a rounded one leaves a faint arc in the cut */
+  border-bottom-left-radius: 0;
+  /* the tab shape, 2px past the left and bottom edges since an edge-exact cut leaves a hairline of
+     border. no-clip + the repeating full layer keep the outline and glow that sit outside the box */
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='70' height='35'%3E%3Cpath d='M0 0H2A10 10 0 0 0 12 10H51A9 9 0 0 1 60 19V23A10 10 0 0 0 70 33V35H0Z'/%3E%3C/svg%3E") left -2px bottom -2px / 70px 35px no-repeat, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  mask-clip: no-clip;
+}
+.new-tab-line {
+  position: absolute;
+  /* the border-box corner */
+  left: -1px;
+  bottom: -1px;
+  z-index: 2;
+  overflow: visible;
+  pointer-events: none;
+}
+.new-tab-line path {
+  fill: none;
+  stroke: var(--color-accent-glyph);
+  stroke-width: 2;
+}
+.clip-item.is-new:is(.selected, .grid-focused) .new-tab-line {
+  display: none;
+}
+.new-tab-frame {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  aspect-ratio: 16 / 9;
+  z-index: 3;
+  pointer-events: none;
+}
+.new-tab-label {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 58px;
+  height: 23px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 1px 2px 0 0;
+  font-size: 10.5px;
+  font-weight: 650;
+  line-height: 1;
+  color: color-mix(in srgb, var(--color-accent-glyph) 35%, white);
+}
+.new-tab-star {
+  width: 10px;
+  height: 10px;
+  fill: #f3e8ff;
+  filter: drop-shadow(0 0 3px rgba(216, 68, 221, 0.9));
+  animation: new-tab-twinkle 3.4s cubic-bezier(0.35, 0.55, 0.3, 1) infinite;
+}
+/* two phases so a screen of new clips doesn't twinkle in lockstep */
+.clip-item:nth-child(even) .new-tab-star {
+  animation-delay: -1.7s;
+}
+@keyframes new-tab-twinkle {
+  0%, 62%, 100% {
+    transform: scale(1) rotate(0);
+  }
+  74% {
+    transform: scale(1.45) rotate(45deg);
+  }
+  88% {
+    transform: scale(0.92) rotate(90deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .new-tab-star {
+    animation: none;
+  }
+}
+/* the overlap mark shares the corner */
+.clip-item.is-new .clip-overlap-mark {
+  left: 76px;
+}
 
 /* multi-select highlight: accent outline + faint purple wash (plan D10) */
 .clip-item.selected .clip-item-media-container {
@@ -3030,26 +3106,6 @@ body.ph-preview .clip-item-media-container > img {
   outline-offset: 2px;
   border-color: transparent;
   box-shadow: 0 0 18px color-mix(in srgb, var(--color-accent-hover) 45%, transparent);
-}
-/* the clip the player just closed on (library/lastOpened.ts): the focus ring's outline and glow,
-   held a moment then faded. no fill-mode, so a focused card's own ring is back once it ends */
-.clip-item.last-opened {
-  z-index: 9;
-}
-.clip-item.last-opened .clip-item-media-container {
-  animation: last-opened-fade 3s ease-out;
-}
-@keyframes last-opened-fade {
-  0%, 35% {
-    outline: 2px solid var(--color-accent-hover);
-    outline-offset: 2px;
-    box-shadow: 0 0 18px color-mix(in srgb, var(--color-accent-hover) 45%, transparent);
-  }
-  100% {
-    outline: 2px solid transparent;
-    outline-offset: 2px;
-    box-shadow: 0 0 18px transparent;
-  }
 }
 .clip-item.grid-focused .clip-item-media-container::after {
   content: "";
@@ -3548,6 +3604,75 @@ body.ph-preview .clip-item-media-container > img {
   cursor: default;
   color: var(--color-text-muted);
 }
+/* where the last closed clip stopped (library/lastOpened.ts). white, never the new tab's purple. the
+   entrance lands as the stage light fades: white chip, pie fills, then it settles to tag grey */
+.clip-watched {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px 1px 5px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  background: rgba(255, 255, 255, 0.09);
+  color: rgba(255, 255, 255, 0.7);
+  /* a hair taller than the time, it would grow the row when it lands */
+  margin: -1px 0;
+}
+.clip-watched-pie {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  transform: rotate(-90deg);
+}
+.clip-watched-pie circle {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
+}
+.clip-watched-pie circle:first-child {
+  opacity: 0.25;
+}
+.clip-watched.fresh {
+  animation: clip-watched-in 3.6s cubic-bezier(0.2, 0.8, 0.2, 1) 0.45s both;
+}
+.clip-watched.fresh .clip-watched-pie circle:last-child {
+  animation: clip-watched-pie 0.9s cubic-bezier(0.2, 0.8, 0.2, 1) 0.55s both;
+}
+@keyframes clip-watched-in {
+  0% {
+    opacity: 0;
+    transform: translateX(-6px);
+    background: #f4f4f6;
+    color: #101016;
+  }
+  10%, 55% {
+    opacity: 1;
+    transform: none;
+    background: #f4f4f6;
+    color: #101016;
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+    background: rgba(255, 255, 255, 0.09);
+    color: rgba(255, 255, 255, 0.7);
+  }
+}
+@keyframes clip-watched-pie {
+  from {
+    stroke-dasharray: 0 100;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .clip-watched.fresh,
+  .clip-watched.fresh .clip-watched-pie circle:last-child {
+    animation: none;
+  }
+}
 
   /* game icon (get-game-icon), no backdrop; spans the text column's full height via foot stretch */
 .clip-game {
@@ -3584,15 +3709,6 @@ body.ph-preview .clip-item-media-container > img {
   outline: none;
 }
 
-  /* new-since-last-session highlight (plan section 5); is-new glow wins over the hover shadow (later rule takes precedence) */
-.clip-item.is-new::before {
-  display: none;
-}
-.clip-item.is-new .clip-item-media-container {
-  border-color: color-mix(in srgb, var(--color-accent-glyph) 65%, transparent);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent-glyph) 45%, transparent),
-    0 10px 28px color-mix(in srgb, var(--color-accent) 22%, transparent);
-}
 /* empty state: no clips match the current search/tag filters */
 .clip-empty {
   min-height: 55vh;
@@ -4547,6 +4663,7 @@ body.marquee-active .clip-item {
   padding: 2px 2px 14px;
 }
 .mock-card {
+  position: relative;
   flex: 1;
   min-width: 0;
   max-width: 220px;
@@ -4567,11 +4684,6 @@ body.marquee-active .clip-item {
     radial-gradient(70% 90% at 70% 25%, rgba(74, 222, 128, 0.16), transparent),
     radial-gradient(60% 80% at 25% 75%, rgba(99, 102, 241, 0.2), transparent),
     #0f0f12;
-}
-.mock-card.is-new .mock-card-thumb {
-  border-color: color-mix(in srgb, var(--color-accent-glyph) 65%, transparent);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent-glyph) 45%, transparent),
-    0 8px 22px color-mix(in srgb, var(--color-accent) 22%, transparent);
 }
 .mock-card-foot {
   display: flex;

@@ -469,8 +469,8 @@ function ClipGrid({
           if (r.top >= view.top && r.bottom <= view.bottom) return;
           const partly = r.bottom > view.top && r.top < view.bottom;
           const near = r.bottom > view.top - view.height && r.top < view.bottom + view.height;
-          card.scrollIntoView({ block: partly ? "nearest" : "center", behavior: near ? "smooth" : "auto" });
-          if (!near) settleOn(scroller, name);
+          if (near) card.scrollIntoView({ block: partly ? "nearest" : "center", behavior: "smooth" });
+          else glideTo(scroller, name, scroller.scrollTop + r.top - view.top - (view.height - r.height) / 2);
           return;
         }
         // not mounted: a windowed row of a virtualized group, placed from the group's row layout
@@ -482,8 +482,7 @@ function ClipGrid({
         const index = group.clips.findIndex((c) => c.originalName === name);
         // 24 is VirtualClipCards' base padding
         const top = content.getBoundingClientRect().top - view.top + scroller.scrollTop + 24 + Math.floor(index / hint.cols) * hint.rowH;
-        scroller.scrollTo({ top: top - (scroller.clientHeight - hint.rowH) / 2 });
-        settleOn(scroller, name);
+        glideTo(scroller, name, top - (scroller.clientHeight - hint.rowH) / 2);
       }),
     [],
   );
@@ -544,16 +543,30 @@ function ClipGrid({
   );
 }
 
-// after a far jump, culled cards near the target un-cull at their real height and can push it off
-// screen; one check two frames later re-centers it
-function settleOn(scroller: HTMLElement, name: string): void {
+// far reveal: jump to most of a screen short of the card, then scroll the rest smoothly. smooth the
+// whole way would un-cull every row it passes, a plain jump showed no travel at all
+function glideTo(scroller: HTMLElement, name: string, top: number): void {
+  const find = () => scroller.querySelector<HTMLElement>(`.clip-item[data-original-name="${CSS.escape(name)}"]`);
+  scroller.scrollTo({ top: top - scroller.clientHeight * 0.6 * Math.sign(top - scroller.scrollTop) });
+  // two frames: culled cards near the target un-cull at their real height and windowed rows mount,
+  // either can move the card from where top was measured
   requestAnimationFrame(() =>
     requestAnimationFrame(() => {
-      const card = scroller.querySelector<HTMLElement>(`.clip-item[data-original-name="${CSS.escape(name)}"]`);
-      if (!card) return;
-      const view = scroller.getBoundingClientRect();
-      const r = card.getBoundingClientRect();
-      if (r.top < view.top || r.bottom > view.bottom) card.scrollIntoView({ block: "center" });
+      const card = find();
+      if (card) card.scrollIntoView({ block: "center", behavior: "smooth" });
+      else scroller.scrollTo({ top, behavior: "smooth" });
+      // a row that mounted or un-culled during the glide can still leave it off screen
+      scroller.addEventListener(
+        "scrollend",
+        () => {
+          const c = find();
+          if (!c) return;
+          const view = scroller.getBoundingClientRect();
+          const r = c.getBoundingClientRect();
+          if (r.top < view.top || r.bottom > view.bottom) c.scrollIntoView({ block: "center", behavior: "smooth" });
+        },
+        { once: true },
+      );
     }),
   );
 }
