@@ -14,6 +14,7 @@ import ContextMenuHost, { type ClipAction, type ContextMenuHandle } from "./Cont
 import { publishSelection, useSelectionStore } from "./selectionStore";
 import SelectionBar from "./SelectionBar";
 import Scrubber from "./Scrubber";
+import { useMarquee } from "./marquee";
 import { startCardDrag } from "./dragExport";
 import { useToast } from "../ui/Toast";
 import { useStreamedSlice } from "../ui/useStreamedSlice";
@@ -434,6 +435,8 @@ function ClipGrid({
       .filter((g) => !collapsed[g.name])
       .flatMap((g) => g.clips.map((c) => c.originalName));
   }, [groups, collapsed]);
+
+  useMarquee({ scrollRef, gridRef, selectedRef, anchorRef, orderedNamesRef, publish, clearSelection });
 
   // Header updates urgently for instant click feedback; ClipGroup defers the
   // card mount. Persist outside the updater, off the click's critical path.

@@ -14,7 +14,6 @@ import { Layers2, Star } from "lucide-react";
 import { useHasOverlap } from "../storage/overlaps";
 import Tooltip from "../ui/Tooltip";
 import type { LocalClip } from "./types";
-import shimmerUrl from "../../../assets/loading-thumbnail.gif";
 import fallbackUrl from "../../../assets/fallback-image.jpg";
 
 interface ClipCardProps {
@@ -82,7 +81,8 @@ function ClipCard({ clip, thumbnailPath, grayscaleIcons, showNewIndicators, medi
     [clip.originalName],
   );
 
-  const src = errored ? fallbackUrl : thumbnailPath ? `file://${thumbnailPath}` : shimmerUrl;
+  // no image until there is one: the card's colour (or the neutral block) stands in, never a loading gif
+  const src = errored ? fallbackUrl : thumbnailPath ? `file://${thumbnailPath}` : null;
   const ph = thumbColor(clip.originalName);
 
   // a load that landed before this effect still has to show the image
@@ -113,7 +113,9 @@ function ClipCard({ clip, thumbnailPath, grayscaleIcons, showNewIndicators, medi
       style={ph ? ({ "--ph": ph } as React.CSSProperties) : undefined}
     >
       <div className="clip-item-media-container">
+        {src ? (
         <img
+          key={src}
           src={src}
           alt={clip.customName}
           draggable={false}
@@ -131,6 +133,7 @@ function ClipCard({ clip, thumbnailPath, grayscaleIcons, showNewIndicators, medi
             if (thumbnailPath && !errored) setErrored(true);
           }}
         />
+        ) : null}
         {/* Imperative hover-preview <video> mounts here (display:contents). */}
         <div className="clip-preview-mount" />
         {mediaOverlay}

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { LocalClip } from "./types";
 import { bootMark } from "../perf/bootMarks";
 import { whenCommitsAllowed } from "../boot/bootHold";
-import { forgetThumbColor, loadThumbColors } from "./thumbColors";
+import { fillThumbColors, forgetThumbColor, loadThumbColors } from "./thumbColors";
 
 // forces consecutive whole-grid commits onto separate frames
 const nextFrame = (pauseMs = 0) =>
@@ -211,11 +211,13 @@ export function useClips(): UseClips {
       if (cancelled) return;
       setThumbnails(new Map(tmap));
       requestAnimationFrame(() => bootMark("thumb_paths_applied"));
+      fillThumbColors(tmap);
 
       unsubs.push(
         window.clips.onThumbnailGenerated((payload: { clipName?: string; thumbnailPath?: string }) => {
           if (!payload?.clipName) return;
           forgetThumbColor(payload.clipName);
+          if (payload.thumbnailPath) fillThumbColors(new Map([[payload.clipName, payload.thumbnailPath]]));
           tmap.set(payload.clipName, payload.thumbnailPath ?? null); // keeps the cache snapshot fresh
           setThumbnails((prev) => {
             const next = new Map(prev);

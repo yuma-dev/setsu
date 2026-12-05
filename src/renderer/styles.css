@@ -420,7 +420,16 @@ body.ui-blur-exit .app-body {
   border: 0.5px solid var(--color-border-float);
   box-shadow: var(--float-shadow);
   backdrop-filter: var(--float-blur);
-  animation: railTipIn 120ms var(--rail-ease);
+  animation: suggest-in 120ms var(--rail-ease);
+}
+.search-suggest.calm {
+  animation: none;
+}
+@keyframes suggest-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
 }
 .search-suggest-head {
   padding: 5px 9px 4px;
@@ -2095,6 +2104,28 @@ body.ui-blur-exit .app-body {
 .ctx-submenu-caret {
   color: var(--color-text-muted);
 }
+/* the row whose panel hangs beside the menu stays lit */
+.menu-item.ctx-submenu.open {
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--color-text-primary);
+}
+.menu-item.ctx-submenu.open .ctx-submenu-caret {
+  color: var(--color-text-primary);
+}
+/* submenu panel (ui/ContextMenu.tsx side): grows out of the menu's edge at its row */
+.ctx-side.placed {
+  transform-origin: left top;
+  animation: ctx-side-in 110ms cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+.ctx-side.placed.flip {
+  transform-origin: right top;
+}
+@keyframes ctx-side-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
 
 .menu.ctx-tags {
   width: 244px;
@@ -2853,7 +2884,6 @@ body.ui-blur-exit .app-body {
   padding-inline: 26px;
   width: calc(100% + 44px);
   position: relative;
-  transition: background-color 160ms ease;
 }
 /* the fade hangs below the bar instead of padding it, a taller header while stuck would shove the grid */
 .clip-grid .clip-group-bar::after {
@@ -2866,9 +2896,12 @@ body.ui-blur-exit .app-body {
   transition: opacity 160ms ease;
   pointer-events: none;
 }
+/* solid at once, a fading bar let the cards scrolling under it show through. the shadow covers the
+   device pixel row a fractional display scale can leave between the bar and the scroller's edge */
 @container scroll-state(stuck: top) {
   .clip-grid .clip-group-bar {
     background-color: rgb(5, 6, 8);
+    box-shadow: 0 -3px 0 rgb(5, 6, 8);
   }
   .clip-grid .clip-group-bar::after {
     opacity: 1;
@@ -2959,7 +2992,8 @@ body.ui-blur-exit .app-body {
 }
 /* the thumbnail's average colour (library/thumbColors.ts) holds its place until it is decoded */
 .clip-item > .clip-item-media-container {
-  background-color: var(--ph, #000);
+  /* a clip with no colour yet reads as a placeholder, not a black hole */
+  background-color: var(--ph, #17191e);
 }
 .clip-item-media-container > img:not(.ph-in) {
   opacity: 0;
@@ -2967,6 +3001,10 @@ body.ui-blur-exit .app-body {
 .clip-item-media-container > img.ph-fade {
   transition: opacity 220ms ease;
 }
+body.ph-preview .clip-item-media-container > img {
+  opacity: 0 !important;
+}
+
 
 /* multi-select highlight: accent outline + faint purple wash (plan D10) */
 .clip-item.selected .clip-item-media-container {
@@ -3652,6 +3690,26 @@ body.ui-blur-exit .app-body {
 body.drag-exporting,
 body.drag-exporting * {
   cursor: progress !important;
+}
+
+/* box selection (library/marquee.ts), fixed so it can be clipped to the scroller while it scrolls */
+.marquee-box {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 40;
+  pointer-events: none;
+  border: 1px solid color-mix(in srgb, var(--color-accent-glyph) 70%, white);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--color-accent-glyph) 14%, transparent);
+}
+body.marquee-active,
+body.marquee-active * {
+  user-select: none;
+  cursor: default;
+}
+body.marquee-active .clip-item {
+  pointer-events: none;
 }
 
 /* selection bar (library/SelectionBar.tsx), docked over the bottom of the grid */
