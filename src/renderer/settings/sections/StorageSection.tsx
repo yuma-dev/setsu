@@ -7,6 +7,8 @@ import { useToast } from "../../ui/Toast";
 import { useSettings } from "../SettingsContext";
 import { absoluteTime, relativeTime } from "../../library/time";
 import { getCachedGameIcon, loadGameIcon, type GameIcon } from "../../library/gameIcon";
+import { gameIconSrc, getGameOfClip, useGamesVersion, useLibraryGames, type LibraryGame } from "../../library/games";
+import { useAppNav } from "../../shell/appNav";
 import type { UseClips } from "../../library/useClips";
 import type { LocalClip } from "../../library/types";
 import type { OverlapPair, StorageRow, StorageSummary } from "../../../types/clips";
@@ -69,6 +71,103 @@ function RowIcon({ name, grey }: { name: string; grey: boolean }) {
     <span className="stg-icon" title={icon.title ?? undefined}>
       <img className={grey ? "grayscale" : undefined} src={`file://${icon.path}`} alt="" draggable={false} />
     </span>
+  );
+}
+
+// biggest games get a colour each, the long tail shares one
+const GAME_COLORS = ["#c774e0", "#7dd3fc", "#8edbb0", "#f5c26b", "#f08a7e", "#9aa5ff"];
+
+interface GameShare {
+  key: string;
+  game: LibraryGame | null;
+  name: string;
+  bytes: number;
+  clips: number;
+  color: string;
+}
+
+function ByGame({ rows }: { rows: StorageRow[] }) {
+  const games = useLibraryGames();
+  const version = useGamesVersion();
+  const nav = useAppNav();
+
+  const shares = useMemo(() => {
+    const byClip = getGameOfClip();
+    const sums = new Map<string, { bytes: number; clips: number }>();
+    const none = { bytes: 0, clips: 0 };
+    for (const r of rows) {
+      const id = byClip.get(r.name);
+      const sum = id ? (sums.get(id) ?? sums.set(id, { bytes: 0, clips: 0 }).get(id)!) : none;
+      sum.bytes += r.size;
+      sum.clips++;
+    }
+    const byId = new Map(games.map((g) => [g.id, g]));
+    const ranked = [...sums.entries()].sort((a, b) => b[1].bytes - a[1].bytes);
+    const out: GameShare[] = ranked.slice(0, GAME_COLORS.length).map(([id, v], i) => ({
+      key: id,
+      game: byId.get(id) ?? null,
+      name: byId.get(id)?.name ?? "Unknown game",
+      ...v,
+      color: GAME_COLORS[i],
+    }));
+    const rest = ranked.slice(GAME_COLORS.length);
+    if (rest.length) {
+      out.push({
+        key: "other",
+        game: null,
+        name: `${rest.length} other ${rest.length === 1 ? "game" : "games"}`,
+        bytes: rest.reduce((a, [, v]) => a + v.bytes, 0),
+        clips: rest.reduce((a, [, v]) => a + v.clips, 0),
+        color: "rgba(255, 255, 255, 0.28)",
+      });
+    }
+    if (none.clips) out.push({ key: "none", game: null, name: "No game", ...none, color: "rgba(255, 255, 255, 0.12)" });
+    return out;
+    // version: the game map behind getGameOfClip changed
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, games, version]);
+
+  const total = shares.reduce((a, s) => a + s.bytes, 0);
+  if (!total) return <div className="stg-empty">Measuring…</div>;
+
+  return (
+    <div className="stg-usage">
+      <div className="stg-bar" aria-hidden="true">
+        {shares.map((s) => (
+          <span key={s.key} className="stg-seg" style={{ flexGrow: s.bytes, background: s.color }} />
+        ))}
+      </div>
+      <div className="stg-legend stg-games">
+        {shares.map((s) => {
+          const src = s.game ? gameIconSrc(s.game) : null;
+          const body = (
+            <>
+              <i style={{ background: s.color }} />
+              {src ? <img className="stg-game-icon" src={src} alt="" draggable={false} loading="lazy" /> : <span className="stg-game-icon blank" />}
+              <span className="stg-legend-name">
+                {s.name}
+                <span className="stg-legend-hint">
+                  {s.clips.toLocaleString()} {s.clips === 1 ? "clip" : "clips"}
+                </span>
+              </span>
+              <span className="stg-legend-val">
+                <span className="stg-game-pct">{Math.round((s.bytes / total) * 100)}%</span>
+                {formatBytes(s.bytes)}
+              </span>
+            </>
+          );
+          return s.game ? (
+            <button key={s.key} type="button" className="stg-legend-row stg-game-row" title={`Show ${s.name} clips`} onClick={() => nav.openGame(s.key)}>
+              {body}
+            </button>
+          ) : (
+            <div key={s.key} className="stg-legend-row">
+              {body}
+            </div>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
@@ -356,6 +455,10 @@ export default function StorageSection({ lib }: { lib: UseClips }) {
         ) : (
           <div className="stg-empty">Measuring…</div>
         )}
+      </SetGroup>
+
+      <SetGroup title="By game" span2>
+        {rows ? <ByGame rows={rows} /> : <div className="stg-empty">Measuring…</div>}
       </SetGroup>
 
       <SetGroup title="Clean up" span2>

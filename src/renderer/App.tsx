@@ -62,6 +62,8 @@ export default function App() {
     setProfileUserId(null);
     setRoute(next);
   }, []);
+  // the filter is made further down, appNav stays one stable object
+  const setGameRef = useRef<(id: string | null) => void>(() => undefined);
   const appNav = useMemo<AppNav>(
     () => ({
       openProfile: (userId: string) => setProfileUserId(userId),
@@ -77,11 +79,17 @@ export default function App() {
         const id = resolveSection(section);
         if (id) openSection(id);
       },
+      openGame: (gameId: string) => {
+        setGameRef.current(gameId);
+        setProfileUserId(null);
+        setRoute("library");
+      },
     }),
     [],
   );
   const lib = useClips();
   const filter = useLibraryFilter(lib.clips);
+  setGameRef.current = filter.setGame;
   const readySent = useRef(false);
 
   // current-state bridge for the benchmark runtime; getters avoid stale first-render snapshots

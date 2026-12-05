@@ -99,6 +99,8 @@ export function resolveSection(section: string | undefined): SectionId | null {
 /** what settings should bring into view after a jump: a row or group by title, or a Discord game */
 export interface SettingsFocus {
   title?: string;
+  /** what was searched, marked on the page after the jump */
+  query?: string;
   game?: string;
   nonce: number;
 }
