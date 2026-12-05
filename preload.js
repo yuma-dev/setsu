@@ -153,6 +153,13 @@ const api = {
   runStorageJob: invoke("storage-run"),
   getStorageJob: invoke("storage-job"),
   markClipsWatched: invoke("mark-clips-watched"),
+  markClipsUnwatched: invoke("mark-clips-unwatched"),
+  getClipProperties: invoke("clip-properties"),
+  getClipStats: invoke("clip-stats"),
+  openClipExternal: invoke("clip-open-external"),
+  copyClipFile: invoke("clip-copy-file"),
+  getClipPaths: invoke("clip-paths"),
+  startClipDrag: (clipNames) => ipcRenderer.send("clip-start-drag", clipNames),
   deleteClip: invoke("delete-clip"),
   saveClipListImmediately: invoke("save-clip-list-immediately"),
   getClipLocation: invoke("get-clip-location"),
@@ -239,6 +246,8 @@ const api = {
   // thumbnails
   getThumbnailPath: invoke("get-thumbnail-path"),
   getThumbnailPathsBatch: invoke("get-thumbnail-paths-batch"),
+  getThumbColors: invoke("thumb-colors-get"),
+  setThumbColors: (colors) => ipcRenderer.send("thumb-colors-set", colors),
   // no wrapper for "generate-thumbnail" (singular): predates this, unused
   generateThumbnailsProgressively: invoke("generate-thumbnails-progressively"),
   // legacy player calls this via ipcRenderer today; wrapper is for future React code

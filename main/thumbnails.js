@@ -11,6 +11,7 @@ const clipHealth = require('./clip-health');
 const libraryFs = require('./library-fs');
 const libraryWorker = require('./library-worker');
 const mp4 = require('../player-legacy/mp4');
+const thumbColors = require('./thumb-colors');
 
 // Concurrent thumbnail validations (fs.access + two small reads each).
 const VALIDATE_CONCURRENCY = 16;
@@ -104,6 +105,8 @@ function gpuGrab(clipPath, time, out, exact) {
  * frame is the one the user picked.
  */
 async function grabFrame(clipPath, startTime, thumbnailPath, exact = false) {
+  // a new frame, the card's placeholder colour is relearned from it
+  thumbColors.forget(path.basename(clipPath));
   try {
     if (await gpuGrab(clipPath, Math.max(0, Number(startTime) || 0), thumbnailPath, exact)) {
       await fs.access(thumbnailPath);

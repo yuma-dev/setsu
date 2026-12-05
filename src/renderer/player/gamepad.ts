@@ -138,7 +138,7 @@ async function showQuitConfirm(): Promise<void> {
   }
 }
 function clickModalButton(selector: string): void {
-  document.querySelector<HTMLButtonElement>(`.modal-backdrop ${selector}`)?.click();
+  document.querySelector<HTMLButtonElement>(`.modal-viewport ${selector}`)?.click();
 }
 
 // action routing, edge-triggered button presses

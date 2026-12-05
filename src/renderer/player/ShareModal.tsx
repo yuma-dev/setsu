@@ -9,6 +9,7 @@ import { setSharePhase } from "./discordPresence";
 import { useToast } from "../ui/Toast";
 import { invalidateFeedListCache } from "../feed/useFeedClips";
 import { baseRate } from "./layers/speed";
+import { usePressOrigin } from "../ui/Modal";
 
 interface ShareUser {
   id: string;
@@ -226,6 +227,7 @@ export default function ShareModal({ open, onClose }: ShareModalProps) {
     });
   }, [clipUrl]);
 
+  const grow = usePressOrigin(open);
   if (!open) return null;
 
   const percent = Math.max(0, Math.min(100, Math.round(progress?.percent ?? 0)));
@@ -245,7 +247,7 @@ export default function ShareModal({ open, onClose }: ShareModalProps) {
       onKeyDown={(e) => e.stopPropagation()}
       onKeyUp={(e) => e.stopPropagation()}
     >
-      <div className="share-modal" role="dialog" aria-label="Publish to Setsu">
+      <div className={"share-modal" + grow.className} style={grow.style} role="dialog" aria-label="Publish to Setsu">
         <div className="share-modal-head">
           <h2>Publish to Setsu</h2>
           <button

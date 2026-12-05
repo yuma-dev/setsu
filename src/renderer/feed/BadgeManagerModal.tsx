@@ -15,6 +15,7 @@ import {
   revokeBadge,
 } from "./api";
 import { getAvatarUrl, type AdminBadge, type ShareUser } from "./types";
+import { usePressOrigin } from "../ui/Modal";
 
 type Tab = "assign" | "manage";
 
@@ -65,6 +66,7 @@ export default function BadgeManagerModal({ open, onClose }: BadgeManagerModalPr
     }
   };
 
+  const grow = usePressOrigin(open);
   if (!open) return null;
 
   const run = async (fn: () => Promise<void>, success: string) => {
@@ -137,7 +139,7 @@ export default function BadgeManagerModal({ open, onClose }: BadgeManagerModalPr
       onKeyDown={(e) => e.stopPropagation()}
       onKeyUp={(e) => e.stopPropagation()}
     >
-      <div className="share-modal badge-mgr-modal" role="dialog" aria-label="Manage badges">
+      <div className={"share-modal badge-mgr-modal" + grow.className} style={grow.style} role="dialog" aria-label="Manage badges">
         <div className="share-modal-head">
           <div className="badge-mgr-tabs">
             <button

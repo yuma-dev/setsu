@@ -2,12 +2,13 @@ import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { useObserve } from "./visibility";
 import { useHover } from "./hoverContext";
 import { useSelection } from "./selectionContext";
-import { useRename } from "./renameContext";
+import { onRenameRequest, useRename } from "./renameContext";
 import { useFavorite } from "./favoriteContext";
 import { takeHighlight } from "./lastOpened";
 import { absoluteTime, relativeTime } from "./time";
 import { getCachedGameIcon, loadGameIcon, watchGameIcon, type GameIcon } from "./gameIcon";
 import ParticipantAvatars from "./ParticipantAvatars";
+import { learnThumbColor, thumbColor } from "./thumbColors";
 import { listIconUrl } from "./games";
 import { Layers2, Star } from "lucide-react";
 import { useHasOverlap } from "../storage/overlaps";
@@ -37,6 +38,8 @@ function ClipCard({ clip, thumbnailPath, grayscaleIcons, showNewIndicators, medi
   const [editing, setEditing] = useState(false);
   const [icon, setIcon] = useState<GameIcon | null>(() => getCachedGameIcon(clip.originalName) ?? null);
   const editRef = useRef<HTMLInputElement>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
+  const mountedAt = useRef(performance.now());
 
   useEffect(() => {
     if (editing && editRef.current) {
@@ -44,6 +47,8 @@ function ClipCard({ clip, thumbnailPath, grayscaleIcons, showNewIndicators, medi
       editRef.current.select();
     }
   }, [editing]);
+
+  useEffect(() => (rename && !nameEditor ? onRenameRequest(clip.originalName, () => setEditing(true)) : undefined), [rename, nameEditor, clip.originalName]);
 
   // Register with the shared visibility observer (toggles .cv-offscreen), and
   // re-apply the selected class if this card (re)mounts while selected.
@@ -78,6 +83,13 @@ function ClipCard({ clip, thumbnailPath, grayscaleIcons, showNewIndicators, medi
   );
 
   const src = errored ? fallbackUrl : thumbnailPath ? `file://${thumbnailPath}` : shimmerUrl;
+  const ph = thumbColor(clip.originalName);
+
+  // a load that landed before this effect still has to show the image
+  useEffect(() => {
+    const img = imgRef.current;
+    if (img?.complete && img.naturalWidth) img.classList.add("ph-in");
+  }, []);
   // the exe icon clipdip saved, else the matched game's art (backfilled clips have no exe icon)
   const iconSrc = icon?.path ? `file://${icon.path}` : listIconUrl(icon?.game?.icon_url);
   const visibleTags = clip.tags.slice(0, 3);
@@ -96,6 +108,9 @@ function ClipCard({ clip, thumbnailPath, grayscaleIcons, showNewIndicators, medi
       }}
       onClick={(e) => selection?.onCardClick(e, clip)}
       onContextMenu={(e) => selection?.onCardContextMenu(e, clip)}
+      draggable={Boolean(selection) && !editing}
+      onDragStart={(e) => selection?.onCardDragStart(e, clip)}
+      style={ph ? ({ "--ph": ph } as React.CSSProperties) : undefined}
     >
       <div className="clip-item-media-container">
         <img
@@ -104,6 +119,14 @@ function ClipCard({ clip, thumbnailPath, grayscaleIcons, showNewIndicators, medi
           draggable={false}
           loading="lazy"
           decoding="async"
+          ref={imgRef}
+          onLoad={(e) => {
+            const img = e.currentTarget;
+            // cached thumbnails on a remount just appear; only one that kept you waiting fades in
+            if (!img.classList.contains("ph-in") && performance.now() - mountedAt.current > 80) img.classList.add("ph-fade");
+            img.classList.add("ph-in");
+            learnThumbColor(clip.originalName, img);
+          }}
           onError={() => {
             if (thumbnailPath && !errored) setErrored(true);
           }}

@@ -212,6 +212,18 @@ async function markClipsWatched(clipNames) {
   if (changed) await saveWatchedClips();
 }
 
+// grid "Mark as new": a clip out of the watched set counts as new again until it's next opened
+async function markClipsUnwatched(clipNames) {
+  const names = (Array.isArray(clipNames) ? clipNames : [clipNames]).filter(Boolean);
+  if (names.length === 0) return;
+  if (!(await loadWatchedClips())) watchedClips = new Set();
+  let changed = false;
+  for (const name of names) {
+    if (watchedClips.delete(name)) changed = true;
+  }
+  if (changed) await saveWatchedClips();
+}
+
 /** "new" = never opened in the player. Migration: pre-tracking installs seed
  * watched from the old last-clips.json snapshot; true first run (neither file) seeds the whole library as watched */
 async function getNewClipsInfo(getSettings, knownNames) {
@@ -576,6 +588,7 @@ module.exports = {
   saveCurrentClipList,
   getNewClipsInfo,
   markClipsWatched,
+  markClipsUnwatched,
   getNewClipInfo,
   startPeriodicSave,
   stopPeriodicSave,

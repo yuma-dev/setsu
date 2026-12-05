@@ -168,6 +168,24 @@ async function savedMix(originalName: string, tracks: SavedTrack[], detail: { so
 /** exports a clip not open in the player (grid right-click) to the clipboard; loads saved
  * trim/volume/speed from disk since there's no live player state, mirrors legacy exportClipFromContextMenu */
 export async function exportClipToClipboard(originalName: string, onProgress?: ProgressFn): Promise<void> {
+  await exportClipFromDisk(originalName, "video", null, onProgress);
+}
+
+/** the grid's "Save video as" / "Save audio as": asks for a path, false when cancelled */
+export async function exportClipWithFileSelection(
+  originalName: string,
+  customName: string,
+  kind: "video" | "audio",
+  onProgress?: ProgressFn,
+): Promise<boolean> {
+  const savePath = await window.clips.openSaveDialog(kind, originalName, customName);
+  if (!savePath) return false;
+  await exportClipFromDisk(originalName, kind, savePath, onProgress);
+  return true;
+}
+
+/** savePath null = clipboard */
+async function exportClipFromDisk(originalName: string, kind: "video" | "audio", savePath: string | null, onProgress?: ProgressFn): Promise<void> {
   const info = await window.clips.getClipInfo(originalName);
   const trim = await window.clips.getTrim(originalName);
   const start = trim ? trim.start : 0;
@@ -178,8 +196,14 @@ export async function exportClipToClipboard(originalName: string, onProgress?: P
   const mix = await savedMix(originalName, tracks, detail);
   // a matched multi-track clip carries the gain on its tracks, the master stays at 1
   const volume = mix && detail.source !== "custom" ? 1 : detail.volume;
-  onProgress?.(0, 100, true);
-  const res = await window.clips.exportTrimmedVideo(originalName, start, end, volume, speed, mix ?? undefined);
-  if (res?.success) onProgress?.(100, 100, true);
-  else throw new Error(res?.error || "Export failed");
+  const clipboard = savePath === null;
+  onProgress?.(0, 100, clipboard);
+  const res =
+    kind === "audio"
+      ? await window.clips.exportAudio(originalName, start, end, volume, speed, savePath, mix ?? undefined)
+      : clipboard
+        ? await window.clips.exportTrimmedVideo(originalName, start, end, volume, speed, mix ?? undefined)
+        : await window.clips.exportVideo(originalName, start, end, volume, speed, savePath, mix ?? undefined);
+  if (res?.success) onProgress?.(100, 100, clipboard);
+  else throw new Error(res?.error || (kind === "audio" ? "Audio export failed" : "Export failed"));
 }
