@@ -35,6 +35,29 @@ interface SettingsViewProps {
   filter: UseLibraryFilter;
 }
 
+let unmark = 0;
+
+// the searched words light up in the row a search jumped to. css custom highlights paint over the
+// text nodes without touching react's dom, cleared after a few seconds
+function markWords(root: HTMLElement, query: string): void {
+  const q = query.toLowerCase();
+  if (q.length < 2 || typeof Highlight === "undefined") return;
+  const ranges: Range[] = [];
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const text = n.textContent?.toLowerCase() ?? "";
+    for (let i = text.indexOf(q); i >= 0; i = text.indexOf(q, i + q.length)) {
+      const r = new Range();
+      r.setStart(n, i);
+      r.setEnd(n, i + q.length);
+      ranges.push(r);
+    }
+  }
+  CSS.highlights.set("settings-search", new Highlight(...ranges));
+  window.clearTimeout(unmark);
+  unmark = window.setTimeout(() => CSS.highlights.delete("settings-search"), 3200);
+}
+
 export default function SettingsView({ lib, filter }: SettingsViewProps) {
   const { section, focus } = useSettingsNav();
   const active = ALL_SECTIONS.find((s) => s.id === section) ?? ALL_SECTIONS[0];
@@ -77,17 +100,38 @@ export default function SettingsView({ lib, filter }: SettingsViewProps) {
   // a search hit brings its row into view once the page has mounted (it animates in over 140 ms)
   useEffect(() => {
     if (!focus?.title) return;
-    const t = setTimeout(() => {
+    let retry = 0;
+    const find = () => {
       const els = document.querySelectorAll<HTMLElement>(".settings-page .set-row-title, .settings-page .set-group-title");
       const el = [...els].find((e) => e.textContent?.trim().toLowerCase().startsWith(focus.title!.toLowerCase()));
-      const target = el?.closest<HTMLElement>(".set-row, .set-group") ?? el;
-      if (!target) return;
+      return el?.closest<HTMLElement>(".set-row, .set-group") ?? el;
+    };
+    const t = setTimeout(() => {
+      let target = find();
+      if (!target) {
+        // rows under a closed Advanced aren't mounted; open the page's collapsed parts and look again
+        const closed = document.querySelectorAll<HTMLElement>(".settings-page button[aria-expanded='false']");
+        if (closed.length === 0) return;
+        closed.forEach((b) => b.click());
+        retry = window.setTimeout(() => {
+          target = find();
+          if (target) land(target);
+        }, 80);
+        return;
+      }
+      land(target);
+    }, 220);
+    const land = (target: HTMLElement) => {
       target.scrollIntoView({ block: "center", behavior: "smooth" });
       target.classList.remove("settings-flash");
       void target.offsetWidth;
       target.classList.add("settings-flash");
-    }, 220);
-    return () => clearTimeout(t);
+      if (focus.query) markWords(target, focus.query);
+    };
+    return () => {
+      clearTimeout(t);
+      clearTimeout(retry);
+    };
   }, [focus]);
 
   // section render map, adding a section stays one line

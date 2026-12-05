@@ -84,6 +84,43 @@
   color: var(--color-text-secondary);
   font-variant-numeric: tabular-nums;
 }
+/* by game: same legend rows, a game row is a button that opens the library on that game */
+.stg-games .stg-game-row {
+  margin: 0 -8px;
+  padding: 8px;
+  width: calc(100% + 16px);
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.stg-games .stg-game-row:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+.stg-games .stg-legend-row + .stg-legend-row {
+  border-top-color: transparent;
+}
+.stg-game-icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  object-fit: cover;
+}
+/* keeps the names lined up on rows without a game */
+.stg-game-icon.blank {
+  visibility: hidden;
+}
+.stg-game-pct {
+  min-width: 34px;
+  text-align: right;
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
 .stg-legend-sep {
   margin-top: 8px;
   padding: 4px 0;

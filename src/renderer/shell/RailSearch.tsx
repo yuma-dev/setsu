@@ -1,5 +1,7 @@
-// beyond a plain input: #tag/@user syntax highlighting via a mirror overlay behind transparent input text
-// autocomplete: # completes tags, @ completes people from clips' Discord calls (participants.ts)
+// beyond a plain input: #tag/@user syntax highlighting via a mirror overlay behind transparent input text,
+// finished tokens drawn as chips there (background + box-shadow, so text metrics and the caret don't move)
+// autocomplete: # completes tags, @ completes people from clips' Discord calls (participants.ts),
+// a plain word offers matching games (sets the rail game filter) and tags (turns into #tag)
 // bare @ opens the full roster; empty roster shows the ClipDip hint
 
 import {
@@ -16,6 +18,7 @@ import { Shuffle } from "lucide-react";
 import { SHUFFLE_OPTIONS } from "../library/shuffle";
 import { SYSTEM_TAGS } from "../library/filter";
 import { ensureParticipants, useParticipants, type Person } from "../library/participants";
+import { gameIconSrc, useLibraryGames, type LibraryGame } from "../library/games";
 import { discordAvatarUrl } from "../ui/UserPopover";
 import type { UseLibraryFilter } from "../library/useLibraryFilter";
 import type { LocalClip } from "../library/types";
@@ -52,15 +55,32 @@ function activeTokenAt(value: string, caret: number): ActiveToken | null {
   return null;
 }
 
-function highlightRuns(value: string): { text: string; cls: string }[] {
+/** the plain word being typed at the caret, the needle for game/tag suggestions */
+function plainWordAt(value: string, caret: number): Omit<ActiveToken, "kind"> | null {
+  let start = caret;
+  while (start > 0 && !/\s/.test(value[start - 1])) start--;
+  const token = value.slice(start, caret);
+  // only while typing at its end, a click into the middle of an old word shouldn't pop a list
+  if (token.length < 2 || /^[#@?]/.test(token) || (caret < value.length && !/\s/.test(value[caret]))) return null;
+  return { text: token.toLowerCase(), start, end: caret };
+}
+
+/** `editing` is the token under the caret; it stays plain text until you move on */
+function highlightRuns(value: string, editing: number | null): { text: string; cls: string }[] {
+  let at = 0;
   return value.split(/(\s+)/).map((run) => {
+    const start = at;
+    at += run.length;
     if (/^\s+$/.test(run) || run === "") return { text: run, cls: "" };
+    const chip = editing === start ? "" : " chip";
     if (run.startsWith("?")) return { text: run, cls: "tok-shuffle" };
-    if (run.startsWith("#") && run.length > 1) return { text: run, cls: "tok-tag" };
-    if (run.startsWith("@") && run.length > 1) return { text: run, cls: "tok-mention" };
+    if (run.startsWith("#") && run.length > 1) return { text: run, cls: `tok-tag${chip}` };
+    if (run.startsWith("@") && run.length > 1) return { text: run, cls: `tok-mention${chip}` };
     return { text: run, cls: "" };
   });
 }
+
+type WordPick = { kind: "game"; game: LibraryGame } | { kind: "tag"; tag: string };
 
 function RailSearch({ filter, clips }: RailSearchProps) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -89,13 +109,39 @@ function RailSearch({ filter, clips }: RailSearchProps) {
     [filter.globalTags],
   );
 
+  const word = useMemo(() => (focused && !active ? plainWordAt(query, caret) : null), [focused, active, query, caret]);
+  const games = useLibraryGames();
+
+  // counted only while a list that shows them is open
+  const wantCounts = active?.kind === "#" || word !== null;
+  const tagCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    if (!wantCounts) return counts;
+    let untagged = 0;
+    for (const c of clips) {
+      if (c.tags.length === 0) untagged++;
+      for (const t of c.tags) counts.set(t, (counts.get(t) ?? 0) + 1);
+    }
+    counts.set("Untagged", untagged);
+    return counts;
+  }, [wantCounts, clips]);
+
   const tagSuggestions = useMemo(() => {
     if (active?.kind !== "#") return [];
     const needle = active.text;
-    return allTags
-      .filter((t) => t.toLowerCase().includes(needle))
-      .slice(0, MAX_SUGGESTIONS);
-  }, [active, allTags]);
+    const hits = allTags.filter((t) => t.toLowerCase().includes(needle));
+    // names starting with what you typed first, then the busiest
+    const rank = (t: string) => (t.toLowerCase().startsWith(needle) ? 0 : 1);
+    return hits.sort((a, b) => rank(a) - rank(b) || (tagCounts.get(b) ?? 0) - (tagCounts.get(a) ?? 0)).slice(0, MAX_SUGGESTIONS);
+  }, [active, allTags, tagCounts]);
+
+  const wordSuggestions = useMemo<WordPick[]>(() => {
+    if (!word) return [];
+    const needle = word.text;
+    const g = games.filter((x) => x.name.toLowerCase().includes(needle) && filter.game !== x.id).slice(0, 4);
+    const t = filter.globalTags.filter((x) => x.toLowerCase().includes(needle) && (tagCounts.get(x) ?? 0) > 0).slice(0, 4);
+    return [...g.map((game) => ({ kind: "game" as const, game })), ...t.map((tag) => ({ kind: "tag" as const, tag }))];
+  }, [word, games, filter.globalTags, filter.game, tagCounts]);
 
   const peopleSuggestions = useMemo(() => {
     if (active?.kind !== "@") return [];
@@ -122,12 +168,21 @@ function RailSearch({ filter, clips }: RailSearchProps) {
   const showTags = active?.kind === "#" && tagSuggestions.length > 0;
   const showPeople = active?.kind === "@";
   const showShuffle = active?.kind === "?";
-  const open = focused && (showTags || showPeople || showShuffle);
+  const showWords = wordSuggestions.length > 0;
+  const open = focused && (showTags || showPeople || showShuffle || showWords);
 
-  const rowCount = showShuffle ? shuffleSuggestions.length : active?.kind === "#" ? tagSuggestions.length : peopleSuggestions.length;
+  const rowCount = showWords
+    ? wordSuggestions.length
+    : showShuffle
+      ? shuffleSuggestions.length
+      : active?.kind === "#"
+        ? tagSuggestions.length
+        : peopleSuggestions.length;
   useEffect(() => {
-    setHighlight((h) => (rowCount === 0 ? 0 : Math.min(h, rowCount - 1)));
-  }, [rowCount, active?.kind, active?.text]);
+    // word suggestions start unpicked, so Enter in a plain search never swaps your word for a game
+    // the others start on the top row again as you type, the list just re-ranked under you
+    setHighlight(showWords ? -1 : 0);
+  }, [rowCount, showWords, active?.kind, active?.text, word?.text]);
 
   // Anchor the portaled dropdown to the input rect (the rail clips overflow).
   useLayoutEffect(() => {
@@ -201,8 +256,32 @@ function RailSearch({ filter, clips }: RailSearchProps) {
     [active, query, filter],
   );
 
+  const applyWord = useCallback(
+    (pick: WordPick) => {
+      if (!word) return;
+      const before = query.slice(0, word.start);
+      const after = query.slice(word.end);
+      if (pick.kind === "tag") {
+        const insert = `#${pick.tag}`;
+        const sep = after.startsWith(" ") || after === "" ? "" : " ";
+        pendingCaret.current = before.length + insert.length + sep.length;
+        filter.setQuery(`${before}${insert}${sep}${after}`);
+        return;
+      }
+      // the word was the game's name, the rail filter takes over from it
+      const next = `${before.trimEnd()}${before.trim() && after.trim() ? " " : ""}${after.trimStart()}`;
+      pendingCaret.current = Math.min(next.length, before.trimEnd().length);
+      filter.setGame(pick.game.id);
+      filter.setQuery(next);
+    },
+    [word, query, filter],
+  );
+
   const acceptHighlighted = useCallback(() => {
-    if (active?.kind === "?") {
+    if (showWords) {
+      const pick = wordSuggestions[highlight];
+      if (pick) applyWord(pick);
+    } else if (active?.kind === "?") {
       const option = shuffleSuggestions[highlight];
       if (option) applySuggestion(option.token);
     } else if (active?.kind === "#") {
@@ -213,7 +292,7 @@ function RailSearch({ filter, clips }: RailSearchProps) {
       // Insert the handle (no spaces) so it parses as one `@user` token.
       if (p) applySuggestion(p.username || p.displayName.replace(/\s+/g, ""));
     }
-  }, [active, highlight, tagSuggestions, peopleSuggestions, shuffleSuggestions, applySuggestion]);
+  }, [active, highlight, tagSuggestions, peopleSuggestions, shuffleSuggestions, applySuggestion, showWords, wordSuggestions, applyWord]);
 
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -224,8 +303,11 @@ function RailSearch({ filter, clips }: RailSearchProps) {
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
         setHighlight((h) => (rowCount === 0 ? 0 : (h - 1 + rowCount) % rowCount));
+      } else if (e.key === "Tab" && showWords && highlight < 0) {
+        e.preventDefault();
+        applyWord(wordSuggestions[0]);
       } else if (e.key === "Enter" || e.key === "Tab") {
-        if (rowCount > 0) {
+        if (rowCount > 0 && highlight >= 0) {
           e.preventDefault();
           acceptHighlighted();
         }
@@ -235,10 +317,11 @@ function RailSearch({ filter, clips }: RailSearchProps) {
         inputRef.current?.blur();
       }
     },
-    [open, rowCount, acceptHighlighted],
+    [open, rowCount, acceptHighlighted, showWords, highlight, applyWord, wordSuggestions],
   );
 
-  const runs = useMemo(() => highlightRuns(query), [query]);
+  const editingAt = focused ? (active?.start ?? null) : null;
+  const runs = useMemo(() => highlightRuns(query, editingAt), [query, editingAt]);
 
   return (
     <label className="r-search" data-rail-tip="Search clips · ? to shuffle">
@@ -295,7 +378,10 @@ function RailSearch({ filter, clips }: RailSearchProps) {
               // Keep focus on the input while clicking a row.
               onMouseDown={(e) => e.preventDefault()}
             >
-              {active?.kind === "?" ? (
+              {showWords ? (
+                // no hover-to-pick here: a pointer resting where the list pops up would make Enter take a game
+                <WordRows picks={wordSuggestions} counts={tagCounts} highlight={highlight} onPick={applyWord} />
+              ) : active?.kind === "?" ? (
                 <>
                   <div className="search-suggest-head">Shuffle · hide recent clips</div>
                   {shuffleSuggestions.map((option, i) => (
@@ -311,6 +397,7 @@ function RailSearch({ filter, clips }: RailSearchProps) {
               ) : active?.kind === "#" ? (
                 <TagRows
                   tags={tagSuggestions}
+                  counts={tagCounts}
                   highlight={highlight}
                   onHover={setHighlight}
                   onPick={applySuggestion}
@@ -337,11 +424,13 @@ function RailSearch({ filter, clips }: RailSearchProps) {
 
 function TagRows({
   tags,
+  counts,
   highlight,
   onHover,
   onPick,
 }: {
   tags: string[];
+  counts: Map<string, number>;
   highlight: number;
   onHover: (i: number) => void;
   onPick: (tag: string) => void;
@@ -359,9 +448,62 @@ function TagRows({
         >
           <span className="search-suggest-hash">#</span>
           <span className="search-suggest-name">{t}</span>
+          {counts.has(t) ? <span className="search-suggest-count">{counts.get(t)}</span> : null}
         </button>
       ))}
     </>
+  );
+}
+
+function WordRows({
+  picks,
+  counts,
+  highlight,
+  onPick,
+}: {
+  picks: WordPick[];
+  counts: Map<string, number>;
+  highlight: number;
+  onPick: (p: WordPick) => void;
+}) {
+  const firstTag = picks.findIndex((p) => p.kind === "tag");
+  return (
+    <>
+      {picks.map((p, i) => (
+        <div key={p.kind === "game" ? `g:${p.game.id}` : `t:${p.tag}`} className="search-suggest-group">
+          {i === 0 && p.kind === "game" ? <div className="search-suggest-head">Games</div> : null}
+          {i === firstTag ? <div className="search-suggest-head">Tags</div> : null}
+          <button
+            type="button"
+            className={`search-suggest-row hoverable${i === highlight ? " active" : ""}`}
+            onClick={() => onPick(p)}
+          >
+            {p.kind === "game" ? (
+              <>
+                <GameIcon game={p.game} />
+                <span className="search-suggest-name">{p.game.name}</span>
+                <span className="search-suggest-count">{p.game.count}</span>
+              </>
+            ) : (
+              <>
+                <span className="search-suggest-hash">#</span>
+                <span className="search-suggest-name">{p.tag}</span>
+                <span className="search-suggest-count">{counts.get(p.tag) ?? 0}</span>
+              </>
+            )}
+          </button>
+        </div>
+      ))}
+    </>
+  );
+}
+
+function GameIcon({ game }: { game: LibraryGame }) {
+  const src = gameIconSrc(game);
+  return src ? (
+    <img className="search-suggest-game" src={src} alt="" draggable={false} loading="lazy" />
+  ) : (
+    <span className="search-suggest-game blank" aria-hidden="true" />
   );
 }
 

@@ -189,7 +189,7 @@ function Sidebar({
                 </div>
               </div>
 
-              <RailGames filter={filter} />
+              <RailGames filter={filter} clips={clips} />
 
               <RailTags filter={filter} />
 
