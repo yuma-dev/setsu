@@ -77,9 +77,28 @@ type Info =
   | { kind: "many"; size: number; duration: number | null }
   | null;
 
-function SubmenuItem({ icon, children, onClick }: { icon: ReactNode; children: ReactNode; onClick: () => void }) {
+function SubmenuItem({
+  icon,
+  children,
+  open,
+  onOpen,
+}: {
+  icon: ReactNode;
+  children: ReactNode;
+  open: boolean;
+  /** `now` for a click, a hover waits for the pointer to settle */
+  onOpen: (anchor: HTMLElement, now: boolean) => void;
+}) {
   return (
-    <button type="button" role="menuitem" className="menu-item ctx-submenu" onClick={onClick}>
+    <button
+      type="button"
+      role="menuitem"
+      aria-haspopup="menu"
+      aria-expanded={open}
+      className={`menu-item ctx-submenu${open ? " open" : ""}`}
+      onClick={(e) => onOpen(e.currentTarget, true)}
+      onPointerEnter={(e) => onOpen(e.currentTarget, false)}
+    >
       <span className="menu-icon">{icon}</span>
       <span className="menu-label">{children}</span>
       <ChevronRight size={14} className="ctx-submenu-caret" />
@@ -119,6 +138,10 @@ const ContextMenuHost = forwardRef<ContextMenuHandle, ContextMenuHostProps>(func
 ) {
   const [state, setState] = useState<{ x: number; y: number; clips: LocalClip[]; above?: boolean } | null>(null);
   const [view, setView] = useState<View>("root");
+  // opened straight into a panel (the selection bar): the panel is the whole menu
+  const [standalone, setStandalone] = useState(false);
+  const [sideAnchor, setSideAnchor] = useState<HTMLElement | null>(null);
+  const hoverTimer = useRef(0);
   const [info, setInfo] = useState<Info>(null);
   const openSeq = useRef(0);
   // kept after close so the modal doesn't blank during its exit animation
@@ -141,6 +164,9 @@ const ContextMenuHost = forwardRef<ContextMenuHandle, ContextMenuHostProps>(func
         const clips = selection && selection.length > 1 ? selection : [clip];
         setState({ x, y, clips, above });
         setView(panel ?? "root");
+        setStandalone(Boolean(panel));
+        setSideAnchor(null);
+        window.clearTimeout(hoverTimer.current);
         if (panel === "tags") requestAnimationFrame(() => searchRef.current?.focus());
         if (panel === "game") requestAnimationFrame(() => gameSearchRef.current?.focus());
         setQuery("");
@@ -171,7 +197,42 @@ const ContextMenuHost = forwardRef<ContextMenuHandle, ContextMenuHostProps>(func
     [],
   );
 
-  const close = () => setState(null);
+  const close = () => {
+    window.clearTimeout(hoverTimer.current);
+    setState(null);
+  };
+
+  const focusPanel = (v: View) => {
+    if (v === "tags") requestAnimationFrame(() => searchRef.current?.focus());
+    if (v === "game") requestAnimationFrame(() => gameSearchRef.current?.focus());
+  };
+  // a click opens at once; a hover waits, longer while another panel is up so a diagonal move
+  // toward it across other rows doesn't swap it out
+  const openSide = (v: View, anchor: HTMLElement, now: boolean) => {
+    window.clearTimeout(hoverTimer.current);
+    if (view === v && sideAnchor === anchor) return;
+    const show = () => {
+      setView(v);
+      setSideAnchor(anchor);
+      setQuery("");
+      setGameQuery("");
+      focusPanel(v);
+    };
+    if (now) show();
+    else hoverTimer.current = window.setTimeout(show, view === "root" ? 140 : 260);
+  };
+  const closeSide = () => {
+    setView("root");
+    setSideAnchor(null);
+  };
+  // resting on a plain row closes the panel, after the same grace as switching
+  const onRootPointerOver = (e: React.PointerEvent) => {
+    if ((e.target as HTMLElement).closest(".ctx-submenu")) return;
+    window.clearTimeout(hoverTimer.current);
+    if (view !== "root") hoverTimer.current = window.setTimeout(closeSide, 260);
+  };
+  // panels: a back head only when the panel is the whole menu, beside the root its row names it
+  const back = () => (standalone ? close() : closeSide());
   // the handle is created once; the actions it calls close over this render's props
   const runRef = useRef<(action: ClipAction, targets: LocalClip[]) => void>(() => undefined);
   const clips = state?.clips ?? [];
@@ -451,11 +512,6 @@ const ContextMenuHost = forwardRef<ContextMenuHandle, ContextMenuHostProps>(func
     }
   };
 
-  const openGame = () => {
-    setView("game");
-    requestAnimationFrame(() => gameSearchRef.current?.focus());
-  };
-
   // tag panel
   const q = query.trim().toLowerCase();
   const shownTags = useMemo(() => {
@@ -501,12 +557,6 @@ const ContextMenuHost = forwardRef<ContextMenuHandle, ContextMenuHostProps>(func
     searchRef.current?.focus();
   };
 
-  const openTags = () => {
-    setView("tags");
-    // Focus the search once the panel has swapped in.
-    requestAnimationFrame(() => searchRef.current?.focus());
-  };
-
   const head = () => {
     if (multi) {
       const sum = info?.kind === "many" ? [formatBytes(info.size), info.duration != null ? formatDuration(info.duration) : null] : [];
@@ -540,11 +590,10 @@ const ContextMenuHost = forwardRef<ContextMenuHandle, ContextMenuHostProps>(func
     );
   };
 
-  const panel = () => {
+  const panel = (view: View) => {
     if (view === "export") {
       return (
         <MenuList>
-          <PanelHead onBack={() => setView("root")}>Export</PanelHead>
           <MenuItem icon={<ClipboardCopy size={15} />} onClick={exportClip}>
             Copy video to clipboard
           </MenuItem>
@@ -560,7 +609,6 @@ const ContextMenuHost = forwardRef<ContextMenuHandle, ContextMenuHostProps>(func
     if (view === "copy") {
       return (
         <MenuList>
-          <PanelHead onBack={() => setView("root")}>{multi ? `Copy · ${clips.length} clips` : "Copy"}</PanelHead>
           <MenuItem icon={<Copy size={15} />} hint="Ctrl C" onClick={() => void copyFiles()}>
             {multi ? "Files" : "File"}
           </MenuItem>
@@ -576,7 +624,7 @@ const ContextMenuHost = forwardRef<ContextMenuHandle, ContextMenuHostProps>(func
     if (view === "game") {
       return (
         <div className="menu ctx-tags">
-          <PanelHead onBack={() => setView("root")}>{multi ? `Set game · ${clips.length} clips` : "Set game"}</PanelHead>
+          {standalone ? <PanelHead onBack={back}>{multi ? `Set game · ${clips.length} clips` : "Set game"}</PanelHead> : null}
           <div className="ctx-tags-search-row">
             <label className="ctx-tags-search">
               <Search size={13} />
@@ -589,7 +637,7 @@ const ContextMenuHost = forwardRef<ContextMenuHandle, ContextMenuHostProps>(func
                   if (e.key === "Escape") {
                     e.stopPropagation();
                     if (gameQuery) setGameQuery("");
-                    else setView("root");
+                    else back();
                   } else if (e.key === "Enter" && gameResults[0]) {
                     e.preventDefault();
                     void pickGame(gameResults[0]);
@@ -635,7 +683,7 @@ const ContextMenuHost = forwardRef<ContextMenuHandle, ContextMenuHostProps>(func
     if (view === "tags") {
       return (
         <div className="menu ctx-tags">
-          <PanelHead onBack={() => setView("root")}>{multi ? `Manage tags · ${clips.length} clips` : "Manage tags"}</PanelHead>
+          {standalone ? <PanelHead onBack={() => back()}>{multi ? `Manage tags · ${clips.length} clips` : "Manage tags"}</PanelHead> : null}
           <div className="ctx-tags-search-row">
             <label className="ctx-tags-search">
               <Search size={13} />
@@ -649,7 +697,7 @@ const ContextMenuHost = forwardRef<ContextMenuHandle, ContextMenuHostProps>(func
                     // Escape backs out of the panel instead of closing the menu.
                     e.stopPropagation();
                     if (query) setQuery("");
-                    else setView("root");
+                    else back();
                   } else if (e.key === "Enter") {
                     e.preventDefault();
                     // Shift+Enter always creates; plain Enter toggles the closest match, else creates.
@@ -706,8 +754,17 @@ const ContextMenuHost = forwardRef<ContextMenuHandle, ContextMenuHostProps>(func
         </div>
       );
     }
+    return null;
+  };
+
+  const root = () => {
+    const sub = (v: View, icon: ReactNode, label: string) => (
+      <SubmenuItem icon={icon} open={view === v} onOpen={(el, now) => openSide(v, el, now)}>
+        {label}
+      </SubmenuItem>
+    );
     return (
-      <div className="menu ctx-root" role="menu">
+      <div className="menu ctx-root" role="menu" onPointerOver={onRootPointerOver}>
         {head()}
         <MenuDivider />
         {!multi ? (
@@ -722,21 +779,13 @@ const ContextMenuHost = forwardRef<ContextMenuHandle, ContextMenuHostProps>(func
               Properties
             </MenuItem>
             <MenuDivider />
-            <SubmenuItem icon={<Upload size={15} />} onClick={() => setView("export")}>
-              Export
-            </SubmenuItem>
+            {sub("export", <Upload size={15} />, "Export")}
           </>
         ) : null}
-        <SubmenuItem icon={<Copy size={15} />} onClick={() => setView("copy")}>
-          Copy
-        </SubmenuItem>
+        {sub("copy", <Copy size={15} />, "Copy")}
         <MenuDivider />
-        <SubmenuItem icon={<Tag size={15} />} onClick={openTags}>
-          Manage tags
-        </SubmenuItem>
-        <SubmenuItem icon={<Gamepad2 size={15} />} onClick={openGame}>
-          Set game
-        </SubmenuItem>
+        {sub("tags", <Tag size={15} />, "Manage tags")}
+        {sub("game", <Gamepad2 size={15} />, "Set game")}
         <MenuItem icon={allFavorite ? <StarOff size={15} /> : <Star size={15} />} hint="F" onClick={() => toggleFavorite()}>
           {allFavorite ? "Remove from favorites" : "Add to favorites"}
         </MenuItem>
@@ -776,8 +825,16 @@ const ContextMenuHost = forwardRef<ContextMenuHandle, ContextMenuHostProps>(func
 
   return (
     <>
-      <ContextMenu open={state !== null} x={state?.x ?? 0} y={state?.y ?? 0} above={state?.above} onClose={close}>
-        {panel()}
+      <ContextMenu
+        open={state !== null}
+        x={state?.x ?? 0}
+        y={state?.y ?? 0}
+        above={state?.above}
+        onClose={close}
+        side={!standalone && view !== "root" && sideAnchor ? { anchor: sideAnchor, id: view, content: panel(view) } : null}
+        onSideEnter={() => window.clearTimeout(hoverTimer.current)}
+      >
+        {standalone ? panel(view) : root()}
       </ContextMenu>
       <ClipProperties
         open={propsOpen}

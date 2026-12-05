@@ -184,6 +184,17 @@ function RailSearch({ filter, clips }: RailSearchProps) {
     setHighlight(showWords ? -1 : 0);
   }, [rowCount, showWords, active?.kind, active?.text, word?.text]);
 
+  // a list that went away for a keystroke or two comes back in place, only a real open fades in
+  const closedAt = useRef(-Infinity);
+  const [calm, setCalm] = useState(false);
+  useLayoutEffect(() => {
+    if (!open) {
+      closedAt.current = performance.now();
+      return;
+    }
+    setCalm(performance.now() - closedAt.current < 400);
+  }, [open]);
+
   // Anchor the portaled dropdown to the input rect (the rail clips overflow).
   useLayoutEffect(() => {
     if (!open) {
@@ -345,7 +356,8 @@ function RailSearch({ filter, clips }: RailSearchProps) {
           spellCheck={false}
           onChange={(e) => {
             filter.setQuery(e.target.value);
-            requestAnimationFrame(syncCaret);
+            // same render as the new value: a caret a frame behind read as mid-word and shut the list
+            setCaret(e.target.selectionStart ?? e.target.value.length);
           }}
           onKeyUp={syncCaret}
           onClick={syncCaret}
@@ -373,7 +385,7 @@ function RailSearch({ filter, clips }: RailSearchProps) {
       {open && anchor
         ? createPortal(
             <div
-              className="search-suggest"
+              className={`search-suggest${calm ? " calm" : ""}`}
               style={{ left: anchor.left, top: anchor.top, width: anchor.width }}
               // Keep focus on the input while clicking a row.
               onMouseDown={(e) => e.preventDefault()}
