@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUpRight, Loader2 } from "lucide-react";
+import { AnimatePresence, motion } from "framer-motion";
+import { ArrowUpRight, ChevronDown, Loader2 } from "lucide-react";
 import { parseMarkdown, type Block, type ButtonSpec, type Inline } from "./parse";
 import { compareVersions, getMediaOverride, inRange, MEDIA_BASE } from "./feed";
 import { openExternal } from "../ui/openExternal";
@@ -164,6 +165,39 @@ function Buttons({ buttons }: { buttons: ButtonSpec[] }) {
   );
 }
 
+/** the short version stays readable on its own, the rest opens under it */
+function Details({ summary, body }: { summary: Inline[]; body: Block[] }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="msg-details" data-open={open || undefined}>
+      <button type="button" className="msg-details-sum" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        <span>
+          <Inlines nodes={summary} />
+        </span>
+        <span className="msg-details-more">
+          {open ? "Less" : "More"}
+          <ChevronDown size={13} />
+        </span>
+      </button>
+      <AnimatePresence initial={false}>
+        {open ? (
+          <motion.div
+            className="msg-details-body"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.2, ease: [0.2, 0.7, 0.3, 1] }}
+          >
+            <div className="msg-md">
+              <Blocks blocks={body} />
+            </div>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
+    </div>
+  );
+}
+
 function Inlines({ nodes }: { nodes: Inline[] }) {
   const env = useContext(EnvContext);
   return (
@@ -239,6 +273,8 @@ function Blocks({ blocks }: { blocks: Block[] }) {
             return <Buttons key={i} buttons={b.buttons} />;
           case "if":
             return <Blocks key={i} blocks={cond(b.cond, env.version) ? b.then : b.else} />;
+          case "details":
+            return <Details key={i} summary={b.summary} body={b.body} />;
         }
       })}
     </>

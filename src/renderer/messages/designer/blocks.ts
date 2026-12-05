@@ -1,6 +1,6 @@
 // the designer edits a message as a list of blocks and stores it as the corner's markdown
 // (messages/parse.ts). a message the blocks can't express (nested version blocks, directives inside
-// one) opens in the plain text editor instead
+// one, a version block or expandable inside an expandable) opens in the plain text editor instead
 import { parseAttrs } from "../parse";
 
 export type ButtonKind = "update" | "link" | "settings" | "library";
@@ -18,7 +18,8 @@ export type DBlock =
   | { id: string; k: "text"; md: string }
   | { id: string; k: "media"; src: string }
   | { id: string; k: "buttons"; items: DButton[] }
-  | { id: string; k: "version"; op: VersionOp; v: string; then: string; other: string };
+  | { id: string; k: "version"; op: VersionOp; v: string; then: string; other: string }
+  | { id: string; k: "details"; summary: string; body: DBlock[] };
 
 let seq = 0;
 export const blockId = () => `b${++seq}`;
@@ -33,7 +34,10 @@ function button(label: string, attrs: Record<string, string>): DButton {
 
 /** null when the message needs the text editor */
 export function toBlocks(md: string): DBlock[] | null {
-  const lines = md.replace(/\r\n/g, "\n").split("\n");
+  return linesToBlocks(md.replace(/\r\n/g, "\n").split("\n"), false);
+}
+
+function linesToBlocks(lines: string[], nested: boolean): DBlock[] | null {
   const out: DBlock[] = [];
   let text: string[] = [];
   const flush = () => {
@@ -44,7 +48,25 @@ export function toBlocks(md: string): DBlock[] | null {
   for (let i = 0; i < lines.length; i++) {
     const trimmed = lines[i].trim();
     let m: RegExpExecArray | null;
-    if ((m = /^:::if\{(.*)\}$/.exec(trimmed))) {
+    if ((m = /^:::details\[(.+)\]$/.exec(trimmed))) {
+      if (nested) return null;
+      flush();
+      const inner: string[] = [];
+      let closed = false;
+      for (i++; i < lines.length; i++) {
+        const t = lines[i].trim();
+        if (t === ":::") {
+          closed = true;
+          break;
+        }
+        if (/^:::/.test(t)) return null;
+        inner.push(lines[i]);
+      }
+      const body = closed ? linesToBlocks(inner, true) : null;
+      if (!body) return null;
+      out.push({ id: blockId(), k: "details", summary: m[1].trim(), body: body.length ? body : [{ id: blockId(), k: "text", md: "" }] });
+    } else if ((m = /^:::if\{(.*)\}$/.exec(trimmed))) {
+      if (nested) return null;
       flush();
       const attrs = parseAttrs(m[1]);
       const keys = Object.keys(attrs);
@@ -109,6 +131,8 @@ export function toMarkdown(blocks: DBlock[]): string {
           return b.items.map(buttonLine).join("\n");
         case "version":
           return [`:::if{${b.op}=${b.v.trim() || "0.0.0"}}`, b.then.trim(), ...(b.other.trim() ? [":::else", b.other.trim()] : []), ":::"].join("\n");
+        case "details":
+          return [`:::details[${b.summary.replace(/\s*\n\s*/g, " ").trim() || "More"}]`, toMarkdown(b.body), ":::"].join("\n");
       }
     })
     .filter(Boolean)

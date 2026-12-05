@@ -1,5 +1,5 @@
 import { useContext, useState } from "react";
-import { ArrowDown, ArrowUp, ArrowUpRight, GitBranch, ImagePlus, Plus, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpRight, ChevronDown, GitBranch, ImagePlus, MousePointerClick, Plus, Trash2, Type, X } from "lucide-react";
 import { ALL_SECTIONS } from "../../settings/nav";
 import RichText, { EditorContext } from "./RichText";
 import { addMedia, localMedia } from "./repo";
@@ -37,6 +37,7 @@ export function newBlock(k: DBlock["k"], src = ""): DBlock {
   if (k === "text") return { id, k, md: "" };
   if (k === "media") return { id, k, src };
   if (k === "buttons") return { id, k, items: [{ label: "Update now", kind: "update" }] };
+  if (k === "details") return { id, k, summary: "", body: [{ id: blockId(), k: "text", md: "" }] };
   return { id, k, op: "below", v: "", then: "", other: "" };
 }
 
@@ -174,16 +175,80 @@ function ButtonsBlock({ items, onChange }: { items: DButton[]; onChange: (items:
   );
 }
 
+/** the one line everyone reads on top, the rest is its own little document that opens on click */
+function DetailsBlock({
+  b,
+  onChange,
+  onRemove,
+  onFocusBlock,
+}: {
+  b: Extract<DBlock, { k: "details" }>;
+  onChange: (b: DBlock) => void;
+  onRemove: () => void;
+  onFocusBlock: (id: string) => void;
+}) {
+  const env = useContext(EditorContext);
+  const add = (k: DBlock["k"], src = "") => onChange({ ...b, body: [...b.body, newBlock(k, src)] });
+  return (
+    <div className="dz-details">
+      <div className="dz-details-sum">
+        <RichText value={b.summary} onChange={(summary) => onChange({ ...b, summary })} placeholder="The short version, e.g. The recorder was choppy sometimes, that's fixed" />
+        <span className="msg-details-more">
+          More <ChevronDown size={13} />
+        </span>
+        <button type="button" className="dz-callout-x" title="Remove" onClick={onRemove}>
+          <X size={13} />
+        </button>
+      </div>
+      <div className="dz-details-body">
+        <BlockEditor
+          blocks={b.body}
+          onChange={(body) => onChange({ ...b, body: body.length ? body : [newBlock("text")] })}
+          onFocusBlock={() => onFocusBlock(b.id)}
+          textPlaceholder="Everything else, shows after a click"
+          nested
+        />
+        <div className="dz-details-add">
+          <span>Add inside</span>
+          <button type="button" onClick={() => add("text")}>
+            <Type size={13} /> Text
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              pickMedia(async (f) => {
+                try {
+                  add("media", await addMedia(env.dir, f));
+                } catch (e) {
+                  env.status(`Couldn't add that file: ${(e as Error).message}`);
+                }
+              })
+            }
+          >
+            <ImagePlus size={13} /> Picture
+          </button>
+          <button type="button" onClick={() => add("buttons")}>
+            <MousePointerClick size={13} /> Button
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function BlockEditor({
   blocks,
   onChange,
   onFocusBlock,
   textPlaceholder,
+  nested = false,
 }: {
   blocks: DBlock[];
   onChange: (b: DBlock[]) => void;
   onFocusBlock: (id: string) => void;
   textPlaceholder: string;
+  /** inside an expandable: no gutter focus of its own, the parent block takes it */
+  nested?: boolean;
 }) {
   const set = (i: number, b: DBlock) => onChange(blocks.map((x, j) => (j === i ? b : x)));
   const move = (i: number, d: number) => {
@@ -194,7 +259,7 @@ export default function BlockEditor({
   const drop = (i: number) => onChange(blocks.filter((_, j) => j !== i));
 
   return (
-    <div className="dz-doc">
+    <div className={`dz-doc${nested ? " dz-doc--nested" : ""}`}>
       {blocks.map((b, i) => (
         <div key={b.id} className={`dz-blk dz-blk--${b.k}`} onFocusCapture={() => onFocusBlock(b.id)} onMouseDown={() => onFocusBlock(b.id)}>
           <div className="dz-gutter">
@@ -214,6 +279,8 @@ export default function BlockEditor({
             <MediaBlock src={b.src} onChange={(src) => set(i, { ...b, src })} onRemove={() => drop(i)} />
           ) : b.k === "buttons" ? (
             <ButtonsBlock items={b.items} onChange={(items) => (items.length ? set(i, { ...b, items }) : drop(i))} />
+          ) : b.k === "details" ? (
+            <DetailsBlock b={b} onChange={(next) => set(i, next)} onRemove={() => drop(i)} onFocusBlock={onFocusBlock} />
           ) : (
             <div className="dz-callout">
               <div className="dz-callout-head">
