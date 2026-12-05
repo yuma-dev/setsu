@@ -29,7 +29,8 @@ const { logActivity } = require('../utils/activity-tracker');
 const NVENC_STATUS_TTL_MS = 5 * 60 * 1000;
 const DECODER_LIST_TTL_MS = 5 * 60 * 1000;
 const HWACCEL_LIST_TTL_MS = 5 * 60 * 1000;
-const DISCORD_TARGET_BYTES = Math.floor(9.5 * 1024 * 1024);
+// discord's free limit is 20 MB since aug 2026 (10 before), 5% under it like the old 9.5 of 10
+const DISCORD_TARGET_BYTES = Math.floor(19 * 1024 * 1024);
 // 96k made voice audibly worse than the recording (clipdip writes 192k per track)
 const DISCORD_AUDIO_BITRATE_K = 128;
 const UNKNOWN_CODEC_KEY = '__unknown__';
@@ -54,12 +55,12 @@ const EXPORT_PRESET_VALUES = new Set([
   'archival_lossless',
   'custom'
 ]);
-const EXPORT_SIZE_GOAL_VALUES = new Set(['auto', 'discord_10mb', 'small_25mb', 'medium_50mb', 'large_100mb', 'unlimited']);
+const EXPORT_SIZE_GOAL_VALUES = new Set(['auto', 'discord_20mb', 'small_25mb', 'medium_50mb', 'large_100mb', 'unlimited']);
 const EXPORT_QUALITY_BIAS_VALUES = new Set(['performance', 'balanced', 'quality']);
 const EXPORT_SPEED_BIAS_VALUES = new Set(['fast', 'balanced', 'best']);
 const EXPORT_SIZE_GOAL_BYTES = {
   auto: null,
-  discord_10mb: DISCORD_TARGET_BYTES,
+  discord_20mb: DISCORD_TARGET_BYTES,
   small_25mb: Math.floor(25 * 1024 * 1024),
   medium_50mb: Math.floor(50 * 1024 * 1024),
   large_100mb: Math.floor(100 * 1024 * 1024),
@@ -68,13 +69,13 @@ const EXPORT_SIZE_GOAL_BYTES = {
 const EXPORT_PRESET_CONFIG = {
   discord_fast: {
     quality: 'discord',
-    sizeGoal: 'discord_10mb',
+    sizeGoal: 'discord_20mb',
     qualityBias: 'balanced',
     speedBias: 'fast'
   },
   discord_quality: {
     quality: 'discord',
-    sizeGoal: 'discord_10mb',
+    sizeGoal: 'discord_20mb',
     qualityBias: 'quality',
     speedBias: 'balanced'
   },
@@ -367,6 +368,20 @@ function execFileAsync(file, args) {
   });
 }
 
+// recorder clips are variable rate and report their 1/1200000 time base as r_frame_rate, which made
+// progress frames/72M (stuck at 0%) and a speed layer's fps filter ask for 1.2M fps. no capture runs
+// above this, the average rate is the real one then
+const MAX_REAL_FPS = 480;
+// the size-goal frame rate cap, see fpsCapped in the export pipeline
+const SIZE_GOAL_MIN_BPP = 0.018;
+const SIZE_GOAL_CAP_FPS = 30;
+function streamFrameRate(stream) {
+  const r = parseFrameRate(stream?.r_frame_rate);
+  if (r <= MAX_REAL_FPS) return r;
+  const avg = parseFrameRate(stream?.avg_frame_rate);
+  return avg <= MAX_REAL_FPS ? avg : 60;
+}
+
 function parseFrameRate(frameRateValue) {
   if (!frameRateValue || typeof frameRateValue !== 'string') return 30;
   const [rawNum, rawDen] = frameRateValue.split('/');
@@ -607,7 +622,7 @@ function resolveAudioBitrateKbps({ quality, sizeGoal }) {
   if (quality === 'lossless') {
     return sizeGoal === 'unlimited' ? 320 : 192;
   }
-  if (sizeGoal === 'discord_10mb' || sizeGoal === 'small_25mb') {
+  if (sizeGoal === 'discord_20mb' || sizeGoal === 'small_25mb') {
     return 128;
   }
   if (sizeGoal === 'large_100mb' || sizeGoal === 'unlimited') {
@@ -619,7 +634,9 @@ function resolveAudioBitrateKbps({ quality, sizeGoal }) {
 function resolveExportTuning(settings, requestedQuality, durationSeconds) {
   const normalizedQuality = chooseSetting(requestedQuality, EXPORT_QUALITY_VALUES, 'discord');
   const normalizedPreset = chooseSetting(settings?.exportPreset, EXPORT_PRESET_VALUES, 'balanced');
-  const normalizedSizeGoal = chooseSetting(settings?.exportSizeGoal, EXPORT_SIZE_GOAL_VALUES, 'discord_10mb');
+  // settings-manager migrates the old id, a value from before that load still means discord
+  const rawSizeGoal = settings?.exportSizeGoal === 'discord_10mb' ? 'discord_20mb' : settings?.exportSizeGoal;
+  const normalizedSizeGoal = chooseSetting(rawSizeGoal, EXPORT_SIZE_GOAL_VALUES, 'discord_20mb');
   const normalizedQualityBias = chooseSetting(settings?.exportQualityBias, EXPORT_QUALITY_BIAS_VALUES, 'balanced');
   const normalizedSpeedBias = chooseSetting(settings?.exportSpeedBias, EXPORT_SPEED_BIAS_VALUES, 'fast');
 
@@ -783,6 +800,7 @@ async function buildExportBenchmark(payload) {
     sourceWidth = null,
     sourceHeight = null,
     sourceFps = null,
+    outputFps = null,
     sourceCodec = null,
     sourcePixelFormat = null,
     hwDecodeEnabled = false,
@@ -827,6 +845,7 @@ async function buildExportBenchmark(payload) {
     sourceWidth,
     sourceHeight,
     sourceFps,
+    outputFps,
     sourceCodec,
     sourcePixelFormat,
     hwDecodeEnabled,
@@ -1074,11 +1093,33 @@ async function exportVideoWithFallback(options) {
       const videoStream = Array.isArray(metadata.streams)
         ? metadata.streams.find((stream) => stream.codec_type === 'video') || metadata.streams[0]
         : null;
-      const fps = parseFrameRate(videoStream?.r_frame_rate);
-      totalFrames = Math.ceil(outputDuration * fps);
+      const sourceRate = streamFrameRate(videoStream);
       const sourceWidth = Number(videoStream?.width) || null;
       const sourceHeight = Number(videoStream?.height) || null;
-      const sourceFps = Number(fps.toFixed(2));
+      const sourceFps = Number(sourceRate.toFixed(2));
+      const needsScaleDown = (
+        effectiveQuality === 'discord' &&
+        Number.isFinite(sourceHeight) &&
+        sourceHeight > 1080
+      );
+      const outH = needsScaleDown ? 1080 : (sourceHeight || 1080);
+      const outW = needsScaleDown && sourceWidth && sourceHeight
+        ? Math.round((sourceWidth * 1080) / sourceHeight / 2) * 2
+        : (sourceWidth || 1920);
+      // a size goal can leave nvenc too few bits a frame for fast game footage, it then overshoots
+      // the goal instead (rocket league 1080p60: 1.4-1.9x over at 0.009-0.012 bits per pixel, on
+      // target from 0.017). half the frames or fewer buys the bits back
+      const sizeBound = Number.isFinite(resolvedTuning.sizeCapVideoBitrateKbps)
+        && resolvedTuning.targetVideoBitrateKbps <= resolvedTuning.sizeCapVideoBitrateKbps;
+      const bitsPerPixel = (resolvedTuning.targetVideoBitrateKbps * 1000) / (outW * outH * sourceRate);
+      const fpsCapped = sizeBound && sourceRate > SIZE_GOAL_CAP_FPS && bitsPerPixel < SIZE_GOAL_MIN_BPP;
+      const fps = fpsCapped ? SIZE_GOAL_CAP_FPS : sourceRate;
+      // without -r the encoder takes a recorder clip's 1.2M r_frame_rate as its rate, nvenc then
+      // budgets about a bit a frame and lands ~3x over the size goal. the average rate as cfr keeps
+      // the frame count
+      const bogusRate = parseFrameRate(videoStream?.r_frame_rate) > MAX_REAL_FPS;
+      const outputRate = fpsCapped || bogusRate ? Number(fps.toFixed(3)) : null;
+      totalFrames = Math.ceil(outputDuration * fps);
       const sourceCodec = typeof videoStream?.codec_name === 'string'
         ? videoStream.codec_name.toLowerCase()
         : null;
@@ -1101,12 +1142,6 @@ async function exportVideoWithFallback(options) {
         ? metadata.streams.filter((s) => s.codec_type === 'audio').length
         : 0;
 
-      const needsScaleDown = (
-        effectiveQuality === 'discord' &&
-        Number.isFinite(sourceHeight) &&
-        sourceHeight > 1080
-      );
-
       const videoFilters = [];
       if (timeMap.segmented) {
         // speed layers: one piecewise setpts, then back to a constant rate so slow parts repeat
@@ -1118,10 +1153,6 @@ async function exportVideoWithFallback(options) {
       if (needsScaleDown) {
         videoFilters.push('scale=-2:1080:flags=fast_bilinear');
       }
-      const outH = needsScaleDown ? 1080 : (sourceHeight || 1080);
-      const outW = needsScaleDown && sourceWidth && sourceHeight
-        ? Math.round((sourceWidth * 1080) / sourceHeight / 2) * 2
-        : (sourceWidth || 1920);
       // kept out of videoFilters: that array goes to telemetry, overlay inputs are file paths
       const overlayGraph = buildOverlayGraph({
         layers,
@@ -1204,7 +1235,7 @@ async function exportVideoWithFallback(options) {
       logger.info(
         `[ffmpeg] Export pipeline: quality=${effectiveQuality}, requestedQuality=${resolvedTuning.requestedQuality}, ` +
         `preset=${resolvedTuning.preset}, sizeGoal=${resolvedTuning.sizeGoal}, qualityBias=${resolvedTuning.qualityBias}, speedBias=${resolvedTuning.speedBias}, ` +
-        `speed=${effectiveSpeed}, videoFilter=${needsVideoFilter}, audioFilter=${needsAudioFilter}, hwDecodeCandidate=${canAttemptHwDecode}, scaleDown=${needsScaleDown}, ` +
+        `speed=${effectiveSpeed}, videoFilter=${needsVideoFilter}, audioFilter=${needsAudioFilter}, hwDecodeCandidate=${canAttemptHwDecode}, scaleDown=${needsScaleDown}, fps=${sourceFps}${fpsCapped ? ` capped to ${fps}` : ""}, ` +
         `nominalVideo=${nominalVideoBitrateKbps || 'none'}k, videoCap=${sizeCapVideoBitrateKbps || 'none'}k, ` +
         `targetVideo=${targetVideoBitrateKbps || 'none'}k, targetAudio=${targetAudioBitrateKbps}k ${audioEncoder}`
       );
@@ -1310,6 +1341,8 @@ async function exportVideoWithFallback(options) {
             command.audioFilters(audioFilters);
           }
         }
+        // speed layers already end on an fps filter at this rate
+        if (outputRate && !timeMap.segmented) command.outputOptions(['-r', String(outputRate)]);
 
         return command;
       };
@@ -1318,6 +1351,7 @@ async function exportVideoWithFallback(options) {
         sourceWidth,
         sourceHeight,
         sourceFps,
+        outputFps: Number(fps.toFixed(2)),
         sourceCodec,
         sourcePixelFormat,
         requestedQuality: resolvedTuning.requestedQuality,
@@ -1728,6 +1762,7 @@ async function exportVideo(clipName, start, end, volume, speed, savePath, getSet
       sourceWidth: pipeline.sourceWidth,
       sourceHeight: pipeline.sourceHeight,
       sourceFps: pipeline.sourceFps,
+      outputFps: pipeline.outputFps,
       hwDecodeEnabled: pipeline.hwDecodeEnabled,
       hwDecodeMode: pipeline.hwDecodeMode,
       sourceCodec: pipeline.sourceCodec,
@@ -1832,6 +1867,7 @@ async function exportTrimmedVideo(clipName, start, end, volume, speed, getSettin
       sourceWidth: pipeline.sourceWidth,
       sourceHeight: pipeline.sourceHeight,
       sourceFps: pipeline.sourceFps,
+      outputFps: pipeline.outputFps,
       hwDecodeEnabled: pipeline.hwDecodeEnabled,
       hwDecodeMode: pipeline.hwDecodeMode,
       sourceCodec: pipeline.sourceCodec,
@@ -1862,12 +1898,14 @@ async function exportTrimmedVideo(clipName, start, end, volume, speed, getSettin
   }
 }
 
-/** unlike exportVideo/exportTrimmedVideo, this has no clipboard side effect. */
+/** unlike exportVideo/exportTrimmedVideo, this has no clipboard side effect. extraOptions.outputPath
+ * and .destination are for the grid's drag out (main/drag-export.js) */
 async function exportTrimmedVideoForShare(clipName, start, end, volume, speed, getSettings, onProgress = null, extraOptions = {}) {
   const audioMix = extraOptions && Array.isArray(extraOptions.audioMix) ? extraOptions.audioMix : null;
+  const destination = extraOptions?.destination || 'share_upload';
   const settings = await getSettings();
   const inputPath = path.join(settings.clipLocation, clipName);
-  const outputPath = path.join(os.tmpdir(), `shared_${Date.now()}_${path.parse(clipName).name}.mp4`);
+  const outputPath = extraOptions?.outputPath || path.join(os.tmpdir(), `shared_${Date.now()}_${path.parse(clipName).name}.mp4`);
 
   const layers = await loadExportLayers(clipName, getSettings);
 
@@ -1893,12 +1931,12 @@ async function exportTrimmedVideoForShare(clipName, start, end, volume, speed, g
     const usingFallback = Boolean(exportResult?.usingFallback);
     const pipeline = exportResult?.pipeline || {};
     const elapsedSeconds = ((Date.now() - exportStartedAt) / 1000).toFixed(2);
-    logger.info(`[ffmpeg] Share export finished in ${elapsedSeconds}s using ${usingFallback ? 'libx264' : 'h264_nvenc'}`);
+    logger.info(`[ffmpeg] ${destination} export finished in ${elapsedSeconds}s using ${usingFallback ? 'libx264' : 'h264_nvenc'}`);
 
     logActivity('export', {
       clipName,
       format: 'video',
-      destination: 'share_upload',
+      destination,
       start,
       end,
       volume,
@@ -1907,7 +1945,7 @@ async function exportTrimmedVideoForShare(clipName, start, end, volume, speed, g
 
     const benchmark = await buildExportBenchmark({
       mode: 'video',
-      destination: 'share_upload',
+      destination,
       outputPath,
       startedAtMs: exportStartedAt,
       start,
@@ -1924,6 +1962,7 @@ async function exportTrimmedVideoForShare(clipName, start, end, volume, speed, g
       sourceWidth: pipeline.sourceWidth,
       sourceHeight: pipeline.sourceHeight,
       sourceFps: pipeline.sourceFps,
+      outputFps: pipeline.outputFps,
       hwDecodeEnabled: pipeline.hwDecodeEnabled,
       hwDecodeMode: pipeline.hwDecodeMode,
       sourceCodec: pipeline.sourceCodec,

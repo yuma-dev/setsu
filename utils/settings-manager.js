@@ -225,6 +225,12 @@ async function loadSettings() {
       logger.info(`Preserved ${unknownKeys.length} unknown settings key(s): ${unknownKeys.join(', ')}`);
     }
 
+    // discord's free upload limit went from 10 to 20 MB (aug 2026), the goal's id followed
+    if (mergedSettings.exportSizeGoal === 'discord_10mb') {
+      mergedSettings.exportSizeGoal = 'discord_20mb';
+      needsSave = true;
+    }
+
     if (revertedKeys.length) {
       telemetry.event('settings_keys_reverted', {
         kind: telemetry.KIND.DATA_LOSS,

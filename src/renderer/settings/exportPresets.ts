@@ -11,13 +11,13 @@ export interface ExportTuning {
 export const EXPORT_PRESET_CONFIG: Record<string, ExportTuning> = {
   discord_fast: {
     exportQuality: "discord",
-    exportSizeGoal: "discord_10mb",
+    exportSizeGoal: "discord_20mb",
     exportQualityBias: "balanced",
     exportSpeedBias: "fast",
   },
   discord_quality: {
     exportQuality: "discord",
-    exportSizeGoal: "discord_10mb",
+    exportSizeGoal: "discord_20mb",
     exportQualityBias: "quality",
     exportSpeedBias: "balanced",
   },
@@ -60,8 +60,8 @@ export const EXPORT_PRESET_CONFIG: Record<string, ExportTuning> = {
 };
 
 export const EXPORT_PRESET_META: Record<string, string> = {
-  discord_fast: "Fastest Discord-safe preset: speed-first under 10MB.",
-  discord_quality: "Discord-safe under 10MB with better visual quality.",
+  discord_fast: "Fastest Discord-safe preset: speed-first under 20MB.",
+  discord_quality: "Discord-safe under 20MB with better visual quality.",
   compact: "Speed-first 25MB preset for quick shares.",
   balanced: "Recommended default: best overall quality/size/speed balance.",
   high_fidelity: "Higher visual quality at ~50MB with balanced encode speed.",
@@ -75,8 +75,8 @@ export const EXPORT_PRESET_OPTIONS = [
   { value: "balanced", label: "Balanced (Recommended)" },
   { value: "compact", label: "Speed Demon (Fast 25MB)" },
   { value: "high_fidelity", label: "High Fidelity (50MB)" },
-  { value: "discord_fast", label: "Discord Fast (<10MB)" },
-  { value: "discord_quality", label: "Discord Quality (<10MB)" },
+  { value: "discord_fast", label: "Discord Fast (<20MB)" },
+  { value: "discord_quality", label: "Discord Quality (<20MB)" },
   { value: "quality_first", label: "Quality First (100MB)" },
   { value: "max_quality", label: "Max Quality (Non-Lossless)" },
   { value: "archival_lossless", label: "Archival Lossless" },
@@ -84,14 +84,14 @@ export const EXPORT_PRESET_OPTIONS = [
 ];
 
 export const EXPORT_QUALITY_OPTIONS = [
-  { value: "discord", label: "Discord Mode (<10MB strategy)" },
+  { value: "discord", label: "Discord Mode (<20MB strategy)" },
   { value: "high", label: "High Mode (VBR, larger files)" },
   { value: "lossless", label: "Lossless Mode (archival, huge files)" },
 ];
 
 export const EXPORT_SIZE_GOAL_OPTIONS = [
   { value: "auto", label: "Auto" },
-  { value: "discord_10mb", label: "Discord (<10MB)" },
+  { value: "discord_20mb", label: "Discord (<20MB)" },
   { value: "small_25mb", label: "Small (~25MB)" },
   { value: "medium_50mb", label: "Medium (~50MB)" },
   { value: "large_100mb", label: "Large (~100MB)" },
