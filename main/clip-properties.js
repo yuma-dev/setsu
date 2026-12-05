@@ -197,4 +197,4 @@ function init(d) {
   ipcMain.on('clip-start-drag', (e, names) => void startDrag(e.sender, names));
 }
 
-module.exports = { init };
+module.exports = { init, dragIcon };

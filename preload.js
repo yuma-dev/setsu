@@ -160,6 +160,8 @@ const api = {
   copyClipFile: invoke("clip-copy-file"),
   getClipPaths: invoke("clip-paths"),
   startClipDrag: (clipNames) => ipcRenderer.send("clip-start-drag", clipNames),
+  exportForDrag: invoke("clip-drag-export"),
+  dragFollow: (msg) => ipcRenderer.send("clip-drag-follow", msg),
   deleteClip: invoke("delete-clip"),
   saveClipListImmediately: invoke("save-clip-list-immediately"),
   getClipLocation: invoke("get-clip-location"),

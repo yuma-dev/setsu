@@ -709,6 +709,20 @@ export interface ClipsApi {
   copyClipFile(clipNames: string | string[]): Promise<{ success: boolean }>;
   /** hands the files to an os drag; call from dragstart after preventDefault */
   startClipDrag(clipNames: string[]): void;
+  /** exports each clip as the menu's clipboard export would; main hands the result to the os drag
+   * or the parked card of drag `id` (see dragFollow). quiet: the card or a cancel already said it */
+  exportForDrag(
+    id: string,
+    items: { name: string; title: string; start: number; end: number; volume: number; speed: number; audioMix?: unknown }[],
+  ): Promise<{ success: true } | { success: false; error: string; quiet?: boolean }>;
+  /** the held drag of an export; x and y are the pointer in screen coordinates */
+  dragFollow(
+    msg:
+      | { type: "start"; id: string; count: number; x: number; y: number }
+      | { type: "move"; id: string; x: number; y: number }
+      | { type: "up"; id: string }
+      | { type: "cancel"; id: string },
+  ): void;
   getClipPaths(clipNames: string[]): Promise<string[]>;
   deleteClip(clip: any): Promise<any>;
   saveClipListImmediately(): Promise<any>;

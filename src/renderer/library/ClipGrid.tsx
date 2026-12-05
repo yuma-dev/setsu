@@ -14,6 +14,7 @@ import ContextMenuHost, { type ClipAction, type ContextMenuHandle } from "./Cont
 import { publishSelection, useSelectionStore } from "./selectionStore";
 import SelectionBar from "./SelectionBar";
 import Scrubber from "./Scrubber";
+import { startCardDrag } from "./dragExport";
 import { useToast } from "../ui/Toast";
 import { useStreamedSlice } from "../ui/useStreamedSlice";
 import { setClipRevealer } from "./lastOpened";
@@ -365,13 +366,14 @@ function ClipGrid({
         menuHostRef.current?.open(e.clientX, e.clientY, clip, selection);
       },
       onCardDragStart: (e, clip) => {
-        // chromium's own drag would carry the card's html; main starts an os file drag instead
+        // chromium's own drag would carry the card's html; main starts an os file drag once the export is ready
         e.preventDefault();
         draggedRef.current = true;
         window.addEventListener("pointerdown", () => (draggedRef.current = false), { capture: true, once: true });
         const sel = selectedRef.current;
         const names = sel.has(clip.originalName) && sel.size > 1 ? orderedNamesRef.current.filter((n) => sel.has(n)) : [clip.originalName];
-        window.clips.startClipDrag(names);
+        const byName = new Map(clipsRef.current.map((c) => [c.originalName, c]));
+        startCardDrag(e, names.map((n) => byName.get(n)).filter((c): c is LocalClip => Boolean(c)), toast);
       },
     }),
     [clearSelection, publish, toast],

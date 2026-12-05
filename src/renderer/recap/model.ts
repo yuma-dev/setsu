@@ -261,7 +261,8 @@ export function buildModel(R: RecapData, owner: Owner) {
   const act = counts(R.act);
   const exports = counts(R.exports);
   const exportsTotal = Object.values(exports).reduce((a, b) => a + b, 0);
-  const clipN = (exports.trimmed_clipboard || 0) + (exports.clipboard || 0);
+  // a drag out goes where a clipboard copy would, into a chat
+  const clipN = (exports.trimmed_clipboard || 0) + (exports.clipboard || 0) + (exports.drag || 0);
   const clipShare = exportsTotal ? clipN / exportsTotal : 0;
   const since = R.voiceDay == null || !Number.isFinite(R.voiceDay) ? [] : pts.filter((p) => p[0] >= R.voiceDay!);
   const crewShare = friends.length && since.length ? since.filter((p) => p[4] > 0).length / since.length : 0;
