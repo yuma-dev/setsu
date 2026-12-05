@@ -66,7 +66,9 @@ Already have a recording setup? Point Setsu at your clip folder. You can also im
 
 ## Export it. Share it wherever you like.
 
-Copy a trimmed clip to the clipboard for quick sharing, or export a video or audio file. Export presets let you choose the balance between quality, resolution, frame rate, and file size.
+Copy a trimmed clip to the clipboard for quick sharing, or export a video or audio file. Export presets let you choose the balance between quality, resolution, frame rate, and file size. The Discord presets stay under Discord's 20 MB free upload limit.
+
+Drag a clip out of the library and drop it into Discord or a folder. Setsu exports it with your trim and audio mix on the way. If you let go before the export is done, it waits right there as a small card, so you can drag it the rest of the way or click it to copy the file. The last 20 exports stay ready, so dragging the same clip again is instant.
 
 **No Setsu account is needed to export and share your files yourself.**
 
@@ -82,6 +84,7 @@ Tune the player, previews, ambient glow, interface font, keyboard shortcuts, exp
 
 - **Reversible trims:** trim metadata is kept separately from the source recording. Deleting a clip still deletes the file.
 - **A cleaner library:** collections for new, untagged, and trimmed clips, plus time-based groups.
+- **Many clips at once:** drag a box over the grid to select clips, then tag, drag out, or delete them together.
 - **Your existing clips:** use a local folder or the SteelSeries Moments importer.
 - **Help when something breaks:** the diagnostics zip in Settings > About bundles what a bug report needs.
 
