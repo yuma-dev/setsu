@@ -20,6 +20,8 @@
     "vendor:clipdip": "node scripts/vendor-clipdip.mjs",
     "release": "node scripts/release.mjs",
     "release:preview": "node scripts/release-preview.mjs",
+    "note:shot": "node scripts/note-shot.mjs",
+    "note:card": "node scripts/note-card.mjs",
     "bench:build": "node scripts/kill-dist-app.mjs && vite build && node scripts/vendor-launcher.mjs && electron-builder --win --dir",
     "bench:reveal": "node benchmark/reveal-frames.js",
     "bench:startup": "npm run bench:build && node benchmark/cold-start.js --label check --runs 5 --reuse --assert",

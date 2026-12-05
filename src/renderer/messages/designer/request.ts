@@ -21,6 +21,13 @@ export function DesignerGate() {
       nav.openSettings("dev-messages");
       return "designer: Settings > Messages";
     };
+    // scripts/note-shot.mjs moves around with this: "library" or "settings/<section id>"
+    (window as unknown as Record<string, unknown>).__go = (to: string) => {
+      const [route, section] = to.split("/");
+      if (route === "settings") nav.openSettings(section);
+      else nav.openLibrary();
+      return to;
+    };
   }, [nav]);
   return null;
 }
