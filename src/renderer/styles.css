@@ -7114,6 +7114,82 @@ body.marquee-active .clip-item {
   border-radius: 4px;
   background: rgba(255, 255, 255, 0.07);
 }
+/* :::details: the note stays short, each section opens in place. an open one widens the bubble so
+   a list of fixes doesn't turn into a narrow scroll */
+.msg-bubble {
+  transition: width 220ms cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+.msg-bubble:has(.msg-details[data-open]) {
+  width: 380px;
+}
+.msg-bubble:has(.msg-details[data-open]) .msg-body {
+  max-height: min(66vh, 600px);
+}
+.msg-details {
+  border-radius: 10px;
+  border: 0.5px solid rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.03);
+}
+.msg-md > .msg-details + .msg-details {
+  margin-top: 6px;
+}
+.msg-details-sum {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--color-text-primary);
+  font: inherit;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+.msg-details-sum:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+.msg-details-more {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  padding-top: 1px;
+  font-size: 11px;
+  font-weight: 600;
+  color: color-mix(in srgb, var(--lvl, #ff5e5b) 70%, white);
+}
+.msg-details-more svg {
+  transition: transform 180ms ease;
+}
+.msg-details[data-open] .msg-details-more svg {
+  transform: rotate(180deg);
+}
+.msg-details-body {
+  overflow: hidden;
+}
+.msg-details-body > .msg-md {
+  padding: 2px 10px 10px;
+  font-size: 12.5px;
+  color: color-mix(in srgb, var(--color-text-primary) 80%, transparent);
+}
+.msg-details-body ul {
+  padding-left: 16px;
+}
+.msg-details-body li + li {
+  margin-top: 5px;
+}
+.msg-details-body strong {
+  color: var(--color-text-primary);
+}
+.msg-details .msg-media img,
+.msg-details .msg-media video {
+  max-height: 210px;
+}
+
 .msg-hover {
   text-decoration: underline dotted;
   text-underline-offset: 3px;
@@ -7843,8 +7919,8 @@ input.dz-prop-val {
   opacity: 0;
   transition: opacity 120ms ease;
 }
-.dz-blk:hover .dz-gutter,
-.dz-blk:focus-within .dz-gutter {
+.dz-blk:hover > .dz-gutter,
+.dz-blk:focus-within > .dz-gutter {
   opacity: 1;
 }
 .dz-gutter button {
@@ -8087,6 +8163,62 @@ input.dz-prop-val {
 }
 .dz-callout .rt {
   font-size: 14px;
+}
+/* expandable: the summary row looks like the bubble's, the body is a nested block list whose
+   gutter sits in the left padding */
+.dz-details {
+  border-radius: 12px;
+  border: 0.5px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.025);
+}
+.dz-details-sum {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 10px 10px 14px;
+  border-bottom: 0.5px dashed rgba(255, 255, 255, 0.09);
+}
+.dz-details-sum .rt {
+  flex: 1;
+  min-width: 0;
+}
+.dz-details-sum .msg-details-more {
+  padding-top: 4px;
+}
+.dz-details-body {
+  padding: 12px 14px 10px 46px;
+}
+.dz-details-body .rt {
+  font-size: 13.5px;
+  color: color-mix(in srgb, var(--color-text-primary) 82%, transparent);
+}
+.dz-details-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 10px;
+  font-size: 11.5px;
+  color: var(--color-text-muted);
+}
+.dz-details-add span {
+  margin-right: 4px;
+}
+.dz-details-add button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 0.5px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+.dz-details-add button:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--color-text-primary);
 }
 .dz-raw {
   width: 100%;

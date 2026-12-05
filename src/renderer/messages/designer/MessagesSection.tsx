@@ -13,6 +13,7 @@ import {
   ImagePlus,
   Italic,
   Link2,
+  ListCollapse,
   MousePointerClick,
   MonitorPlay,
   Plus,
@@ -114,6 +115,11 @@ function summary(md: string): string {
     .replace(/\s+/g, " ")
     .trim();
 }
+
+// first release whose corner knows :::details, older apps print it as text. set at the 3.10.0 draft,
+// change it if the release that ships it ends up numbered differently
+const DETAILS_SINCE = "3.10.0";
+const usesDetails = (body: string) => /^\s*:::details\[/m.test(body);
 
 function problems(body: string, dir: string): string[] {
   const p = parseMarkdown(body);
@@ -309,12 +315,16 @@ export default function MessagesSection() {
     for (const n of feed.notes) {
       if (!parseVersion(n.version)) out.push(`Release note "${n.version || "(no version)"}" needs a version like 3.9.0`);
       problems(n.body, dir).forEach((p) => out.push(`v${n.version}: ${p}`));
+      if (usesDetails(n.body) && compareVersions(n.version, DETAILS_SINCE) < 0 && !(n.minApp && compareVersions(n.minApp, DETAILS_SINCE) >= 0))
+        out.push(`v${n.version}: expandables need v${DETAILS_SINCE}, that version's app shows them as raw text`);
     }
     for (const b of feed.broadcasts) {
       const name = b.title || b.id;
       if (!b.body.trim()) out.push(`"${name}" has no message`);
       if (b.versions && !parseRange(b.versions)) out.push(`"${name}": who sees it isn't a valid version`);
       problems(b.body, dir).forEach((p) => out.push(`"${name}": ${p}`));
+      if (usesDetails(b.body) && !(b.minApp && compareVersions(b.minApp, DETAILS_SINCE) >= 0))
+        out.push(`"${name}": uses an expandable, set "minApp" to ${DETAILS_SINCE} or older apps show it as raw text`);
     }
     return out;
   }, [feed, dir]);
@@ -571,6 +581,9 @@ export default function MessagesSection() {
                   </button>
                   <button type="button" className="dz-tb" title="Text only some versions see" disabled={textMode} onClick={() => insert(newBlock("version"))}>
                     <GitBranch size={15} /> Per version
+                  </button>
+                  <button type="button" className="dz-tb" title="A short line that opens into the details on click" disabled={textMode} onClick={() => insert(newBlock("details"))}>
+                    <ListCollapse size={15} /> Expandable
                   </button>
                 </div>
               </div>

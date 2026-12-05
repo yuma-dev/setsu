@@ -4,6 +4,7 @@
 //   :::if{below=3.9.1} ... :::else ... :::   blocks by installed version (below, atMost, is, atLeast, above, range)
 //   ::button[Update now]{action=update}  also href=https://... and to=settings/audio or to=library
 //   ::image{src=media/x.png}  ::video{src=media/x.mp4 loop}
+//   :::details[one line everyone reads] ... :::   the rest opens on click, any blocks inside
 //   {{version}}                          the installed version
 
 export type Inline =
@@ -27,7 +28,8 @@ export type Block =
   | { t: "list"; items: Inline[][] }
   | { t: "image" | "video"; src: string; alt?: string; loop: boolean }
   | { t: "buttons"; buttons: ButtonSpec[] }
-  | { t: "if"; cond: Record<string, string>; then: Block[]; else: Block[] };
+  | { t: "if"; cond: Record<string, string>; then: Block[]; else: Block[] }
+  | { t: "details"; summary: Inline[]; body: Block[] };
 
 export interface Parsed {
   blocks: Block[];
@@ -121,6 +123,12 @@ export function parseMarkdown(src: string): Parsed {
         if (lines[i]?.trim() === ":::") i++;
         else warnings.push(":::if is missing its closing :::");
         out.push({ t: "if", cond, then, else: other });
+      } else if ((m = /^:::details\[(.+)\]$/.exec(trimmed))) {
+        flush();
+        const body = blocks((l) => l === ":::");
+        if (lines[i]?.trim() === ":::") i++;
+        else warnings.push(":::details is missing its closing :::");
+        out.push({ t: "details", summary: parseInline(m[1], warnings), body });
       } else if ((m = /^::(image|video)\{(.*)\}$/.exec(trimmed))) {
         flush();
         const a = parseAttrs(m[2]);
@@ -174,6 +182,9 @@ export function mediaPaths(blocks: Block[]): string[] {
       else if (b.t === "if") {
         walk(b.then);
         walk(b.else);
+      } else if (b.t === "details") {
+        inl(b.summary);
+        walk(b.body);
       }
     }
   };
