@@ -3,7 +3,8 @@
  */
 
 const { execFile } = require('child_process');
-const { clipboard, ipcMain, BrowserWindow } = require('electron');
+const { ipcMain, BrowserWindow } = require('electron');
+const fileClipboard = require('../utils/file-clipboard');
 const path = require('path');
 const fs = require('fs').promises;
 const os = require('os');
@@ -237,23 +238,10 @@ function reportExportBenchmark(benchmark) {
   }
 }
 
-/** clipboard.writeBuffer has no return value or error path; a readback mismatch
- * is the only failure signal available. */
-function verifyClipboardWrite(filePath) {
-  let written = false;
-  try {
-    if (process.platform === 'win32') {
-      const readBack = clipboard.readBuffer('FileNameW');
-      written = Boolean(readBack)
-        && readBack.length > 0
-        && readBack.toString('ucs2').replace(/\0+$/, '') === filePath;
-    } else {
-      written = clipboard.readText() === filePath;
-    }
-  } catch (error) {
-    written = false;
-  }
-  if (written) return;
+/** the clipboard write has no error path for a file it took but didn't keep; a readback mismatch
+ * is the only failure signal available */
+async function verifyClipboardWrite(filePath) {
+  if (await fileClipboard.holdsFiles([filePath])) return;
 
   const report = (outputBytes) => {
     telemetry.event('clipboard_copy_unverified', {
@@ -1708,7 +1696,7 @@ async function exportVideo(clipName, start, end, volume, speed, savePath, getSet
     logger.info(`[ffmpeg] Video export finished in ${elapsedSeconds}s using ${usingFallback ? 'libx264' : 'h264_nvenc'}`);
 
     if (!savePath) {
-      copyFileToClipboard(outputPath);
+      await copyFileToClipboard(outputPath);
     }
 
     logActivity('export', {
@@ -1813,7 +1801,7 @@ async function exportTrimmedVideo(clipName, start, end, volume, speed, getSettin
     const elapsedSeconds = ((Date.now() - exportStartedAt) / 1000).toFixed(2);
     logger.info(`[ffmpeg] Trimmed export finished in ${elapsedSeconds}s using ${usingFallback ? 'libx264' : 'h264_nvenc'}`);
 
-    copyFileToClipboard(outputPath);
+    await copyFileToClipboard(outputPath);
 
     logActivity('export', {
       clipName,
@@ -2056,7 +2044,7 @@ async function exportAudio(clipName, start, end, volume, speed, savePath, getSet
     });
 
     if (!savePath) {
-      copyFileToClipboard(outputPath);
+      await copyFileToClipboard(outputPath);
     }
 
     logActivity('export', {
@@ -2108,13 +2096,9 @@ async function exportAudio(clipName, start, end, volume, speed, savePath, getSet
 }
 
 // clipboard helpers
-function copyFileToClipboard(filePath) {
-  if (process.platform === 'win32') {
-    clipboard.writeBuffer('FileNameW', Buffer.from(filePath + '\0', 'ucs2'));
-  } else {
-    clipboard.writeText(filePath);
-  }
-  verifyClipboardWrite(filePath);
+async function copyFileToClipboard(filePath) {
+  await fileClipboard.copyFiles([filePath]);
+  await verifyClipboardWrite(filePath);
 }
 
 // progress events

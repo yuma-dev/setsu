@@ -2,7 +2,7 @@
 // activity log. computed when the recap opens, nothing is cached
 const path = require('path');
 const fs = require('fs').promises;
-const { app, dialog, clipboard, nativeImage, net } = require('electron');
+const { app, dialog, clipboard, ClipboardItem, net } = require('electron');
 const clipsModule = require('./clips');
 const metadata = require('./metadata');
 const thumbnails = require('./thumbnails');
@@ -475,8 +475,9 @@ async function saveCard(mainWindow, dataUrl, fileName) {
   return { saved: true, path: result.filePath };
 }
 
-function copyCard(dataUrl) {
-  clipboard.writeImage(nativeImage.createFromBuffer(pngBuffer(dataUrl)));
+// electron 45's clipboard has no writeImage any more, an image/png item is the same picture
+async function copyCard(dataUrl) {
+  await clipboard.write([new ClipboardItem({ 'image/png': new Blob([pngBuffer(dataUrl)], { type: 'image/png' }) })]);
   return true;
 }
 
