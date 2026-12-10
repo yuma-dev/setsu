@@ -1,7 +1,7 @@
 {
   "name": "clips",
   "displayName": "Setsu",
-  "version": "3.9.0",
+  "version": "3.10.0",
   "description": "A simple clipping gallery as a replacement for Steelseries Moments. Use it with any other clipping program.",
   "author": "yuma-dev",
   "main": "main.js",
@@ -22,6 +22,7 @@
     "release:preview": "node scripts/release-preview.mjs",
     "note:shot": "node scripts/note-shot.mjs",
     "note:card": "node scripts/note-card.mjs",
+    "note:anim": "node scripts/note-anim.mjs",
     "bench:build": "node scripts/kill-dist-app.mjs && vite build && node scripts/vendor-launcher.mjs && electron-builder --win --dir",
     "bench:reveal": "node benchmark/reveal-frames.js",
     "bench:startup": "npm run bench:build && node benchmark/cold-start.js --label check --runs 5 --reuse --assert",
