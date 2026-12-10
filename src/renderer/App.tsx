@@ -27,6 +27,7 @@ import { setBenchmarkContext } from "./benchmark/context";
 // boot bundle is the library and its shell only.
 const SettingsView = lazy(() => import("./views/SettingsView"));
 const FeedPage = lazy(() => import("./feed/FeedPage"));
+const PlaytimePage = lazy(() => import("./playtime/PlaytimePage"));
 // dev only, the import drops out of production builds
 const DesignerGate = import.meta.env.DEV ? lazy(() => import("./messages/designer/request").then((m) => ({ default: m.DesignerGate }))) : null;
 const ProfilePage = lazy(() => import("./feed/ProfilePage"));
@@ -83,6 +84,10 @@ export default function App() {
         setGameRef.current(gameId);
         setProfileUserId(null);
         setRoute("library");
+      },
+      openPlaytime: () => {
+        setProfileUserId(null);
+        setRoute("playtime");
       },
     }),
     [],
@@ -276,6 +281,7 @@ export default function App() {
     const timer = window.setTimeout(() => {
       void import("./views/SettingsView");
       void import("./feed/FeedPage");
+      void import("./playtime/PlaytimePage");
       void import("./feed/ProfilePage");
     }, 4000);
     return () => window.clearTimeout(timer);
@@ -334,6 +340,13 @@ export default function App() {
             {visitedRoutes.current.feed ? (
               <Suspense fallback={null}>
                 <FeedPage />
+              </Suspense>
+            ) : null}
+          </div>
+          <div className={`route-host${profileUserId || route !== "playtime" ? " hidden" : ""}`}>
+            {route === "playtime" ? (
+              <Suspense fallback={null}>
+                <PlaytimePage lib={lib} />
               </Suspense>
             ) : null}
           </div>

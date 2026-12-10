@@ -747,16 +747,60 @@ button {
   /* one faint baseline instead of a dot per empty week */
   background: linear-gradient(rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.1)) bottom / 100% 1px no-repeat;
 }
-.rail-game-strip i {
+/* a week: playtime behind in cyan, clips in front. scaled to the same units, so cyan sticking out
+   above means played more than you usually clip for. the cap marks the play level even where a
+   taller clip bar covers the fill */
+.rail-game-strip > span {
+  position: relative;
+  width: 3px;
+  height: 100%;
+}
+.rail-game-strip b,
+.rail-game-strip i,
+.rail-game-strip u {
+  position: absolute;
+  left: 0;
+  bottom: 0;
   width: 3px;
   border-radius: 1.5px 1.5px 0 0;
-  background: rgba(199, 116, 224, 0.8);
 }
-.rail-game-strip i.none {
-  height: 0;
+.rail-game-strip b {
+  background: rgba(110, 200, 255, 0.6);
 }
-.rail-collection.active .rail-game-strip i:not(.none) {
+.rail-game-strip i {
+  background: rgba(199, 116, 224, 0.85);
+}
+.rail-game-strip u {
+  height: 1.5px;
+  border-radius: 1px;
+  background: #8fd6ff;
+}
+.rail-collection.active .rail-game-strip i {
   background: #d79bea;
+}
+.rail-collection.active .rail-game-strip b {
+  background: rgba(150, 220, 255, 0.75);
+}
+/* playtime route: the rail lists games and people, a click focuses the page */
+.rail-pt .rail-section-head {
+  gap: 6px;
+}
+.rail-pt-clear {
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-accent-glyph);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.rail-pt-avatar {
+  border-radius: 50%;
+}
+/* nine rows instead of four, the games are the whole rail here */
+.rail-pt .rail-games-list {
+  max-height: 340px;
 }
 .rail-collection .rail-label {
   overflow: hidden;
@@ -8386,3 +8430,35 @@ input.dz-prop-val {
   padding: 7px 9px;
 }
 
+
+/* settings > Playtime, the game list */
+.pt-set-games {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 2px 24px;
+  padding: 4px 0 8px;
+}
+.pt-set-games label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  font-size: 13px;
+  min-width: 0;
+}
+.pt-set-games label span {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pt-set-games label.off span {
+  color: var(--color-text-muted);
+  text-decoration: line-through;
+}
+.pt-set-count {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-muted);
+}

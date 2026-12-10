@@ -23,6 +23,8 @@ interface RawPerson extends DiscordParticipant {
 let people: Person[] = [];
 /** clipName -> lowercased searchable tokens for its participants */
 let mentionIndex = new Map<string, Set<string>>();
+/** clipName -> discord ids in the call when it was saved */
+let clipPeople = new Map<string, string[]>();
 let loaded = false;
 let loading = false;
 /** clip count the roster was built from, triggers resync */
@@ -78,6 +80,7 @@ export function ensureParticipants(clipNames: string[]): void {
         index.set(clipName, tokens);
       }
       mentionIndex = index;
+      clipPeople = new Map(Object.entries(byClip));
 
       // seed the shared identity registry so hover popovers resolve before cards mount
       for (const p of raw) {
@@ -98,6 +101,14 @@ export function ensureParticipants(clipNames: string[]): void {
 
 export function getMentionIndex(): Map<string, Set<string>> {
   return mentionIndex;
+}
+
+export function getClipPeople(): Map<string, string[]> {
+  return clipPeople;
+}
+
+export function getPeople(): Person[] {
+  return people;
 }
 
 export function participantsLoaded(): boolean {
