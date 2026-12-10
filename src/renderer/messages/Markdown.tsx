@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { ArrowUpRight, ChevronDown, Loader2 } from "lucide-react";
@@ -38,10 +38,20 @@ function cond(c: Record<string, string>, v: string): boolean {
   return true;
 }
 
-function MediaEl({ src, loop, className, autoPlay = true }: { src: string; loop?: boolean; className?: string; autoPlay?: boolean }) {
+function MediaEl({ src, loop, className, autoPlay = true, clock }: { src: string; loop?: boolean; className?: string; autoPlay?: boolean; clock?: MutableRefObject<number> }) {
   const url = useMedia(src);
   return VIDEO_EXT.test(src) ? (
-    <video className={className} src={url} muted playsInline autoPlay={autoPlay} loop={loop ?? true} />
+    <video
+      className={className}
+      src={url}
+      muted
+      playsInline
+      autoPlay={autoPlay}
+      loop={loop ?? true}
+      // a section's preview and its full size are two elements, the full one picks up where the preview was
+      onLoadedMetadata={clock ? (e) => (e.currentTarget.currentTime = clock.current) : undefined}
+      onTimeUpdate={clock ? (e) => (clock.current = e.currentTarget.currentTime) : undefined}
+    />
   ) : (
     <img className={className} src={url} alt="" draggable={false} />
   );
@@ -182,35 +192,61 @@ function holdInPlace(el: HTMLElement, ms: number) {
   requestAnimationFrame(step);
 }
 
+const OPEN = { duration: 0.26, ease: [0.2, 0.7, 0.3, 1] } as const;
+
+/** a section's first picture or video sits in its summary as a preview and grows into place on open */
+function LeadMedia({ src, loop, id, clock }: { src: string; loop: boolean; id: string; clock: MutableRefObject<number> }) {
+  const [big, setBig] = useState(false);
+  return (
+    <>
+      <motion.button layoutId={id} transition={OPEN} type="button" className="msg-media msg-details-lead" onClick={() => setBig(true)} title="Click to enlarge">
+        <MediaEl src={src} loop={loop} clock={clock} />
+      </motion.button>
+      {big ? <Lightbox src={src} onClose={() => setBig(false)} /> : null}
+    </>
+  );
+}
+
 /** the short version stays readable on its own, the rest opens under it */
 function Details({ summary, body }: { summary: Inline[]; body: Block[] }) {
   const [open, setOpen] = useState(false);
+  const id = useId();
+  const clock = useRef(0);
+  const first = body[0];
+  const lead = first && (first.t === "image" || first.t === "video") ? first : null;
+  const rest = lead ? body.slice(1) : body;
   const toggle = (e: React.MouseEvent<HTMLButtonElement>) => {
-    holdInPlace(e.currentTarget, 260);
+    holdInPlace(e.currentTarget, 300);
     setOpen((o) => !o);
   };
   return (
     <div className="msg-details" data-open={open || undefined}>
       <button type="button" className="msg-details-sum" aria-expanded={open} onClick={toggle}>
-        <span>
+        {lead && !open ? (
+          <motion.span layoutId={id} transition={OPEN} className="msg-details-thumb">
+            <MediaEl src={lead.src} loop clock={clock} />
+          </motion.span>
+        ) : null}
+        <motion.span layout="position" transition={OPEN}>
           <Inlines nodes={summary} />
-        </span>
+        </motion.span>
         <span className="msg-details-more">
           {open ? "Less" : "More"}
           <ChevronDown size={13} />
         </span>
       </button>
+      {lead && open ? <LeadMedia src={lead.src} loop={lead.loop || lead.t === "image"} id={id} clock={clock} /> : null}
       <AnimatePresence initial={false}>
-        {open ? (
+        {open && rest.length ? (
           <motion.div
             className="msg-details-body"
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: "auto", opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.2, ease: [0.2, 0.7, 0.3, 1] }}
+            transition={OPEN}
           >
             <div className="msg-md">
-              <Blocks blocks={body} />
+              <Blocks blocks={rest} />
             </div>
           </motion.div>
         ) : null}
@@ -306,9 +342,10 @@ export default function Markdown({ source, env, className }: { source: string; e
   const parsed = useMemo(() => parseMarkdown(source), [source]);
   return (
     <EnvContext.Provider value={env}>
-      <div className={`msg-md${className ? ` ${className}` : ""}`}>
+      {/* layoutScroll: the root scrolls in a long note, previews growing into place measure against it */}
+      <motion.div layoutScroll className={`msg-md${className ? ` ${className}` : ""}`}>
         <Blocks blocks={parsed.blocks} />
-      </div>
+      </motion.div>
     </EnvContext.Provider>
   );
 }
