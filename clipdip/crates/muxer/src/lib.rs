@@ -303,7 +303,7 @@ pub fn mux_with_progress(
     Ok(())
 }
 
-pub use clipdip_media::{ClipVideo, Frame, Unsupported, VideoCodec};
+pub use clipdip_media::{ClipVideo, Frame, Unsupported, VerifyFailed, VideoCodec};
 
 /// the same clip as [`mux_with_progress`] without an ffmpeg process: video frames straight
 /// from memory (no sidecar), aac from the windows encoder in-process. fails with

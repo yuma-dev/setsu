@@ -9,7 +9,7 @@ pub enum Codec {
 }
 
 impl Codec {
-    fn is_video(&self) -> bool {
+    pub(crate) fn is_video(&self) -> bool {
         !matches!(self, Codec::Aac { .. })
     }
 }
@@ -58,7 +58,8 @@ pub struct Plan {
 /// never has to buffer much of one track to reach the other
 const CHUNK_SECS: f64 = 0.5;
 
-pub fn plan(tracks: &[Track]) -> Plan {
+/// `encoder` lands in the moov as the ilst tool tag, what ffprobe shows as `encoder`
+pub fn plan(tracks: &[Track], encoder: &str) -> Plan {
     // chunk order and sizes do not depend on where mdat starts
     let mut chunks = Vec::new();
     let mut next = vec![0usize; tracks.len()];
@@ -83,8 +84,8 @@ pub fn plan(tracks: &[Track]) -> Plan {
 
     let ftyp = ftyp(tracks);
     // the moov's size does not depend on the offset values, so build it once to measure
-    let co64 = ftyp.len() as u64 + moov(tracks, &chunks, false).len() as u64 + 16 + data > u32::MAX as u64;
-    let moov_len = moov(tracks, &chunks, co64).len() as u64;
+    let co64 = ftyp.len() as u64 + moov(tracks, &chunks, false, encoder).len() as u64 + 16 + data > u32::MAX as u64;
+    let moov_len = moov(tracks, &chunks, co64, encoder).len() as u64;
     let mdat_header = if co64 { 16 } else { 8 };
     let mut at = ftyp.len() as u64 + moov_len + mdat_header;
     for c in &mut chunks {
@@ -93,7 +94,7 @@ pub fn plan(tracks: &[Track]) -> Plan {
         at += t.sizes[c.first..c.first + c.count].iter().map(|&s| s as u64).sum::<u64>();
     }
     let mut head = ftyp;
-    head.extend(moov(tracks, &chunks, co64));
+    head.extend(moov(tracks, &chunks, co64, encoder));
     if co64 {
         head.extend(1u32.to_be_bytes());
         head.extend(b"mdat");
@@ -147,7 +148,7 @@ fn ftyp(tracks: &[Track]) -> Vec<u8> {
     o
 }
 
-fn moov(tracks: &[Track], chunks: &[Chunk], co64: bool) -> Vec<u8> {
+fn moov(tracks: &[Track], chunks: &[Chunk], co64: bool, encoder: &str) -> Vec<u8> {
     let movie_ms = tracks.iter().map(|t| ms(t.duration(), t.timescale)).max().unwrap_or(0);
     let mut o = Vec::new();
     bx(&mut o, b"moov", |o| {
@@ -167,6 +168,25 @@ fn moov(tracks: &[Track], chunks: &[Chunk], co64: bool) -> Vec<u8> {
             let mine: Vec<&Chunk> = chunks.iter().filter(|c| c.track == i).collect();
             trak(o, t, i as u32 + 1, ms(t.duration(), t.timescale), &mine, co64);
         }
+        // same udta/meta/ilst/\xa9too layout ffmpeg writes its Lavf tag in
+        bx(o, b"udta", |o| {
+            full(o, b"meta", 0, 0, |o| {
+                full(o, b"hdlr", 0, 0, |o| {
+                    u32be(o, 0);
+                    o.extend(b"mdirappl");
+                    o.extend([0; 9]);
+                });
+                bx(o, b"ilst", |o| {
+                    bx(o, b"\xa9too", |o| {
+                        bx(o, b"data", |o| {
+                            u32be(o, 1); // utf-8
+                            u32be(o, 0);
+                            o.extend(encoder.as_bytes());
+                        });
+                    });
+                });
+            });
+        });
     });
     o
 }
@@ -420,7 +440,7 @@ mod tests {
     fn plans_interleaved_chunks_behind_the_moov() {
         let v = track(Codec::Av1 { av1c: vec![0x81, 0, 0, 0], width: 1920, height: 1080 }, 60_000, 1000, 120);
         let a = track(Codec::Aac { asc: vec![0x11, 0x90], rate: 48_000, channels: 2, bitrate_bps: 192_000 }, 48_000, 1024, 93);
-        let p = plan(&[v, a]);
+        let p = plan(&[v, a], "test");
         // 2 s in 0.5 s windows, video and audio alternating
         assert_eq!(p.chunks.len(), 8);
         assert_eq!(p.chunks[0].track, 0);
