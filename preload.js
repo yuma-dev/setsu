@@ -490,4 +490,61 @@ try {
   console.error("[preload] thumbnailer unavailable:", err);
 }
 
+// dev console, testing first opens on clips that have all been opened before:
+//   __freshClips.clear(20)                  newest 20 clips look never seen, for the next launch only
+//   __freshClips.all()                      the whole library
+//   __freshClips.clear(20, { keep: true })  fresh again on every launch until restore()
+//   __freshClips.restore()                  ends a session early
+//   __freshClips.status()                   includes the check that the real caches stayed untouched
+// nothing real is moved or written, see main/fresh-clips.js. the packaged app relaunches itself,
+// npm run dev has to be restarted
+(() => {
+  const SNAPSHOT_KEY = "clip-library:clips-cache-v1";
+  // the session writes sandbox thumbnail paths into the snapshot, the real one waits here
+  const BACKUP_KEY = `${SNAPSHOT_KEY}:before-fresh`;
+  try {
+    const sessionFile = process.env.SETSU_FRESH_CLIPS;
+    if (sessionFile) {
+      const set = new Set(JSON.parse(require("fs").readFileSync(sessionFile, "utf8")).names);
+      const raw = localStorage.getItem(SNAPSHOT_KEY);
+      if (raw && localStorage.getItem(BACKUP_KEY) === null) localStorage.setItem(BACKUP_KEY, raw);
+      const snap = JSON.parse(raw || "null");
+      // the grid paints the snapshot first, it would show the real thumbnails
+      if (snap && Array.isArray(snap.thumbnails)) {
+        snap.thumbnails = snap.thumbnails.map(([n, p]) => [n, set.has(n) ? null : p]);
+        if (Array.isArray(snap.clips)) {
+          for (const c of snap.clips) if (set.has(c.originalName)) c.isNewSinceLastSession = true;
+        }
+        localStorage.setItem(SNAPSHOT_KEY, JSON.stringify(snap));
+      }
+    } else if (localStorage.getItem(BACKUP_KEY) !== null) {
+      localStorage.setItem(SNAPSHOT_KEY, localStorage.getItem(BACKUP_KEY));
+      localStorage.removeItem(BACKUP_KEY);
+    }
+  } catch (err) {
+    // only the first paint is off, the scan replaces it
+    console.warn("[fresh-clips] snapshot:", err);
+  }
+  const relaunch = async () => {
+    const { relaunched } = await ipcRenderer.invoke("fresh-clips-relaunch");
+    if (!relaunched) console.info("[fresh-clips] restart npm run dev to apply");
+  };
+  const clear = async (count, { keep = false } = {}) => {
+    const res = await ipcRenderer.invoke("fresh-clips", "clear", { count, keep });
+    if (!res.ok) return console.warn("[fresh-clips]", res.error);
+    console.info(`[fresh-clips] ${res.names.length} clip(s) start fresh next launch`);
+    await relaunch();
+  };
+  window.__freshClips = {
+    clear,
+    all: (opts) => clear("all", opts),
+    async restore() {
+      const res = await ipcRenderer.invoke("fresh-clips", "restore");
+      if (!res.ok) return console.warn("[fresh-clips]", res.error);
+      await relaunch();
+    },
+    status: () => ipcRenderer.invoke("fresh-clips", "status"),
+  };
+})();
+
 if (bootTrace) bootTrace.mark("preload_done");

@@ -6,6 +6,7 @@ const { execFile } = require('child_process');
 const { ipcMain, BrowserWindow } = require('electron');
 const fileClipboard = require('../utils/file-clipboard');
 const path = require('path');
+const freshClips = require('./fresh-clips');
 const fs = require('fs').promises;
 const os = require('os');
 const ffmpeg = require('fluent-ffmpeg');
@@ -2411,7 +2412,7 @@ async function extractAudioTracks(clipName, getSettings, thumbnailsModule) {
   const safeName = clipName.replace(/\//g, '--').replace(/\\/g, '--');
   // v3: branches per-track, stream-copy unless start_time != 0. v2 always
   // re-encoded; v1 always stream-copied and produced broken offset tracks.
-  const outDir = path.join(settings.clipLocation, '.clip_metadata', 'audio_tracks_v3', safeName);
+  const outDir = freshClips.redirect(path.join(settings.clipLocation, '.clip_metadata', 'audio_tracks_v3', safeName));
   await fs.mkdir(outDir, { recursive: true });
 
   let sourceMtimeMs = 0;
@@ -2527,7 +2528,7 @@ async function resetClipCache(clipName, getSettings, thumbnailsModule) {
   const safeName = clipName.replace(/\//g, '--').replace(/\\/g, '--');
   const audioTrackDirs = ['audio_tracks', 'audio_tracks_v2', 'audio_tracks_v3'];
   await Promise.all(audioTrackDirs.map((d) =>
-    rmDir(path.join(settings.clipLocation, '.clip_metadata', d, safeName))
+    rmDir(freshClips.redirect(path.join(settings.clipLocation, '.clip_metadata', d, safeName)))
   ));
 
   logger.info(`[reset-cache] ${clipName}: removed ${removed.length} path(s)`);

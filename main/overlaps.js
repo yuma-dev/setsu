@@ -5,6 +5,7 @@
  * templates vary. start = end - probed duration. file times land within ~0.3 s (p90) on real
  * pairs, audio pins the rest (clip-media.js). cache: .clip_metadata/storage_v1.json */
 const path = require('path');
+const freshClips = require('./fresh-clips');
 const fs = require('fs').promises;
 const { app } = require('electron');
 const logger = require('../utils/logger');
@@ -54,7 +55,7 @@ async function loadCache(location) {
   if (cache && cacheLocation === location) return cache;
   let parsed = null;
   try {
-    parsed = JSON.parse(await fs.readFile(path.join(metaDir(location), CACHE_FILE), 'utf8'));
+    parsed = JSON.parse(await fs.readFile(freshClips.redirect(path.join(metaDir(location), CACHE_FILE)), 'utf8'));
   } catch (error) {
     if (error.code !== 'ENOENT') logger.warn(`[overlaps] cache unreadable, starting over: ${error.message}`);
   }
@@ -71,7 +72,7 @@ function scheduleSave() {
   saveTimer = setTimeout(async () => {
     saveTimer = null;
     if (!cache || !cacheLocation) return;
-    const file = path.join(metaDir(cacheLocation), CACHE_FILE);
+    const file = freshClips.redirect(path.join(metaDir(cacheLocation), CACHE_FILE));
     const tmp = `${file}.tmp`;
     try {
       await fs.mkdir(path.dirname(file), { recursive: true });
@@ -146,7 +147,7 @@ async function cheapDuration(location, clip) {
   const hit = cache.probes[clip.name];
   if (fresh(hit, clip) && hit.duration > 0) return hit.duration;
   try {
-    const entry = JSON.parse(await fs.readFile(path.join(metaDir(location), 'analysis_v1', `${safeName(clip.name)}.json`), 'utf8'));
+    const entry = JSON.parse(await fs.readFile(freshClips.redirect(path.join(metaDir(location), 'analysis_v1', `${safeName(clip.name)}.json`)), 'utf8'));
     if (entry && entry.mtimeMs === clip.mtimeMs && entry.size === clip.size && entry.rate > 0 && Array.isArray(entry.tracks)) {
       const windows = Math.max(0, ...entry.tracks.map((t) => (Array.isArray(t.peak) ? t.peak.length : 0)));
       if (windows > 0) {
@@ -388,7 +389,7 @@ async function deleteClipLikeApp(name) {
 
 async function readWatchedSet() {
   try {
-    const parsed = JSON.parse(await fs.readFile(path.join(app.getPath('userData'), 'watched-clips.json'), 'utf8'));
+    const parsed = JSON.parse(await fs.readFile(freshClips.redirect(path.join(app.getPath('userData'), 'watched-clips.json')), 'utf8'));
     return new Set(Array.isArray(parsed.watched) ? parsed.watched : []);
   } catch {
     return null;

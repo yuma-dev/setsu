@@ -9,6 +9,7 @@
 const fs = require('fs').promises;
 const fsSync = require('fs');
 const path = require('path');
+const freshClips = require('./fresh-clips');
 const logger = require('../utils/logger');
 const telemetry = require('./telemetry');
 const { readFileRetry } = require('./read-retry');
@@ -65,7 +66,7 @@ function isEnabled(settings) {
 }
 
 function indexPath(location) {
-  return path.join(location, '.clip_metadata', INDEX_FILE);
+  return freshClips.redirect(path.join(location, '.clip_metadata', INDEX_FILE));
 }
 
 async function loadIndex() {
