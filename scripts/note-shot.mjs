@@ -152,9 +152,10 @@ try {
     60_000,
   );
   await until('the app to finish loading', () => page.evaluate(() => typeof window.__go === 'function'), 60_000);
+  let cdp = null;
   if (scale !== 1) {
     // only the pixel density, the layout stays what the window shows
-    const cdp = await page.context().newCDPSession(page);
+    cdp = await page.context().newCDPSession(page);
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 0, height: 0, deviceScaleFactor: scale, mobile: false });
   }
   // intro zoom and the first library mount
@@ -186,7 +187,19 @@ try {
       const y = Math.max(0, box.y - pad);
       clip = { x, y, width: Math.min(view.w - x, box.width + pad * 2), height: Math.min(view.h - y, box.height + pad * 2) };
     }
-    const img = await page.screenshot(s.jpeg ? { type: 'jpeg', quality: 88, clip } : { type: 'png', clip });
+    // page.screenshot over connectOverCDP comes out at 1x whatever the override says
+    const img = cdp
+      ? Buffer.from(
+          (
+            await cdp.send('Page.captureScreenshot', {
+              format: s.jpeg ? 'jpeg' : 'png',
+              ...(s.jpeg ? { quality: 88 } : {}),
+              ...(clip ? { clip: { ...clip, scale: 1 } } : {}),
+            })
+          ).data,
+          'base64',
+        )
+      : await page.screenshot(s.jpeg ? { type: 'jpeg', quality: 88, clip } : { type: 'png', clip });
     const slug = String(s.name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'shot';
     const ext = s.jpeg ? 'jpg' : 'png';
     let file;
