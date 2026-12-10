@@ -13,6 +13,7 @@ const { execFile } = require('child_process');
 const fs = require('fs').promises;
 const os = require('os');
 const path = require('path');
+const freshClips = require('./fresh-clips');
 const logger = require('../utils/logger');
 const telemetry = require('./telemetry');
 const clipHealth = require('./clip-health');
@@ -92,7 +93,7 @@ function dirFor(location) {
 
 function sidecarPath(location, clipName) {
   const safeName = clipName.replace(/\//g, '--').replace(/\\/g, '--');
-  return path.join(dirFor(location), `${safeName}.json`);
+  return freshClips.redirect(path.join(dirFor(location), `${safeName}.json`));
 }
 
 function isCurrent(entry, stat) {

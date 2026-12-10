@@ -1,5 +1,6 @@
 const { app, BrowserWindow, ipcMain } = require('electron');
 const path = require('path');
+const freshClips = require('./fresh-clips');
 const fs = require('fs').promises;
 const logger = require('../utils/logger');
 const telemetry = require('./telemetry');
@@ -168,7 +169,7 @@ function getCacheDir() {
 }
 
 function generateThumbnailPath(clipPath) {
-  return path.join(THUMBNAIL_CACHE_DIR, libraryFs.thumbnailFileName(clipPath));
+  return freshClips.redirect(path.join(THUMBNAIL_CACHE_DIR, libraryFs.thumbnailFileName(clipPath)));
 }
 
 async function saveThumbnailMetadata(thumbnailPath, metadata) {

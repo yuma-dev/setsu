@@ -1,5 +1,6 @@
 const { app, shell } = require('electron');
 const path = require('path');
+const freshClips = require('./fresh-clips');
 const fs = require('fs').promises;
 const logger = require('../utils/logger');
 const telemetry = require('./telemetry');
@@ -143,7 +144,7 @@ async function saveCurrentClipList(getSettings) {
 /** watched-clips file: clips the user has opened in the player; a clip is
  * "new" until it appears here */
 function getWatchedClipsFilePath() {
-  return path.join(app.getPath('userData'), 'watched-clips.json');
+  return freshClips.redirect(path.join(app.getPath('userData'), 'watched-clips.json'));
 }
 
 // in-memory watched set, loaded once per process; null = not loaded yet
@@ -379,6 +380,8 @@ async function getClips(getSettings) {
       logger.error(`Could not read custom name/date for ${problems.readErrors.count} clip(s) (${problems.readErrors.errno})`);
     }
     telemetry.metric('library_scan_ms', Date.now() - scanStartedAt, { unit: 'ms' });
+    // the worker builds real thumbnail paths, a fresh-clips session points some into its sandbox
+    for (const clip of result.clips) clip.thumbnailPath = freshClips.redirect(clip.thumbnailPath);
     lastClipCount = result.clips.length;
     lastClipBytes = { location: clipsFolder, bytes: result.clipBytes };
     lastScan = { location: clipsFolder, at: Date.now(), stats: new Map(result.stats.map(([name, mtimeMs, size, birthtimeMs]) => [name, { mtimeMs, size, birthtimeMs }])) };

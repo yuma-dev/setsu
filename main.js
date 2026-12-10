@@ -1459,6 +1459,16 @@ app.whenReady().then(async () => {
   appIsReady = true;
   bootTrace.mark('app_ready');
   bootTrace.init({ ipcMain, userData: app.getPath('userData') });
+  // before anything builds a cache path. a stat when no __freshClips run is pending
+  try {
+    const freshClips = require('./main/fresh-clips');
+    freshClips.atStartup({ userData: app.getPath('userData'), logger });
+    // for preload.js. cleared otherwise, app.relaunch hands this env to the next launch
+    if (freshClips.sessionPath()) process.env.SETSU_FRESH_CLIPS = freshClips.sessionPath();
+    else delete process.env.SETSU_FRESH_CLIPS;
+  } catch (error) {
+    logger.warn(`[fresh-clips] startup swap failed: ${error.message}`);
+  }
 
   registerCliplibProtocol();
 
@@ -1693,6 +1703,33 @@ ipcMain.handle("reset-clip-cache", async (event, clipName) => {
     logger.error(`Error resetting cache for ${clipName}:`, error);
     return { removed: [], error: error.message };
   }
+});
+
+// window.__freshClips in preload.js
+ipcMain.handle("fresh-clips", async (event, op, opts = {}) => {
+  const fresh = require('./main/fresh-clips');
+  if (op === 'status') return fresh.status();
+  try {
+    const settings = await getSettings();
+    return await fresh.request(op, {
+      count: opts.count,
+      keep: opts.keep,
+      location: settings.clipLocation,
+      getClips: () => clipsModule.getClips(getSettings),
+    });
+  } catch (error) {
+    logger.error(`[fresh-clips] ${op} failed:`, error);
+    return { ok: false, error: error.message };
+  }
+});
+
+// dev runs under concurrently -k, electron quitting takes vite down with it, so dev restarts by hand
+ipcMain.handle("fresh-clips-relaunch", () => {
+  if (isDev) return { relaunched: false };
+  const launcher = path.join(path.dirname(process.execPath), LAUNCHER_EXE);
+  app.relaunch(require('fs').existsSync(launcher) ? { execPath: launcher, args: [] } : undefined);
+  app.quit();
+  return { relaunched: true };
 });
 
 ipcMain.handle("save-track-state", async (event, clipName, trackState) => {

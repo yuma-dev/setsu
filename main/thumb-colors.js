@@ -3,6 +3,7 @@
 // renderer measures it from images it already decoded, so main never decodes a thumbnail for it.
 // one small file next to the thumbnails, ~25 bytes a clip
 const path = require('path');
+const freshClips = require('./fresh-clips');
 const fs = require('fs').promises;
 const logger = require('../utils/logger');
 
@@ -65,7 +66,7 @@ function forget(clipName) {
 }
 
 function init({ ipcMain, cacheDir }) {
-  file = path.join(cacheDir, 'colors.json');
+  file = freshClips.redirect(path.join(cacheDir, 'colors.json'));
   ipcMain.handle('thumb-colors-get', () => load());
   ipcMain.on('thumb-colors-set', (_e, update) => void merge(update));
 }

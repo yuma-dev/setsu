@@ -3,6 +3,7 @@
 // to be probed about 7 times per launch forever (fast path, queue retries, analysis, open)
 const { app } = require('electron');
 const path = require('path');
+const freshClips = require('./fresh-clips');
 const fs = require('fs').promises;
 const logger = require('../utils/logger');
 const { redactPaths } = require('./telemetry/scrub');
@@ -15,7 +16,7 @@ let loading = null;
 let saveTimer = null;
 
 function filePath() {
-  return path.join(app.getPath('userData'), 'thumbnail-cache', FILE_NAME);
+  return freshClips.redirect(path.join(app.getPath('userData'), 'thumbnail-cache', FILE_NAME));
 }
 
 async function load() {
