@@ -508,3 +508,69 @@ impl VideoSamples {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // h264_nvenc high 1080p, same as h264.rs
+    const SPS: [u8; 36] = [
+        0x67, 0x64, 0x00, 0x2a, 0xac, 0x2c, 0xa5, 0x01, 0xe0, 0x08, 0x9f, 0x97, 0x01, 0x10, 0x00, 0x00, 0x3e,
+        0x80, 0x00, 0x1d, 0x4c, 0x0e, 0x00, 0x00, 0x03, 0x01, 0x6e, 0x36, 0x00, 0x00, 0x7a, 0x12, 0x0b, 0xbc,
+        0xb8, 0x28,
+    ];
+    const PPS: [u8; 5] = [0x68, 0xeb, 0x8f, 0x2c, 0x00];
+
+    #[test]
+    fn read_back_catches_a_bad_write() {
+        let mut header = vec![0, 0, 0, 1];
+        header.extend(SPS);
+        header.extend([0, 0, 0, 1]);
+        header.extend(PPS);
+        // slice payloads are never decoded here, only moved
+        let frames: Vec<Vec<u8>> = (0..6u8)
+            .map(|i| {
+                let mut f = vec![0, 0, 0, 1, if i == 0 { 0x65 } else { 0x41 }];
+                f.extend(std::iter::repeat(i + 1).take(200 + i as usize * 7));
+                f
+            })
+            .collect();
+        let v = ClipVideo {
+            codec: VideoCodec::H264,
+            header: &header,
+            frames: frames.iter().enumerate().map(|(i, f)| Frame { data: f, key: i == 0 }).collect(),
+            fps: 60.0,
+        };
+        let out = std::env::temp_dir().join(format!("clipdip-verify-{}.mp4", std::process::id()));
+        write_clip(&v, &[], false, &out, None).unwrap();
+
+        // the same tracks and plan write_clip used
+        let mut vs = VideoSamples::new(&v).unwrap();
+        let tracks = vec![mp4::Track {
+            codec: vs.codec.take().unwrap(),
+            timescale: 60000,
+            delta: 1000,
+            sizes: std::mem::take(&mut vs.sizes),
+            sync: Some(vec![1]),
+            name: None,
+            enabled: true,
+            alternate_group: 0,
+        }];
+        let plan = mp4::plan(&tracks, ENCODER_TAG);
+        let check = || verify(&out, &tracks, &plan, |_, i, buf| vs.write(&v, i, buf));
+        check().unwrap();
+
+        // last byte of the file is the last video sample
+        let mut bytes = std::fs::read(&out).unwrap();
+        *bytes.last_mut().unwrap() ^= 0xff;
+        std::fs::write(&out, &bytes).unwrap();
+        let e = check().unwrap_err();
+        assert!(e.is::<VerifyFailed>() && e.to_string().contains("bytes differ"), "{e:#}");
+
+        bytes.truncate(bytes.len() - 10);
+        std::fs::write(&out, &bytes).unwrap();
+        let e = check().unwrap_err();
+        assert!(e.is::<VerifyFailed>() && e.to_string().contains("bytes on disk"), "{e:#}");
+        let _ = std::fs::remove_file(&out);
+    }
+}

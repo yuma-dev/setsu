@@ -27,7 +27,15 @@ fn off_flag(id: &str) -> Option<&'static AtomicBool> {
     }
 }
 
+// tests point this at a temp dir, data_dir() goes through the known folder api and is the
+// running recorder's real folder
+#[cfg(test)]
+static TEST_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
 fn dir() -> Option<PathBuf> {
+    #[cfg(test)]
+    return TEST_DIR.get().cloned();
+    #[cfg(not(test))]
     clipdip_diagnostics::paths::data_dir().map(|d| d.join("experiments"))
 }
 
@@ -128,5 +136,50 @@ pub fn recover() {
         if let Some(id) = ALL.iter().find(|x| **x == id) {
             strike(id, "crash", &format!("process died during {}", stage.trim()));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // one test, the off flags are per process
+    #[test]
+    fn inflight_recover_and_strike() {
+        let d = std::env::temp_dir().join(format!("clipdip-exp-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        TEST_DIR.set(d.clone()).unwrap();
+        let mut cfg = Config::default();
+        cfg.experiments.native_media = true;
+        assert!(on(&cfg, NATIVE_MEDIA));
+        assert_eq!(active(&cfg), NATIVE_MEDIA);
+
+        let n = std::fs::read_dir(&d).map(|e| e.count()).unwrap_or(0);
+        {
+            let _g = Inflight::begin(NATIVE_MEDIA, "native mux");
+            assert_eq!(std::fs::read_dir(&d).unwrap().count(), n + 1);
+        }
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), n, "marker left after a clean drop");
+
+        // a marker the last process left behind
+        std::fs::write(d.join("native_media.7.inflight"), "native mux").unwrap();
+        std::fs::write(d.join("gone_experiment.1.inflight"), "x").unwrap();
+        recover();
+        assert!(!d.join("native_media.7.inflight").exists());
+        assert!(!d.join("gone_experiment.1.inflight").exists());
+        let first: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(d.join("native_media.strike")).unwrap()).unwrap();
+        assert_eq!(first["reason"], "crash");
+        assert_eq!(first["by"], "recorder");
+        assert!(first["detail"].as_str().unwrap().contains("native mux"));
+        assert!(!on(&cfg, NATIVE_MEDIA));
+        assert_eq!(active(&cfg), "");
+
+        // once per process, a later verify failure does not overwrite the crash
+        strike(NATIVE_MEDIA, "verify", "x");
+        let again: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(d.join("native_media.strike")).unwrap()).unwrap();
+        assert_eq!(again["reason"], "crash");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
