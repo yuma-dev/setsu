@@ -67,6 +67,8 @@ const state = {
   forced: null,
   data: fresh(),
   helperCrashes: 0,
+  /** __experiments.crash ran this session, devtools open in the packaged app too */
+  simulated: false,
   pollTimer: null,
   /** events from before attach(), a strike found at startup is the one that matters most */
   pending: [],
@@ -239,7 +241,8 @@ function helperExited(code, signal) {
   if (signal || n < 0xc0000000) return;
   state.helperCrashes += 1;
   if (state.helperCrashes >= HELPER_STRIKES) {
-    strike('native_media', 'crash', `setsu-media exited 0x${n.toString(16)} ${state.helperCrashes} times`);
+    const sim = state.simulated ? ', simulated from the console' : '';
+    strike('native_media', 'crash', `setsu-media exited 0x${n.toString(16)} ${state.helperCrashes} times${sim}`);
   }
 }
 
@@ -432,6 +435,11 @@ async function syncRecorder(clipdip) {
 
 /** dev only: the real crash paths, see preload's __experiments */
 function simulateCrash(id, where) {
+  // main.js aborts the helper itself, this only marks the strike detail
+  if (where === 'helper') {
+    state.simulated = true;
+    return { ok: true };
+  }
   if (where === 'recorder') {
     if (!state.recorderDir) return { ok: false, error: 'no recorder dir' };
     fs.mkdirSync(state.recorderDir, { recursive: true });

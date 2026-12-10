@@ -1769,6 +1769,7 @@ ipcMain.handle('experiments-crash', async (event, id, where) => {
   const experiments = require('./main/experiments');
   if (where === 'helper') {
     if (!experiments.isOn(id)) return { ok: false, error: `${id} is not on this session` };
+    experiments.simulateCrash(id, 'helper');
     await require('./main/media-helper').crash();
     return { ok: true, crashes: 'one helper abort, two strike it' };
   }
