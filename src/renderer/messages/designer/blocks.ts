@@ -3,7 +3,7 @@
 // one, a version block or expandable inside an expandable) opens in the plain text editor instead
 import { parseAttrs } from "../parse";
 
-export type ButtonKind = "update" | "link" | "settings" | "library";
+export type ButtonKind = "update" | "link" | "settings" | "library" | "playtime";
 
 export interface DButton {
   label: string;
@@ -29,6 +29,7 @@ function button(label: string, attrs: Record<string, string>): DButton {
   if (attrs.href) return { label, kind: "link", href: attrs.href };
   const [route, section] = (attrs.to ?? "").split("/");
   if (route === "library") return { label, kind: "library" };
+  if (route === "playtime") return { label, kind: "playtime" };
   return { label, kind: "settings", section: section || "general" };
 }
 
@@ -116,6 +117,7 @@ function buttonLine(b: DButton): string {
   if (b.kind === "update") return `::button[${label}]{action=update}`;
   if (b.kind === "link") return `::button[${label}]{href=${b.href ?? ""}}`;
   if (b.kind === "library") return `::button[${label}]{to=library}`;
+  if (b.kind === "playtime") return `::button[${label}]{to=playtime}`;
   return `::button[${label}]{to=settings/${b.section ?? "general"}}`;
 }
 

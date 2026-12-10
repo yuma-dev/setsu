@@ -2,7 +2,7 @@
 // https only. directives on top of markdown:
 //   :hover[text]{src=media/x.gif}       text that previews an image, gif or video on hover
 //   :::if{below=3.9.1} ... :::else ... :::   blocks by installed version (below, atMost, is, atLeast, above, range)
-//   ::button[Update now]{action=update}  also href=https://... and to=settings/audio or to=library
+//   ::button[Update now]{action=update}  also href=https://... and to=settings/audio, to=library or to=playtime
 //   ::image{src=media/x.png}  ::video{src=media/x.mp4 loop}
 //   :::details[one line everyone reads] ... :::   the rest opens on click, any blocks inside
 //   {{version}}                          the installed version

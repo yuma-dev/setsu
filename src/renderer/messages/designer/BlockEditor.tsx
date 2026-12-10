@@ -19,6 +19,7 @@ const BUTTON_KINDS: { v: ButtonKind; label: string }[] = [
   { v: "link", label: "Opens a website" },
   { v: "settings", label: "Opens a settings page" },
   { v: "library", label: "Goes to the library" },
+  { v: "playtime", label: "Opens Playtime" },
 ];
 
 const SECTIONS = ALL_SECTIONS.filter((s) => !s.id.startsWith("dev-"));
