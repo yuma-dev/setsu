@@ -62,7 +62,7 @@ const state = {
   telemetry: null,
   /** @type {(channel: string, payload: unknown) => void} */
   notify: () => {},
-  /** on this session, fixed at init */
+  /** on this session. set at init, a strike or a remote switch off only ever removes from it */
   session: new Set(),
   forced: null,
   data: fresh(),
@@ -275,7 +275,9 @@ function init({ userDataDir, appVersion, recorderDataDir, logger } = {}) {
     if (!state.data.on[e.id]) continue;
     const kill = killedBy(e.id);
     if (kill) {
-      if (!state.data.notices.some((n) => n.id === e.id && n.kind === 'remote' && n.at === kill.at)) {
+      // once per switch, not on every launch it stays in place
+      if (history(e.id).remoteNotified !== kill.at) {
+        history(e.id).remoteNotified = kill.at;
         state.data.notices.push({ id: e.id, kind: 'remote', reason: kill.reason || '', at: kill.at || '' });
       }
       continue;
@@ -392,6 +394,7 @@ function setRemote(block) {
       writeStrike(id, { id, reason: 'remote', detail: k.reason, at: k.at, by: 'remote', version: state.appVersion });
     }
     state.session.delete(id);
+    history(id).remoteNotified = k.at;
     state.data.notices.push({ id, kind: 'remote', reason: k.reason, at: k.at });
     state.logger.warn(`[experiments] ${id} switched off remotely: ${k.reason}`);
     report('experiment_remote_off', (t) => ({

@@ -1488,7 +1488,7 @@ app.whenReady().then(async () => {
       logger,
     });
     require('./main/media-helper').configure({
-      enabled: experiments.isOn('native_media'),
+      isOn: () => experiments.isOn('native_media'),
       onExit: (code, signal) => experiments.helperExited(code, signal),
     });
   } catch (error) {

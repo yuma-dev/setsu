@@ -1106,7 +1106,7 @@ mod tests {
     }
 }
 
-/// written by ClipLib's Settings, Experimental (src/shared/experiments.js), every one off by
+/// written by ClipLib's Settings, Experimental (main/experiments.js), every one off by
 /// default. a strike file can still turn one off, see [`crate::experiments`]
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
