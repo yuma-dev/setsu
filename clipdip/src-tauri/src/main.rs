@@ -5,6 +5,7 @@ mod live_presence;
 mod game_watch;
 mod machine_profile;
 mod metadata;
+mod playtime;
 mod shutdown_watch;
 
 use std::path::PathBuf;
@@ -3845,6 +3846,8 @@ fn main() {
     // its threads start in setup, a --reload invocation that only forwards its argv runs none
     let gamedb = clipdip_gamedb::GameDb::open();
     let game_session: game_watch::SessionSlot = Arc::new(Mutex::new(None));
+    let playtime = playtime::Playtime::new(config_path.clone());
+    let playtime_exit = playtime.clone();
     let game_presence = game_presence::GamePresence::new(
         Arc::new(clipdip_discord::spawn_presence()),
         config_path.clone(),
@@ -4070,7 +4073,8 @@ fn main() {
             gamedb.spawn_refresher();
             // the presence pipe opens now, ahead of any game, see PresenceHandle::warm
             game_presence.warm();
-            game_watch::spawn(gamedb.clone(), game_session.clone(), {
+            playtime.spawn_ticker();
+            game_watch::spawn(gamedb.clone(), game_session.clone(), playtime.clone(), {
                 let game_presence = game_presence.clone();
                 move |session| game_presence.on_session(session)
             });
@@ -4121,7 +4125,7 @@ fn main() {
         ])
         .build(tauri::generate_context!())
         .expect("error building clipdip")
-        .run(|_app, event| {
+        .run(move |_app, event| {
             // tray-resident background process: destroying the overlay or closing
             // settings would drop the last webview and exit Tauri, so keep the process alive.
             match &event {
@@ -4136,6 +4140,7 @@ fn main() {
                     // clean shutdown beacon (tray quit, --quit, control-flag exit all
                     // funnel here); no-op if an earlier path already reported a more specific reason.
                     clipdip_diagnostics::session_end("quit");
+                    playtime_exit.shutdown();
                     // drop the control file so clients don't try to reach a dead server
                     if let Some(p) = control_file_path() {
                         let _ = std::fs::remove_file(p);

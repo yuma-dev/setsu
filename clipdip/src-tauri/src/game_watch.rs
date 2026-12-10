@@ -25,6 +25,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::metadata::{exe_path_for_pid, window_title};
+use crate::playtime::Playtime;
 
 /// unix ms between 1601-01-01 (FILETIME epoch) and 1970-01-01
 const FILETIME_UNIX_OFFSET_MS: i64 = 11_644_473_600_000;
@@ -63,7 +64,7 @@ unsafe extern "system" fn on_foreground(
 
 /// Starts the watcher thread. `on_change` runs on that thread whenever the
 /// session starts, switches or ends.
-pub fn spawn<F>(db: Arc<GameDb>, slot: SessionSlot, on_change: F)
+pub fn spawn<F>(db: Arc<GameDb>, slot: SessionSlot, playtime: Arc<Playtime>, on_change: F)
 where
     F: Fn(Option<&GameSession>) + Send + 'static,
 {
@@ -73,6 +74,7 @@ where
             let mut w = Watcher {
                 db,
                 slot,
+                playtime,
                 on_change: Box::new(on_change),
                 proc: None,
                 away_since: None,
@@ -91,6 +93,7 @@ struct Proc {
 struct Watcher {
     db: Arc<GameDb>,
     slot: SessionSlot,
+    playtime: Arc<Playtime>,
     on_change: Box<dyn Fn(Option<&GameSession>) + Send>,
     proc: Option<Proc>,
     /// when focus left the session's process, None while it's in front
@@ -210,6 +213,7 @@ impl Watcher {
         let path = exe_path_for_pid(pid);
         if current.is_some() && self.away_since.is_none() {
             self.away_since = Some(Instant::now());
+            self.playtime.focus(true);
             let exe = path.as_ref().and_then(|p| p.file_name()).map(|f| f.to_string_lossy().to_string());
             debug!(exe = exe.as_deref().unwrap_or("?"), pid, "gamewatch: focus left the game");
         }
@@ -229,6 +233,7 @@ impl Watcher {
     fn back(&mut self) {
         if let Some(t) = self.away_since.take() {
             debug!(away_secs = t.elapsed().as_secs(), "gamewatch: focus back on the game");
+            self.playtime.focus(false);
         }
     }
 
@@ -257,6 +262,7 @@ impl Watcher {
             "gamewatch: session start"
         );
         *self.slot.lock().unwrap() = Some(session.clone());
+        self.playtime.game_started(&session);
         (self.on_change)(Some(&session));
     }
 
@@ -266,6 +272,7 @@ impl Watcher {
         let ended = self.slot.lock().unwrap().take();
         if let Some(s) = ended {
             info!(game = %s.game.name, why, "gamewatch: session end");
+            self.playtime.game_ended();
             (self.on_change)(None);
         }
     }

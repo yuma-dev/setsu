@@ -7,6 +7,7 @@ import LoudnessSection from "../settings/sections/LoudnessSection";
 import AnalysisSection from "../settings/sections/AnalysisSection";
 import ExportSection from "../settings/sections/ExportSection";
 import StorageSection from "../settings/sections/StorageSection";
+import PlaytimeSection from "../settings/sections/playtime/PlaytimeSection";
 import ShortcutsSection from "../settings/sections/ShortcutsSection";
 import AboutSection from "../settings/sections/AboutSection";
 import WhatsNewSection from "../settings/sections/WhatsNewSection";
@@ -148,6 +149,7 @@ export default function SettingsView({ lib, filter }: SettingsViewProps) {
     ),
     export: () => <ExportSection />,
     storage: () => <StorageSection lib={lib} />,
+    playtime: () => <PlaytimeSection lib={lib} />,
     shortcuts: () => <ShortcutsSection />,
     cliplib: () => <CliplibSection />,
     whatsnew: () => <WhatsNewSection />,

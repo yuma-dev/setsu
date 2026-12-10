@@ -175,6 +175,11 @@ const api = {
   setClipGame: invoke("set-clip-game"),
   runGameBackfill: invoke("run-game-backfill"),
 
+  // playtime log clipdip keeps, local only
+  getPlaytime: invoke("get-playtime"),
+  deletePlaytime: invoke("delete-playtime"),
+  playtimeIconHues: invoke("playtime-icon-hues"),
+
   // year recap
   getRecap: invoke("get-recap"),
   recapEligible: invoke("recap-eligible"),
