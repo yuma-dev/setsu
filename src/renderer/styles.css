@@ -7557,6 +7557,15 @@ body.marquee-active .clip-item {
   background: rgba(255, 255, 255, 0.05);
   border-color: rgba(255, 255, 255, 0.18);
 }
+.dz input::placeholder,
+.dz textarea::placeholder {
+  color: var(--color-text-muted);
+  opacity: 0.6;
+}
+.dz-title-icon {
+  align-self: center;
+  margin-right: 8px;
+}
 .dz select option {
   background: #16171a;
 }
