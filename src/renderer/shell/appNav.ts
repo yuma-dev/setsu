@@ -13,6 +13,7 @@ export interface AppNav {
   openSettings(section?: string): void;
   /** the library, filtered to one game like a rail game row click */
   openGame(gameId: string): void;
+  openPlaytime(): void;
 }
 
 const noop = () => {};
@@ -23,6 +24,7 @@ export const AppNavContext = createContext<AppNav>({
   openLibrary: noop,
   openSettings: noop,
   openGame: noop,
+  openPlaytime: noop,
 });
 
 export function useAppNav(): AppNav {

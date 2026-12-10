@@ -1,5 +1,7 @@
 import { useMemo } from "react";
 import { gameIconSrc, getGameOfClip, markArtDead, useGamesVersion, useLibraryGames } from "../library/games";
+import { usePlaytime, weeklyPlay } from "../playtime/store";
+import { useSettings } from "../settings/SettingsContext";
 import type { UseLibraryFilter } from "../library/useLibraryFilter";
 import type { LocalClip } from "../library/types";
 
@@ -10,6 +12,14 @@ interface Activity {
   newest: number;
   /** clips per week, oldest first, the last bar is this week */
   weeks: number[];
+}
+
+/** playtime behind the clip bars, both in clips: play is scaled by the library's clips per hour */
+interface Ghost {
+  /** per week, null before playtime history starts */
+  bars: (number | null)[];
+  minutes: number;
+  last: number;
 }
 
 function age(ms: number): string {
@@ -56,6 +66,46 @@ export default function RailGames({ filter, clips }: { filter: UseLibraryFilter;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clips, version]);
 
+  // the rail is up from boot, the first read waits for the library to settle
+  const { data } = usePlaytime(5 * 60_000, 8000);
+  const { settings } = useSettings();
+  const hidden = settings.playtimeHidden as string[] | undefined;
+  const ghosts = useMemo(() => {
+    const out = new Map<string, Ghost>();
+    if (!data || !data.games.length) return out;
+    const now = Date.now();
+    const skip = new Set(hidden ?? []);
+    const play = weeklyPlay(data, now, WEEKS);
+    const since = data.gamesSince ?? Math.min(...data.games.map((g) => g.s));
+    const tracked = Array.from({ length: WEEKS }, (_, i) => now - (WEEKS - 1 - i) * WEEK > since);
+    let hours = 0;
+    let clipsIn = 0;
+    for (const [id, mins] of play) {
+      if (skip.has(id)) continue;
+      const a = activity.get(id);
+      mins.forEach((v, i) => {
+        if (!tracked[i]) return;
+        hours += v / 60;
+        if (v > 0) clipsIn += a?.weeks[i] ?? 0;
+      });
+    }
+    const rate = hours > 0 && clipsIn > 0 ? clipsIn / hours : 0;
+    const last = new Map<string, number>();
+    for (const g of data.games) last.set(g.id, Math.max(last.get(g.id) ?? 0, g.e));
+    for (const [id, mins] of play) {
+      if (skip.has(id)) continue;
+      // no clips anywhere to set a rate: play gets the row's clip peak, or 4 bars worth
+      const peakClips = Math.max(1, ...(activity.get(id)?.weeks ?? [1]));
+      const peakMin = Math.max(1, ...mins);
+      out.set(id, {
+        bars: mins.map((v, i) => (tracked[i] ? (rate ? (v / 60) * rate : (v / peakMin) * peakClips) : null)),
+        minutes: mins.reduce((x, y) => x + y, 0),
+        last: last.get(id) ?? 0,
+      });
+    }
+    return out;
+  }, [data, activity, hidden]);
+
   if (games.length === 0) return null;
   const now = Date.now();
 
@@ -72,8 +122,11 @@ export default function RailGames({ filter, clips }: { filter: UseLibraryFilter;
             const src = gameIconSrc(g);
             const isActive = filter.game === g.id;
             const a = activity.get(g.id);
-            const peak = a ? Math.max(1, ...a.weeks) : 1;
-            const tip = a?.newest ? `${g.name}, last clip ${ago(now - a.newest)}` : g.name;
+            const gh = ghosts.get(g.id);
+            const peak = Math.max(1, ...(a?.weeks ?? []), ...(gh?.bars.map((b) => b ?? 0) ?? []));
+            const bar = (v: number) => `${Math.max(2, Math.round((v / peak) * 11))}px`;
+            const played = gh && gh.minutes >= 1 ? `, ${Math.round(gh.minutes / 6) / 10}h played in ${WEEKS} weeks` : "";
+            const tip = a?.newest ? `${g.name}, last clip ${ago(now - a.newest)}${played}` : `${g.name}${played}`;
             return (
               <button
                 key={g.id}
@@ -94,11 +147,19 @@ export default function RailGames({ filter, clips }: { filter: UseLibraryFilter;
                     {age(now - a.newest)}
                   </span>
                 ) : null}
-                {a && a.weeks.some(Boolean) ? (
+                {(a && a.weeks.some(Boolean)) || gh?.minutes ? (
                   <span className="rail-game-strip r-label" aria-hidden="true">
-                    {a.weeks.map((n, i) => (
-                      <i key={i} className={n ? undefined : "none"} style={n ? { height: `${Math.max(3, Math.round((n / peak) * 11))}px` } : undefined} />
-                    ))}
+                    {Array.from({ length: WEEKS }, (_, i) => {
+                      const n = a?.weeks[i] ?? 0;
+                      const p = gh?.bars[i] ?? 0;
+                      return (
+                        <span key={i}>
+                          {p > 0 ? <b style={{ height: bar(p) }} /> : null}
+                          {n ? <i style={{ height: bar(n) }} /> : null}
+                          {p > 0 ? <u style={{ bottom: `calc(${bar(p)} - 1.5px)` }} /> : null}
+                        </span>
+                      );
+                    })}
                   </span>
                 ) : null}
                 <span className="rail-collection-count r-label">{g.count}</span>

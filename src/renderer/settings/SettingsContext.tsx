@@ -59,7 +59,7 @@ export interface AppSettings {
   keybindings?: Record<string, string>;
   /** library card column min-width in px (shell/GridZoom.tsx); absent until first changed */
   gridCardSize?: number;
-  /** game ids Settings, Playtime leaves out */
+  /** game ids the Playtime page leaves out */
   playtimeHidden?: string[];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   [key: string]: any;

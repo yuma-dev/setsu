@@ -537,9 +537,26 @@ export interface PlaytimeGameSpan extends PlaytimeSpan {
   live?: boolean;
 }
 
+export interface PlaytimePerson {
+  /** discord user id */
+  id: string;
+  name: string;
+  avatar: string | null;
+}
+
+/** a stretch of a voice call with one roster, the user included */
+export interface PlaytimeCallSpan extends PlaytimeSpan {
+  ch: string;
+  name: string | null;
+  who: PlaytimePerson[];
+  live?: boolean;
+}
+
 export interface PlaytimeData {
   pc: PlaytimeSpan[];
   games: PlaytimeGameSpan[];
+  /** empty before the recorder logged calls; older play only has clip participants to go on */
+  calls: PlaytimeCallSpan[];
   /** unix ms where game history starts; pc time imported from the windows event log can go further back */
   gamesSince: number | null;
 }

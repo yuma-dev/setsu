@@ -1,6 +1,6 @@
 //! Local playtime log for ClipLib's Playtime page: when the recorder was up (close enough to "PC
-//! on", it autostarts) and which game was in front, one json line per finished span, monthly files
-//! in %LOCALAPPDATA%\clipdip\data\playtime. Never uploaded.
+//! on", it autostarts), which game was in front and who was in the Discord call, one json line per
+//! finished span, monthly files in %LOCALAPPDATA%\clipdip\data\playtime. Never uploaded.
 //!
 //! The open spans live in memory and in open.json (rewritten every tick), so a crash or a hard
 //! power off loses at most a minute: the next start writes them out ending at their last tick.
@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
+use clipdip_discord::CallRoster;
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
@@ -47,12 +48,35 @@ struct GameSpan {
     away_since: Option<i64>,
 }
 
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct Person {
+    id: String,
+    name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    avatar: Option<String>,
+}
+
+/// one stretch of a voice call with the same people in it, yourself included
+#[derive(Clone, Serialize, Deserialize)]
+struct CallSpan {
+    ch: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    guild: Option<String>,
+    who: Vec<Person>,
+    s: i64,
+    last: i64,
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct Checkpoint {
     #[serde(default)]
     pc: Option<PcSpan>,
     #[serde(default)]
     game: Option<GameSpan>,
+    #[serde(default)]
+    call: Option<CallSpan>,
 }
 
 struct State {
@@ -87,6 +111,16 @@ enum Line<'a> {
         e: i64,
         away: i64,
     },
+    Call {
+        ch: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        name: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        guild: Option<&'a str>,
+        who: &'a [Person],
+        s: i64,
+        e: i64,
+    },
 }
 
 impl Playtime {
@@ -119,6 +153,10 @@ impl Playtime {
             let end = g.last;
             self.close_game(&mut st, g, end);
         }
+        if let Some(c) = cp.call {
+            let end = c.last;
+            self.close_call(c, end);
+        }
         if let Some(p) = cp.pc {
             self.append(Line::Pc { s: p.s, e: p.last });
         }
@@ -127,16 +165,20 @@ impl Playtime {
 
     /// Only the primary instance calls this; a --reload launch that forwards its argv must not
     /// touch the running instance's checkpoint.
-    pub fn spawn_ticker(self: &Arc<Self>) {
+    /// `roster` is the call the user is in right now, read once a tick
+    pub fn spawn_ticker<F>(self: &Arc<Self>, roster: F)
+    where
+        F: Fn() -> Option<CallRoster> + Send + 'static,
+    {
         self.recover();
         let me = Arc::clone(self);
         let _ = std::thread::Builder::new().name("clipdip-playtime".into()).spawn(move || loop {
-            me.tick();
+            me.tick(roster());
             std::thread::sleep(TICK);
         });
     }
 
-    fn tick(&self) {
+    fn tick(&self, roster: Option<CallRoster>) {
         let now = now_ms();
         let mut st = self.state.lock().unwrap();
         self.reload_enabled(&mut st, now);
@@ -159,6 +201,9 @@ impl Playtime {
                 self.close_game(&mut st, g, last);
                 st.open.game = Some(reopened);
             }
+            if let Some(c) = st.open.call.take() {
+                self.close_call(c, last);
+            }
         }
         match st.open.pc.as_mut() {
             Some(p) => p.last = now,
@@ -167,7 +212,63 @@ impl Playtime {
         if let Some(g) = st.open.game.as_mut() {
             g.last = now;
         }
+        self.track_call(&mut st, roster, now);
         self.save_checkpoint(&st);
+    }
+
+    /// a new span whenever the channel or the people in it change, so each line has one roster.
+    /// alone in a channel isn't playing with anyone, that isn't kept
+    fn track_call(&self, st: &mut State, roster: Option<CallRoster>, now: i64) {
+        let next = roster.and_then(|r| {
+            let mut who: Vec<Person> = r
+                .participants
+                .iter()
+                .filter(|p| !p.bot)
+                .map(|p| Person {
+                    id: p.id.clone(),
+                    name: p.display_name().to_string(),
+                    avatar: p.avatar_url.clone(),
+                })
+                .collect();
+            who.sort_by(|a, b| a.id.cmp(&b.id));
+            (who.len() >= 2).then_some((r.channel_id, r.channel_name, r.guild_id, who))
+        });
+        let same = match (&st.open.call, &next) {
+            (Some(c), Some((ch, _, _, who))) => {
+                c.ch == *ch && c.who.len() == who.len() && c.who.iter().zip(who).all(|(a, b)| a.id == b.id)
+            }
+            _ => false,
+        };
+        if same {
+            let c = st.open.call.as_mut().unwrap();
+            c.last = now;
+            if let Some((_, name, _, who)) = next {
+                // a rename or new avatar mid call, newest wins
+                c.name = name;
+                c.who = who;
+            }
+            return;
+        }
+        if let Some(c) = st.open.call.take() {
+            self.close_call(c, now);
+        }
+        if let Some((ch, name, guild, who)) = next {
+            st.open.call = Some(CallSpan { ch, name, guild, who, s: now, last: now });
+        }
+    }
+
+    fn close_call(&self, c: CallSpan, end: i64) {
+        if end - c.s < 30_000 {
+            return;
+        }
+        self.append(Line::Call {
+            ch: &c.ch,
+            name: c.name.as_deref(),
+            guild: c.guild.as_deref(),
+            who: &c.who,
+            s: c.s,
+            e: end,
+        });
     }
 
     /// config.toml is re-read only when its mtime moved, ClipLib's toggle writes it
@@ -255,6 +356,10 @@ impl Playtime {
         if let Some(g) = st.open.game.take() {
             self.close_game(st, g, now);
         }
+        if let Some(c) = st.open.call.take() {
+            let end = now.max(c.last);
+            self.close_call(c, end);
+        }
         if let Some(p) = st.open.pc.take() {
             self.append(Line::Pc { s: p.s, e: now.max(p.last) });
         }
@@ -289,7 +394,7 @@ impl Playtime {
         let Some(dir) = &self.dir else { return };
         let cleared = cleared_at(dir);
         let (s, e) = match &mut line {
-            Line::Pc { s, e } | Line::Game { s, e, .. } => {
+            Line::Pc { s, e } | Line::Game { s, e, .. } | Line::Call { s, e, .. } => {
                 *s = (*s).max(cleared);
                 (*s, *e)
             }

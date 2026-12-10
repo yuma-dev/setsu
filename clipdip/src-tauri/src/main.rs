@@ -4073,7 +4073,10 @@ fn main() {
             gamedb.spawn_refresher();
             // the presence pipe opens now, ahead of any game, see PresenceHandle::warm
             game_presence.warm();
-            playtime.spawn_ticker();
+            playtime.spawn_ticker({
+                let discord = discord.clone();
+                move || discord.roster()
+            });
             game_watch::spawn(gamedb.clone(), game_session.clone(), playtime.clone(), {
                 let game_presence = game_presence.clone();
                 move |session| game_presence.on_session(session)

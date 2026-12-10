@@ -14,6 +14,7 @@ import RecapPill from "./RecapPill";
 import AnalysisPill from "./AnalysisPill";
 import { useUnreadCount } from "../messages/useUnread";
 import FeedRailFilters from "../feed/FeedRailFilters";
+import PlaytimeRail from "../playtime/PlaytimeRail";
 import type { UseLibraryFilter } from "../library/useLibraryFilter";
 import type { Collection } from "../library/filter";
 import type { LocalClip } from "../library/types";
@@ -55,9 +56,9 @@ function Sidebar({
 }: SidebarProps) {
   const toast = useToast();
   const unread = useUnreadCount();
-  // feed requires a ClipLib login, the nav item locks while logged out
+  // feed needs a Setsu login, logged out it isn't in the nav at all
   const { connected, verifying } = useProfile();
-  const feedLocked = !connected && !verifying;
+  const feedHidden = !connected && !verifying;
 
   const counts = useMemo(() => {
     const now = Date.now();
@@ -129,8 +130,8 @@ function Sidebar({
 
           <nav className="rail-nav">
             {routes.map(({ id, label, icon: Icon, disabled }) => {
-              const locked = disabled || (id === "feed" && feedLocked);
-              const tip = disabled ? `${label} (soon)` : locked ? `${label} (sign in)` : label;
+              if (id === "feed" && feedHidden) return null;
+              const tip = disabled ? `${label} (soon)` : label;
               const active = activeRoute === id;
               return (
                 <button
@@ -138,10 +139,9 @@ function Sidebar({
                   type="button"
                   data-rail-tip={tip}
                   data-nav={id}
-                  className={`rail-item${active ? " active" : ""}${locked ? " soon" : ""}`}
+                  className={`rail-item${active ? " active" : ""}${disabled ? " soon" : ""}`}
                   onClick={() => {
                     if (disabled) toast.show(`${label} is coming soon`);
-                    else if (locked) toast.show("Connect to Setsu to browse the feed");
                     else onNavigate(id);
                   }}
                 >
@@ -163,6 +163,8 @@ function Sidebar({
           {route === "feed" ? (
             /* feed route: contextual filters replace the library sections */
             <FeedRailFilters />
+          ) : route === "playtime" ? (
+            <PlaytimeRail />
           ) : (
             <>
               {/* collections stay pinned; only the tag list below scrolls */}

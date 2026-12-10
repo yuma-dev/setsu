@@ -27,7 +27,12 @@ async function clearedAt() {
   }
 }
 
-async function readLines(file, cleared, pc, games) {
+const people = (who) =>
+  Array.isArray(who)
+    ? who.filter((p) => p && typeof p.id === 'string').map((p) => ({ id: p.id, name: String(p.name || p.id), avatar: p.avatar || null }))
+    : [];
+
+async function readLines(file, cleared, pc, games, calls) {
   let raw = '';
   try {
     raw = await fs.readFile(file, 'utf8');
@@ -51,6 +56,8 @@ async function readLines(file, cleared, pc, games) {
     if (r.t === 'pc') pc.push({ s, e: r.e });
     else if (r.t === 'game' && typeof r.id === 'string') {
       games.push({ id: r.id, name: String(r.name || r.id), icon: r.icon || null, s, e: r.e, away: Number(r.away) || 0 });
+    } else if (r.t === 'call' && typeof r.ch === 'string') {
+      calls.push({ ch: r.ch, name: r.name || null, s, e: r.e, who: people(r.who) });
     }
   }
   return first;
@@ -58,21 +65,23 @@ async function readLines(file, cleared, pc, games) {
 
 /**
  * every span on record, oldest first; times are unix ms. gamesSince is where game history starts,
- * pc history can reach further back through the import
- * @returns {Promise<{pc: {s:number,e:number}[], games: {id:string,name:string,icon:string|null,s:number,e:number,away:number,live?:boolean}[], gamesSince: number|null}>}
+ * pc history can reach further back through the import. calls are voice call stretches with one
+ * roster each, the user included, logged from recorder versions that know about them
+ * @returns {Promise<{pc: {s:number,e:number}[], games: {id:string,name:string,icon:string|null,s:number,e:number,away:number,live?:boolean}[], calls: {ch:string,name:string|null,s:number,e:number,who:{id:string,name:string,avatar:string|null}[]}[], gamesSince: number|null}>}
  */
 async function getPlaytime() {
   const pc = [];
   const games = [];
+  const calls = [];
   const cleared = await clearedAt();
   let files = [];
   try {
     files = (await fs.readdir(dir())).filter((f) => /^\d{4}-\d{2}\.jsonl$/.test(f)).sort();
   } catch {
-    return { pc, games, gamesSince: null };
+    return { pc, games, calls, gamesSince: null };
   }
   let first = Infinity;
-  for (const f of files) first = Math.min(first, await readLines(path.join(dir(), f), cleared, pc, games));
+  for (const f of files) first = Math.min(first, await readLines(path.join(dir(), f), cleared, pc, games, calls));
   try {
     const open = JSON.parse(await fs.readFile(path.join(dir(), 'open.json'), 'utf8'));
     const now = Date.now();
@@ -85,16 +94,21 @@ async function getPlaytime() {
       const away = (Number(g.away) || 0) + (g.away_since ? Math.max(0, e - g.away_since) : 0);
       games.push({ id: g.id, name: String(g.name || g.id), icon: g.icon || null, s: Math.max(g.s, cleared), e, away, live: !!alive });
     }
+    const c = open.call;
+    if (c && typeof c.ch === 'string' && c.last > cleared) {
+      calls.push({ ch: c.ch, name: c.name || null, s: Math.max(c.s, cleared), e: alive ? now : c.last, who: people(c.who), live: !!alive });
+    }
   } catch {
     // no open.json: nothing running, or tracking is off
   }
   const mark = await importOnce(Number.isFinite(first) ? first : null);
-  await readLines(path.join(dir(), IMPORTED), cleared, pc, games);
+  await readLines(path.join(dir(), IMPORTED), cleared, pc, games, calls);
   pc.sort((a, b) => a.s - b.s);
   games.sort((a, b) => a.s - b.s);
+  calls.sort((a, b) => a.s - b.s);
   let gamesSince = mark?.games_since ?? (Number.isFinite(first) ? first : null);
   if (gamesSince != null) gamesSince = Math.max(gamesSince, cleared);
-  return { pc, games: await withFreshIcons(games, 'icon'), gamesSince };
+  return { pc, games: await withFreshIcons(games, 'icon'), calls, gamesSince };
 }
 
 // one time import of what was on this PC before clipdip kept a playtime log: pc on time from the

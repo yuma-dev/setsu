@@ -1,7 +1,7 @@
-import { Library, Rss, Settings, type LucideIcon } from "lucide-react";
+import { Clock, Library, Rss, Settings, type LucideIcon } from "lucide-react";
 
 // state-driven routing, no react-router in the core shell
-export type Route = "library" | "feed" | "settings";
+export type Route = "library" | "feed" | "playtime" | "settings";
 
 export interface RouteDef {
   id: Route;
@@ -14,5 +14,6 @@ export interface RouteDef {
 export const routes: RouteDef[] = [
   { id: "library", label: "Library", icon: Library },
   { id: "feed", label: "Feed", icon: Rss },
+  { id: "playtime", label: "Playtime", icon: Clock },
   { id: "settings", label: "Settings", icon: Settings },
 ];
