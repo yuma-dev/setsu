@@ -494,7 +494,7 @@ dependencies = [
 
 [[package]]
 name = "clipdip"
-version = "3.9.0"
+version = "3.10.0"
 dependencies = [
  "anyhow",
  "clipdip-audio",
@@ -531,7 +531,7 @@ dependencies = [
 
 [[package]]
 name = "clipdip-audio"
-version = "3.9.0"
+version = "3.10.0"
 dependencies = [
  "anyhow",
  "clipdip-diagnostics",
@@ -548,7 +548,7 @@ dependencies = [
 
 [[package]]
 name = "clipdip-capture"
-version = "3.9.0"
+version = "3.10.0"
 dependencies = [
  "anyhow",
  "clipdip-diagnostics",
@@ -563,7 +563,7 @@ dependencies = [
 
 [[package]]
 name = "clipdip-core"
-version = "3.9.0"
+version = "3.10.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -590,7 +590,7 @@ dependencies = [
 
 [[package]]
 name = "clipdip-diagnostics"
-version = "3.9.0"
+version = "3.10.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -610,7 +610,7 @@ dependencies = [
 
 [[package]]
 name = "clipdip-discord"
-version = "3.9.0"
+version = "3.10.0"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
@@ -624,7 +624,7 @@ dependencies = [
 
 [[package]]
 name = "clipdip-encoder"
-version = "3.9.0"
+version = "3.10.0"
 dependencies = [
  "anyhow",
  "clipdip-profile",
@@ -639,7 +639,7 @@ dependencies = [
 
 [[package]]
 name = "clipdip-gamedb"
-version = "3.9.0"
+version = "3.10.0"
 dependencies = [
  "anyhow",
  "directories",
@@ -652,7 +652,7 @@ dependencies = [
 
 [[package]]
 name = "clipdip-hotkey"
-version = "3.9.0"
+version = "3.10.0"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
@@ -664,7 +664,7 @@ dependencies = [
 
 [[package]]
 name = "clipdip-live"
-version = "3.9.0"
+version = "3.10.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -681,7 +681,7 @@ dependencies = [
 
 [[package]]
 name = "clipdip-media"
-version = "3.9.0"
+version = "3.10.0"
 dependencies = [
  "anyhow",
  "symphonia-codec-aac",
@@ -693,7 +693,7 @@ dependencies = [
 
 [[package]]
 name = "clipdip-muxer"
-version = "3.9.0"
+version = "3.10.0"
 dependencies = [
  "anyhow",
  "clipdip-diagnostics",
@@ -707,7 +707,7 @@ dependencies = [
 
 [[package]]
 name = "clipdip-profile"
-version = "3.9.0"
+version = "3.10.0"
 dependencies = [
  "parking_lot",
  "tracing",
@@ -716,7 +716,7 @@ dependencies = [
 
 [[package]]
 name = "clipdip-ringbuf"
-version = "3.9.0"
+version = "3.10.0"
 dependencies = [
  "parking_lot",
  "tracing",
@@ -724,7 +724,7 @@ dependencies = [
 
 [[package]]
 name = "cliplib-launcher"
-version = "3.9.0"
+version = "3.10.0"
 dependencies = [
  "miniz_oxide",
  "windows 0.58.0",
