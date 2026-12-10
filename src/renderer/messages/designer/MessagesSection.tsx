@@ -9,6 +9,7 @@ import {
   Eraser,
   Eye,
   EyeOff,
+  FlaskConical,
   GitBranch,
   ImagePlus,
   Italic,
@@ -39,7 +40,9 @@ import {
   type Feed,
   type Level,
   type Note,
+  type RemoteExperiment,
 } from "../feed";
+import { useExperiments } from "../../experiments/store";
 import { useAppVersion } from "../useUnread";
 import BlockEditor, { newBlock, pickMedia } from "./BlockEditor";
 import { EditorContext, type EditorEnv, type RichApi } from "./RichText";
@@ -66,7 +69,7 @@ import { takeRequestedVersion } from "./request";
 // one toolbar, the real bubble floating bottom right where it sits in the app. every change is saved to the local
 // clone of github.com/yuma-dev/setsu-messages right away; nothing is live until Publish
 
-type Sel = { kind: "note"; version: string } | { kind: "broadcast"; id: string } | null;
+type Sel = { kind: "note"; version: string } | { kind: "broadcast"; id: string } | { kind: "switch"; id: string } | null;
 type Status = "live" | "changed" | "new";
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -94,6 +97,12 @@ function audienceOf(versions: string | undefined): { kind: Audience; v: string }
   if (m) return { kind: "newer", v: m[1] };
   return { kind: "custom", v: s };
 }
+/** an off switch in the tree and the commit message */
+function switchSummary(x: RemoteExperiment | undefined): string {
+  if (!x?.off) return "running";
+  return x.versions ? `off for ${x.versions}` : "off for everyone";
+}
+
 function versionsFor(kind: Audience, v: string): string {
   if (kind === "everyone") return "";
   if (kind === "older") return `<${v}`;
@@ -142,6 +151,11 @@ export default function MessagesSection() {
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const loaded = useRef(false);
+  // the experiments this build knows, from main/experiments.js; ids only in the feed show too
+  const { state: expState, refresh: refreshExp } = useExperiments();
+  useEffect(() => {
+    void refreshExp();
+  }, [refreshExp]);
 
   // status lines fade on their own
   useEffect(() => {
@@ -204,7 +218,28 @@ export default function MessagesSection() {
   const notes = useMemo(() => [...feed.notes].sort((a, b) => compareVersions(b.version, a.version)), [feed.notes]);
   const note = sel?.kind === "note" ? feed.notes.find((n) => n.version === sel.version) ?? null : null;
   const bc = sel?.kind === "broadcast" ? feed.broadcasts.find((b) => b.id === sel.id) ?? null : null;
-
+  const expIds = useMemo(() => {
+    const ids = (expState?.items ?? []).map((e) => e.id);
+    for (const id of Object.keys(feed.experiments ?? {})) if (!ids.includes(id)) ids.push(id);
+    return ids;
+  }, [expState, feed.experiments]);
+  const expTitle = (id: string) => expState?.items.find((e) => e.id === id)?.title ?? id;
+  const sw = sel?.kind === "switch" ? sel.id : null;
+  const swEntry = sw ? feed.experiments?.[sw] : undefined;
+  const switchStatus = (id: string): Status => {
+    const a = feed.experiments?.[id];
+    const l = live.experiments?.[id];
+    return same(a ?? null, l ?? null) ? "live" : !l && a ? "new" : "changed";
+  };
+  // no entry means running; an entry is only kept while it switches something off
+  const patchSwitch = (id: string, p: Partial<RemoteExperiment>) =>
+    setFeed((f) => {
+      const ex = { ...(f.experiments ?? {}) };
+      const next = { ...(ex[id] ?? { off: false }), ...p };
+      if (next.off) ex[id] = next;
+      else delete ex[id];
+      return { ...f, experiments: ex };
+    });
   const noteStatus = (n: Note): Status => {
     const l = live.notes.find((x) => x.version === n.version);
     return !l ? "new" : same(l, n) ? "live" : "changed";
@@ -270,11 +305,26 @@ export default function MessagesSection() {
     setFeed((f) => ({ ...f, notes: [...f.notes, { version: v, date: today(), body: "" }] }));
     setSel({ kind: "note", version: v });
   };
-  const newBroadcast = () => {
-    let id = `${today()}-announcement`;
-    for (let i = 2; feed.broadcasts.some((b) => b.id === id); i++) id = `${today()}-announcement-${i}`;
-    setFeed((f) => ({ ...f, broadcasts: [...f.broadcasts, { id, level: "info", start: today(), body: "" }] }));
+  const newBroadcast = (preset?: Partial<Broadcast>) => {
+    const base = `${today()}-${preset?.title ? slug(preset.title) : "announcement"}`;
+    let id = base;
+    for (let i = 2; feed.broadcasts.some((b) => b.id === id); i++) id = `${base}-${i}`;
+    setFeed((f) => ({ ...f, broadcasts: [...f.broadcasts, { level: "info", start: today(), body: "", ...preset, id }] }));
     setSel({ kind: "broadcast", id });
+  };
+  // people with it on, or who had it, about the switch; same versions as the switch
+  const tellThem = (id: string) =>
+    newBroadcast({
+      title: `${expTitle(id)} is off for now`,
+      level: "warning",
+      versions: feed.experiments?.[id]?.versions,
+      experiments: [id],
+      had: true,
+      minApp: EXPERIMENTS_SINCE,
+    });
+  const setTargets = (b: Broadcast, ids: string[], had = b.had) => {
+    const minApp = ids.length && !(b.minApp && compareVersions(b.minApp, EXPERIMENTS_SINCE) >= 0) ? EXPERIMENTS_SINCE : b.minApp;
+    patchBc({ experiments: ids.length ? ids : undefined, minApp, had: ids.length && had ? true : undefined });
   };
   const remove = async () => {
     if (!sel) return;
@@ -309,6 +359,12 @@ export default function MessagesSection() {
       else if (!same(l, b)) out.push(`broadcast: ${b.id} edited`);
     }
     for (const l of live.broadcasts) if (!feed.broadcasts.some((b) => b.id === l.id)) out.push(`broadcast: ${l.id} removed`);
+    const switches = new Set([...Object.keys(feed.experiments ?? {}), ...Object.keys(live.experiments ?? {})]);
+    for (const id of switches) {
+      const a = feed.experiments?.[id];
+      const l = live.experiments?.[id];
+      if (!same(a ?? null, l ?? null)) out.push(`experiment: ${id} ${switchSummary(a)}`);
+    }
     return out;
   }, [feed, live]);
 
@@ -329,6 +385,9 @@ export default function MessagesSection() {
         out.push(`"${name}": uses an expandable, set "minApp" to ${DETAILS_SINCE} or older apps show it as raw text`);
       if (b.experiments?.length && !(b.minApp && compareVersions(b.minApp, EXPERIMENTS_SINCE) >= 0))
         out.push(`"${name}": aimed at an experiment, set "minApp" to ${EXPERIMENTS_SINCE} or older apps show it to everyone`);
+    }
+    for (const [id, x] of Object.entries(feed.experiments ?? {})) {
+      if (x.versions && !parseRange(x.versions)) out.push(`experiment ${id}: the versions it is off for aren't valid, it would switch off nowhere`);
     }
     return out;
   }, [feed, dir]);
@@ -391,7 +450,8 @@ export default function MessagesSection() {
     : bc
       ? { id: `b:${bc.id}`, kind: "broadcast", broadcast: bc }
       : null;
-  const reaches = bc ? broadcastLive(bc, asVersion) : true;
+  // your own experiments don't decide whether the version and dates reach people
+  const reaches = bc ? broadcastLive({ ...bc, experiments: undefined }, asVersion) : true;
 
   if (!cloned) {
     return (
@@ -430,7 +490,7 @@ export default function MessagesSection() {
 
   const audience = bc ? audienceOf(bc.versions) : null;
   const docProblems = note ? problems(note.body, dir) : bc ? problems(bc.body, dir) : [];
-  const docStatus = note ? noteStatus(note) : bc ? bcStatus(bc) : null;
+  const docStatus = note ? noteStatus(note) : bc ? bcStatus(bc) : sw ? switchStatus(sw) : null;
   const textMode = asText || !blocks;
 
   return (
@@ -456,7 +516,7 @@ export default function MessagesSection() {
             {!notes.length ? <p className="dz-tree-empty">None yet</p> : null}
             <div className="dz-tree-group">
               <span>Broadcasts</span>
-              <button type="button" title="New broadcast" onClick={newBroadcast}>
+              <button type="button" title="New broadcast" onClick={() => newBroadcast()}>
                 <Plus size={14} />
               </button>
             </div>
@@ -471,6 +531,17 @@ export default function MessagesSection() {
               </button>
             ))}
             {!feed.broadcasts.length ? <p className="dz-tree-empty">None yet</p> : null}
+            <div className="dz-tree-group">
+              <span>Experiments</span>
+            </div>
+            {expIds.map((id) => (
+              <button key={id} type="button" className={`dz-file${feed.experiments?.[id]?.off ? " msg-level--critical" : ""}${sw === id ? " active" : ""}`} onClick={() => setSel({ kind: "switch", id })}>
+                <i className={`dz-dot dz-dot--${switchStatus(id)}`} />
+                <span className="dz-file-name">{expTitle(id)}</span>
+                <span className="dz-file-sub">{switchSummary(feed.experiments?.[id])}</span>
+              </button>
+            ))}
+            {!expIds.length ? <p className="dz-tree-empty">None in this build</p> : null}
           </div>
           <div className={`dz-side-foot${pending ? " has-changes" : ""}`}>
             {pending ? (
@@ -501,7 +572,114 @@ export default function MessagesSection() {
 
         {/* middle: the document */}
         <section className={`dz-editor${previewItem && previewOpen ? " has-preview" : ""}`}>
-          {note || bc ? (
+          {sw ? (
+            <>
+              <div className="dz-docbar">
+                <span className="dz-crumb">
+                  Experiments <i>/</i> <b>{expTitle(sw)}</b>
+                </span>
+                {docStatus ? <span className={`dz-pill dz-pill--${docStatus}`}>{docStatus === "live" ? "Live" : docStatus === "changed" ? "Edited, not live" : "Not published"}</span> : null}
+              </div>
+              <div className="dz-scroll">
+                <div className={`dz-page${swEntry?.off ? " msg-level--critical" : ""}`}>
+                  <div className="dz-title">
+                    <FlaskConical size={18} className="dz-title-icon" />
+                    {expTitle(sw)}
+                  </div>
+                  <p className="dz-muted">{expState?.items.find((e) => e.id === sw)?.description ?? `${sw} is not in this build.`}</p>
+                  <div className="dz-props">
+                    <div className="dz-prop">
+                      <span className="dz-prop-key">State</span>
+                      <div className="dz-prop-val">
+                        <div className="dz-seg">
+                          <button type="button" className={`msg-level--info${!swEntry?.off ? " on" : ""}`} onClick={() => patchSwitch(sw, { off: false })}>
+                            <i />
+                            Running
+                          </button>
+                          <button type="button" className={`msg-level--critical${swEntry?.off ? " on" : ""}`} onClick={() => patchSwitch(sw, { off: true })}>
+                            <i />
+                            Switched off
+                          </button>
+                        </div>
+                        <span className="dz-muted">
+                          {swEntry?.off
+                            ? "Off at their next feed fetch (launch, then every 3 hours), also with diagnostics off. People keep their choice, it runs again once this no longer matches their version."
+                            : "Runs for everyone who turned it on."}
+                        </span>
+                      </div>
+                    </div>
+                    {swEntry?.off ? (
+                      <>
+                        <div className="dz-prop">
+                          <span className="dz-prop-key">For</span>
+                          <div className="dz-prop-val dz-inline">
+                            {(() => {
+                              const a = audienceOf(swEntry.versions);
+                              return (
+                                <>
+                                  <select value={a.kind} onChange={(e) => {
+                                    const k = e.target.value as Audience;
+                                    patchSwitch(sw, { versions: versionsFor(k, k === "custom" ? swEntry.versions ?? "" : a.v || appVersion) || undefined });
+                                  }}>
+                                    <option value="everyone">Every version</option>
+                                    <option value="older">Versions older than</option>
+                                    <option value="newer">Versions from</option>
+                                    <option value="custom">A version range</option>
+                                  </select>
+                                  {a.kind !== "everyone" ? (
+                                    <input
+                                      value={a.v}
+                                      placeholder={a.kind === "custom" ? ">=3.10.0 <3.10.2" : appVersion}
+                                      onChange={(e) => patchSwitch(sw, { versions: versionsFor(a.kind, e.target.value.trim()) || undefined })}
+                                    />
+                                  ) : null}
+                                  {swEntry.versions && !parseRange(swEntry.versions) ? <span className="dz-warn">not a valid version</span> : null}
+                                </>
+                              );
+                            })()}
+                          </div>
+                        </div>
+                        <div className="dz-prop">
+                          <span className="dz-prop-key">Why</span>
+                          <div className="dz-prop-val">
+                            <input
+                              value={swEntry.reason ?? ""}
+                              placeholder="it saves broken clips on some AMD cards"
+                              onChange={(e) => patchSwitch(sw, { reason: e.target.value || undefined })}
+                            />
+                            <span className="dz-muted">Shown under its toggle in Settings, Experimental.</span>
+                          </div>
+                        </div>
+                        <div className="dz-prop">
+                          <span className="dz-prop-key">Tell them</span>
+                          <div className="dz-prop-val">
+                            {(() => {
+                              const told = feed.broadcasts.filter((b) => b.experiments?.includes(sw));
+                              return (
+                                <>
+                                  <div className="dz-inline">
+                                    <button type="button" className="btn" onClick={() => tellThem(sw)}>
+                                      <Plus size={14} /> Broadcast to people who use it
+                                    </button>
+                                    {told.map((b) => (
+                                      <button key={b.id} type="button" className="btn" onClick={() => setSel({ kind: "broadcast", id: b.id })}>
+                                        {b.title || b.id}
+                                      </button>
+                                    ))}
+                                  </div>
+                                  <span className="dz-muted">Everyone it hits already gets a short notice. A broadcast is for saying why and when it comes back.</span>
+                                </>
+                              );
+                            })()}
+                          </div>
+                        </div>
+                      </>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+            </>
+          ) : note || bc ? (
             <>
               <div className="dz-docbar">
                 <span className="dz-crumb">
@@ -695,6 +873,39 @@ export default function MessagesSection() {
                             {!bc.end ? <span className="dz-muted">no end</span> : null}
                           </div>
                         </div>
+                        {expIds.length ? (
+                          <div className="dz-prop">
+                            <span className="dz-prop-key">Only for</span>
+                            <div className="dz-prop-val">
+                              <div className="dz-inline">
+                                {expIds.map((id) => (
+                                  <label key={id} className="dz-inline">
+                                    <input
+                                      type="checkbox"
+                                      checked={Boolean(bc.experiments?.includes(id))}
+                                      onChange={(e) => {
+                                        const cur = bc.experiments ?? [];
+                                        setTargets(bc, e.target.checked ? [...cur, id] : cur.filter((x) => x !== id));
+                                      }}
+                                    />
+                                    people with {expTitle(id)} on
+                                  </label>
+                                ))}
+                                {bc.experiments?.length ? (
+                                  <label className="dz-inline">
+                                    <input type="checkbox" checked={Boolean(bc.had)} onChange={(e) => setTargets(bc, bc.experiments ?? [], e.target.checked)} />
+                                    or who had it on before
+                                  </label>
+                                ) : null}
+                              </div>
+                              <span className="dz-muted">
+                                {bc.experiments?.length
+                                  ? `Nobody else sees it. Hide from is set to ${EXPERIMENTS_SINCE}, older apps would show it to everyone.`
+                                  : "Nothing ticked: everyone the versions above reach."}
+                              </span>
+                            </div>
+                          </div>
+                        ) : null}
                       </>
                     ) : null}
                     <button type="button" className="dz-more" onClick={() => setMoreOpen((o) => !o)}>
@@ -708,27 +919,6 @@ export default function MessagesSection() {
                             <div className="dz-prop-val">
                               <input value={bc.id} readOnly={bcStatus(bc) !== "new"} onChange={(e) => patchBc({ id: slug(e.target.value) })} />
                               <span className="dz-muted">Dismissals are remembered by this, it can't change once published.</span>
-                            </div>
-                          </div>
-                        ) : null}
-                        {bc ? (
-                          <div className="dz-prop">
-                            <span className="dz-prop-key">Experiments</span>
-                            <div className="dz-prop-val">
-                              <input
-                                value={(bc.experiments ?? []).join(", ")}
-                                placeholder="everyone"
-                                onChange={(e) => {
-                                  const ids = e.target.value.split(",").map((s) => s.trim()).filter(Boolean);
-                                  const minApp = ids.length && !(bc.minApp && compareVersions(bc.minApp, EXPERIMENTS_SINCE) >= 0) ? EXPERIMENTS_SINCE : bc.minApp;
-                                  patchBc({ experiments: ids.length ? ids : undefined, minApp, had: ids.length ? bc.had : undefined });
-                                }}
-                              />
-                              <label className="dz-inline">
-                                <input type="checkbox" checked={Boolean(bc.had)} disabled={!bc.experiments?.length} onChange={(e) => patchBc({ had: e.target.checked || undefined })} />
-                                also people who had it on before
-                              </label>
-                              <span className="dz-muted">Ids from main/experiments.js, comma separated. Only people with one on get it. Sets Hide from to {EXPERIMENTS_SINCE}.</span>
                             </div>
                           </div>
                         ) : null}
@@ -775,7 +965,7 @@ export default function MessagesSection() {
                 <button type="button" className="btn" onClick={newNote}>
                   <Plus size={14} /> Release note
                 </button>
-                <button type="button" className="btn" onClick={newBroadcast}>
+                <button type="button" className="btn" onClick={() => newBroadcast()}>
                   <Plus size={14} /> Broadcast
                 </button>
               </div>
@@ -819,6 +1009,11 @@ export default function MessagesSection() {
                   </button>
                 </div>
                 {bc && !reaches ? <div className="dz-float-note">Someone on v{asVersion} wouldn't get this today.</div> : null}
+                {bc?.experiments?.length ? (
+                  <div className="dz-float-note">
+                    Only people with {bc.experiments.map(expTitle).join(" or ")} on{bc.had ? ", or who had it on," : ""} get this.
+                  </div>
+                ) : null}
                 <AnimatePresence mode="wait">
                   <CornerCard
                     key={`${previewItem.id}:${replay}:${from}`}
