@@ -54,7 +54,7 @@ async function loadIndex(resolveGames) {
       key: norm(a.name),
       alias: (a.aliases || []).map(norm)
     }));
-    index = { mtimeMs: st.mtimeMs, apps };
+    index = { mtimeMs: st.mtimeMs, apps, iconById: new Map(apps.filter((a) => a.icon_url).map((a) => [a.id, a.icon_url])) };
     return index;
   } catch (error) {
     logger.warn(`Game list unreadable: ${error.message}`);
@@ -109,6 +109,29 @@ async function searchGames(query, libraryGames, resolveGames) {
   return out;
 }
 
+/**
+ * .gameinfo, played_games.json and the playtime log keep the icon url from when the game was
+ * seen, and discord swaps the hash when a game's art changes, so the old one 404s. the cached
+ * list is current; a stored url only counts for games no longer in it
+ * @template {{id: string}} T
+ * @param {T[]} list
+ * @param {string} key field holding the url
+ * @returns {Promise<T[]>}
+ */
+async function withFreshIcons(list, key) {
+  const idx = await loadIndex().catch(() => null);
+  if (!idx || !Array.isArray(list)) return list;
+  return list.map((g) => {
+    const fresh = g && idx.iconById.get(g.id);
+    const old = g && typeof g[key] === 'string' ? g[key] : '';
+    const [freshPath] = fresh ? fresh.split('?') : [];
+    const [oldPath, oldQuery] = old.split('?');
+    if (!fresh || freshPath === oldPath) return g;
+    // only the hash moved: keep the size the stored url asked for
+    return { ...g, [key]: oldQuery && freshPath.startsWith('https://cdn.discordapp.com/') ? `${freshPath}?${oldQuery}` : fresh };
+  });
+}
+
 function pickPublic(g) {
   return { id: g.id, name: g.name, icon_url: g.icon_url ?? null, steam_appid: g.steam_appid ?? null };
 }
@@ -120,11 +143,12 @@ function pickPublic(g) {
 async function getLibraryGames(clipNames, getSettings) {
   const settings = await getSettings();
   // every clip's .gameinfo at launch, read in the library worker
-  return libraryWorker.run('libraryGames', {
+  const res = await libraryWorker.run('libraryGames', {
     clipLocation: settings.clipLocation,
     metadataFolder: metadata.getMetadataFolder(settings.clipLocation),
     names: Array.isArray(clipNames) ? clipNames : []
   });
+  return res && Array.isArray(res.games) ? { ...res, games: await withFreshIcons(res.games, 'icon_url') } : res;
 }
 
 /**
@@ -164,12 +188,13 @@ async function getPlayedGames() {
   const appData = process.env.APPDATA || path.join(process.env.USERPROFILE || '', 'AppData', 'Roaming');
   try {
     const raw = JSON.parse(await fs.readFile(path.join(appData, 'clipdip', 'config', 'played_games.json'), 'utf8'));
-    return (Array.isArray(raw) ? raw : [])
+    const list = (Array.isArray(raw) ? raw : [])
       .filter((g) => g && typeof g.id === 'string' && typeof g.name === 'string')
       .map((g) => ({ id: g.id, name: g.name, icon_url: g.icon_url ?? null, last_seen: Number(g.last_seen) || 0 }));
+    return await withFreshIcons(list, 'icon_url');
   } catch {
     return [];
   }
 }
 
-module.exports = { searchGames, getLibraryGames, setClipGame, loadIndex, getPlayedGames };
+module.exports = { searchGames, getLibraryGames, setClipGame, loadIndex, getPlayedGames, withFreshIcons };

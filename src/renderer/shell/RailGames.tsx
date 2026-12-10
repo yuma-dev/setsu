@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { gameIconSrc, getGameOfClip, useGamesVersion, useLibraryGames } from "../library/games";
+import { gameIconSrc, getGameOfClip, markArtDead, useGamesVersion, useLibraryGames } from "../library/games";
 import type { UseLibraryFilter } from "../library/useLibraryFilter";
 import type { LocalClip } from "../library/types";
 
@@ -84,7 +84,7 @@ export default function RailGames({ filter, clips }: { filter: UseLibraryFilter;
                 onClick={() => filter.setGame(isActive ? null : g.id)}
               >
                 {src ? (
-                  <img className="rail-game-icon" src={src} alt="" loading="lazy" draggable={false} />
+                  <img className="rail-game-icon" src={src} alt="" loading="lazy" draggable={false} onError={() => markArtDead(src)} />
                 ) : (
                   <span className="rail-game-icon blank" aria-hidden="true" />
                 )}

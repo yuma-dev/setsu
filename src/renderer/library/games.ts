@@ -92,12 +92,25 @@ export function useLibraryGames(): LibraryGame[] {
  * uploading 512px pngs for a grid of cards stalled the boot reveal, the cdn sizes it for us */
 export function listIconUrl(url: string | null | undefined): string | null {
   if (!url) return null;
-  return url.startsWith("https://cdn.discordapp.com/") ? url.replace(/([?&]size=)\d+/, (_, key: string) => `${key}64`) : url;
+  const out = url.startsWith("https://cdn.discordapp.com/") ? url.replace(/([?&]size=)\d+/, (_, key: string) => `${key}64`) : url;
+  return deadArt.has(out) ? null : out;
+}
+
+// art that failed this session: discord rotates icon hashes past the cached gamedb and new steam
+// apps have no library_600x900 yet. dropping them lets the exe icon or the initial show instead
+const deadArt = new Set<string>();
+
+/** onError for game art imgs, rerenders everything reading the game list */
+export function markArtDead(src: string | null | undefined): void {
+  if (!src || deadArt.has(src)) return;
+  deadArt.add(src);
+  emit();
 }
 
 /** art when there is some, else the exe icon clipdip saved */
 export function gameIconSrc(g: { icon_url: string | null; iconPath?: string | null }): string | null {
-  if (g.icon_url) return listIconUrl(g.icon_url);
-  if (g.iconPath) return `file://${g.iconPath}`;
-  return null;
+  const art = listIconUrl(g.icon_url);
+  if (art) return art;
+  const exe = g.iconPath ? `file://${g.iconPath}` : null;
+  return exe && !deadArt.has(exe) ? exe : null;
 }

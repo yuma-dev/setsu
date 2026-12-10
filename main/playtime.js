@@ -7,6 +7,7 @@ const fs = require('fs').promises;
 const { execFile } = require('child_process');
 const { app, nativeImage, net } = require('electron');
 const logger = require('../utils/logger');
+const { withFreshIcons } = require('./games');
 
 /** open.json older than this means the recorder isn't running, its spans end at their last tick */
 const STALE_MS = 3 * 60_000;
@@ -93,7 +94,7 @@ async function getPlaytime() {
   games.sort((a, b) => a.s - b.s);
   let gamesSince = mark?.games_since ?? (Number.isFinite(first) ? first : null);
   if (gamesSince != null) gamesSince = Math.max(gamesSince, cleared);
-  return { pc, games, gamesSince };
+  return { pc, games: await withFreshIcons(games, 'icon'), gamesSince };
 }
 
 // one time import of what was on this PC before clipdip kept a playtime log: pc on time from the
