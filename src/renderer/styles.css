@@ -7182,16 +7182,15 @@ body.marquee-active .clip-item {
   border-radius: 4px;
   background: rgba(255, 255, 255, 0.07);
 }
-/* :::details: the note stays short, each section opens in place. an open one widens the bubble so
-   a list of fixes doesn't turn into a narrow scroll */
-.msg-bubble {
-  transition: width 220ms cubic-bezier(0.2, 0.7, 0.3, 1);
-}
-.msg-bubble:has(.msg-details[data-open]) {
+/* :::details: the note stays short, each section opens in place. a note with sections is wide and
+   tall from the start, sizing on open reflowed the text and closing the last one cut 300 px off the
+   bottom under the reader's scroll position */
+.msg-bubble:has(.msg-details) {
   width: 380px;
 }
-.msg-bubble:has(.msg-details[data-open]) .msg-body {
+.msg-bubble:has(.msg-details) .msg-body {
   max-height: min(66vh, 600px);
+  overflow-anchor: none;
 }
 .msg-details {
   border-radius: 10px;

@@ -166,12 +166,32 @@ function Buttons({ buttons }: { buttons: ButtonSpec[] }) {
   );
 }
 
+// the clicked line stays where it was on screen while the section animates, else a section closing
+// near the bottom shrank the scroll range and the text jumped under the pointer
+function holdInPlace(el: HTMLElement, ms: number) {
+  let scroller = el.parentElement;
+  while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+  if (!scroller) return;
+  const sc = scroller;
+  const top = el.getBoundingClientRect().top;
+  const end = performance.now() + ms;
+  const step = () => {
+    sc.scrollTop += el.getBoundingClientRect().top - top;
+    if (performance.now() < end) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
 /** the short version stays readable on its own, the rest opens under it */
 function Details({ summary, body }: { summary: Inline[]; body: Block[] }) {
   const [open, setOpen] = useState(false);
+  const toggle = (e: React.MouseEvent<HTMLButtonElement>) => {
+    holdInPlace(e.currentTarget, 260);
+    setOpen((o) => !o);
+  };
   return (
     <div className="msg-details" data-open={open || undefined}>
-      <button type="button" className="msg-details-sum" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+      <button type="button" className="msg-details-sum" aria-expanded={open} onClick={toggle}>
         <span>
           <Inlines nodes={summary} />
         </span>
