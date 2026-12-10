@@ -116,6 +116,33 @@ export default function App() {
     return unsubscribe;
   }, [toast]);
 
+  // an experiment turned off by itself or remotely: once, with a way to the page that says why
+  useEffect(() => {
+    const show = () =>
+      window.clips
+        ?.experimentsNotices?.()
+        .then((notices) => {
+          for (const n of notices ?? []) {
+            const why =
+              n.kind === "remote"
+                ? "was switched off for this version"
+                : n.reason === "verify"
+                  ? "saved a clip that did not check out and was turned off. That clip was saved the old way"
+                  : "crashed and was turned off";
+            toast.show(`${n.title} ${why}. The rest of Setsu works as before.`, "error", 15000, {
+              action: { label: "Details", onClick: () => appNav.openSettings("experimental") },
+            });
+          }
+        })
+        .catch(() => {});
+    const timer = window.setTimeout(show, 4000);
+    const unsubscribe = window.clips?.onExperimentsChanged?.(() => show());
+    return () => {
+      window.clearTimeout(timer);
+      unsubscribe?.();
+    };
+  }, [toast, appNav]);
+
   // deep links from main (cliplib://settings/<section>, e.g. tray icon opening Settings to Clipdip)
   useEffect(() => {
     const unsubscribe = window.clips?.onCliplibNavigate?.((payload: { view?: string; section?: string }) => {

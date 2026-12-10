@@ -18,6 +18,7 @@ const FILES: Record<SectionId, string[]> = {
   cliplib: ["CliplibSection"],
   "dev-messages": [],
   whatsnew: ["WhatsNewSection"],
+  experimental: ["ExperimentalSection"],
   about: ["AboutSection"],
   "clipdip-general": ["clipdip/ClipdipGeneralSection"],
   "clipdip-video": ["clipdip/ClipdipVideoSection", "clipdip/QualityCompare"],
@@ -120,6 +121,7 @@ const TITLES: Record<SectionId, string[]> = {
   cliplib: ["Setsu account", "API tokens", "Create token", "Invite codes", "Invite friends"],
   "dev-messages": ["Release notes", "Broadcasts", "Publish"],
   whatsnew: ["Release notes", "Changelog", "Updates", "Announcements"],
+  experimental: ["Experiments", "Native media", "Report a problem"],
   about: ["Updates", "Check for updates", "Report a problem", "Send diagnostics", "Anonymous diagnostics"],
   "clipdip-general": ["Enable Setsu Recorder", "Start with Windows", "Process", "Setsu Recorder binary", "Diagnostics"],
   "clipdip-video": [
@@ -166,6 +168,7 @@ const SYNONYMS: Partial<Record<SectionId, string>> = {
   playtime: "screen time hours played stats activity games tracking hidden",
   shortcuts: "keybinds keys",
   cliplib: "account login token invite cliplib",
+  experimental: "beta alpha experiments features flags native media mux faster saves",
   about: "version update bug",
   "clipdip-general": "recorder clipdip",
   "clipdip-video": "fps frame rate replay buffer length monitor cursor codec bitrate cap limit resolution encoder nvenc av1 hevc h264 qp keyframe compare file size",

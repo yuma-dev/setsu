@@ -369,10 +369,18 @@ const api = {
   // telemetry (fire-and-forget): ESM renderer bundle can't reach ipcRenderer directly
   telemetryReport: (payload) => sendTelemetry(payload),
 
+  // Settings, Experimental (main/experiments.js)
+  experimentsList: invoke("experiments-list"),
+  experimentsSet: invoke("experiments-set"),
+  experimentsNotices: invoke("experiments-notices"),
+  experimentsRelaunch: invoke("experiments-relaunch"),
+  experimentsRemote: (block) => ipcRenderer.send("experiments-remote", block),
+
   // events, main to renderer; each returns an unsubscribe fn
   onLog: subscribe("log"),
   onNewClipAdded: subscribe("new-clip-added"),
   onGameInfoUpdated: subscribe("game-info-updated"),
+  onExperimentsChanged: subscribe("experiments-changed"),
   onAnalysisProgress: subscribe("analysis-progress"),
   onAnalysisReady: subscribe("analysis-ready"),
   onLoudnessMeasured: subscribe("loudness-measured"),
@@ -546,5 +554,15 @@ try {
     status: () => ipcRenderer.invoke("fresh-clips", "status"),
   };
 })();
+
+// dev console, the auto-disable paths for real:
+//   __experiments.crash("native_media", "helper")    setsu-media aborts; twice in a session strikes it
+//   __experiments.crash("native_media", "recorder")  leaves the marker a recorder that died mid save
+//                                                    leaves, restart the recorder and it strikes
+//   __experiments.list()
+window.__experiments = {
+  crash: (id, where) => ipcRenderer.invoke("experiments-crash", id, where),
+  list: () => ipcRenderer.invoke("experiments-list"),
+};
 
 if (bootTrace) bootTrace.mark("preload_done");

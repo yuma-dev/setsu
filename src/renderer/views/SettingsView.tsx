@@ -8,6 +8,7 @@ import AnalysisSection from "../settings/sections/AnalysisSection";
 import ExportSection from "../settings/sections/ExportSection";
 import StorageSection from "../settings/sections/StorageSection";
 import PlaytimeSection from "../settings/sections/PlaytimeSection";
+import ExperimentalSection from "../settings/sections/ExperimentalSection";
 import ShortcutsSection from "../settings/sections/ShortcutsSection";
 import AboutSection from "../settings/sections/AboutSection";
 import WhatsNewSection from "../settings/sections/WhatsNewSection";
@@ -153,6 +154,7 @@ export default function SettingsView({ lib, filter }: SettingsViewProps) {
     shortcuts: () => <ShortcutsSection />,
     cliplib: () => <CliplibSection />,
     whatsnew: () => <WhatsNewSection />,
+    experimental: () => <ExperimentalSection />,
     about: () => <AboutSection />,
     "clipdip-general": () => <ClipdipGeneralSection />,
     "clipdip-video": () => <ClipdipVideoSection />,

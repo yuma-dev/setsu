@@ -4459,6 +4459,25 @@ body.marquee-active .clip-item {
   color: #f08a7a;
 }
 
+.exp-stage {
+  padding: 1px 7px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0.85;
+}
+.exp-stage-alpha {
+  color: #f08a7a;
+}
+.exp-stage-beta {
+  color: #e3c06b;
+}
+.exp-stage-tweak {
+  color: var(--color-text-secondary);
+}
+
 .btn {
   display: inline-flex;
   align-items: center;

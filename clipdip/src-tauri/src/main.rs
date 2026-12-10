@@ -2387,6 +2387,9 @@ fn push_app_info(
         "fps": cfg.video.fps,
         "clips_saved_total": clipdip_diagnostics::clips_saved_total(),
     });
+    let experiments = clipdip_core::experiments::active(cfg);
+    clipdip_diagnostics::set_experiments(&experiments);
+    app["experiments"] = experiments.into();
     if let Some(gb) = clipdip_core::diskinfo::free_disk_gb(&cfg.output.directory) {
         app["storage_free_gb"] = gb.into();
     }
@@ -3875,6 +3878,9 @@ fn main() {
         base_url: None,
         machine,
     });
+    if let Ok(c) = &startup_cfg {
+        clipdip_diagnostics::set_experiments(&clipdip_core::experiments::active(c));
+    }
 
     // panics report as `crash` events; release aborts on panic, so this
     // appends synchronously to the durable queue and ships next launch.
@@ -4073,6 +4079,7 @@ fn main() {
             gamedb.spawn_refresher();
             // the presence pipe opens now, ahead of any game, see PresenceHandle::warm
             game_presence.warm();
+            clipdip_core::experiments::recover();
             playtime.spawn_ticker({
                 let discord = discord.clone();
                 move || discord.roster()

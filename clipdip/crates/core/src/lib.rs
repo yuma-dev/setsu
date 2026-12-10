@@ -9,6 +9,7 @@
 pub mod clip_analysis;
 pub mod config;
 pub mod diskinfo;
+pub mod experiments;
 pub mod filename;
 pub mod pipeline;
 

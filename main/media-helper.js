@@ -40,6 +40,15 @@ function locate() {
 
 let exePath;
 let disabled = false;
+// the native_media experiment (main/experiments.js); off means never spawned, every caller's ffmpeg path
+let enabled = false;
+let onCrash = null;
+
+/** @param {{ enabled: boolean, onExit?: (code: number|null, signal: string|null) => void }} opts */
+function configure(opts) {
+  enabled = Boolean(opts.enabled);
+  onCrash = opts.onExit || null;
+}
 let child = null;
 let nextId = 1;
 const pending = new Map();
@@ -139,6 +148,7 @@ function onExit(c, code, signal, stderr) {
   while (exits.length && now - exits[0] > CRASH_WINDOW_MS) exits.shift();
   const tail = stderr.join('').trim().split(/\r?\n/).slice(-3).join(' ');
   logger().warn(`[media-helper] exited ${signal || code}${tail ? `: ${tail}` : ''}`);
+  if (onCrash && !c.killedHere) onCrash(code, signal);
   if (exits.length >= CRASH_LIMIT) {
     disabled = true;
     logger().warn(`[media-helper] ${CRASH_LIMIT} exits in ${CRASH_WINDOW_MS / 1000} s, ffmpeg for the rest of the session`);
@@ -147,7 +157,7 @@ function onExit(c, code, signal, stderr) {
 
 function start() {
   if (child) return child;
-  if (disabled) return null;
+  if (disabled || !enabled) return null;
   if (exePath === undefined) {
     exePath = locate();
     if (!exePath) logger().info('[media-helper] no setsu-media.exe, ffmpeg does the audio');
@@ -189,6 +199,8 @@ function start() {
 function kill() {
   const c = child;
   if (!c) return;
+  // a timeout or torn stream kill from here is not the helper crashing
+  c.killedHere = true;
   try {
     c.kill();
   } catch (_) { /* already gone */ }
@@ -255,4 +267,9 @@ function stop() {
   } catch (_) { /* gone */ }
 }
 
-module.exports = { analyze, pcm, request, stop, HelperError };
+/** dev: makes the helper abort for real, see preload's __experiments */
+function crash() {
+  return request({ op: 'crash' }).catch(() => null);
+}
+
+module.exports = { configure, analyze, pcm, request, stop, crash, HelperError };

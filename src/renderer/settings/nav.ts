@@ -4,6 +4,7 @@ import {
   Bell,
   Clapperboard,
   Code2,
+  FlaskConical,
   FolderOpen,
   Clock,
   HardDrive,
@@ -33,6 +34,7 @@ export type SectionId =
   | "shortcuts"
   | "cliplib"
   | "whatsnew"
+  | "experimental"
   | "about"
   | "clipdip-general"
   | "clipdip-video"
@@ -64,6 +66,7 @@ export const NAV_GROUPS: { label?: string; items: SectionDef[] }[] = [
       { id: "shortcuts", label: "Shortcuts", icon: Keyboard, blurb: "Player keyboard bindings" },
       { id: "cliplib", label: "Setsu", icon: Share2, blurb: "Account, invite codes, and API tokens" },
       { id: "whatsnew", label: "What's new", icon: Sparkles, blurb: "Notes on each update and announcements" },
+      { id: "experimental", label: "Experimental", icon: FlaskConical, blurb: "Features still being tried out, off until you turn them on" },
       { id: "about", label: "About", icon: Info, blurb: "Version, updates, and diagnostics" },
     ],
   },

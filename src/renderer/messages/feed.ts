@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { experimentsMatch, refreshExperiments } from "../experiments/store";
 
 // release notes and broadcasts, written with the dev designer into github.com/yuma-dev/setsu-messages.
 // raw.githubusercontent caches for 5 min (max-age=300) and sends ACAO *, so a plain fetch works
@@ -28,13 +29,26 @@ export interface Broadcast {
   start?: string;
   end?: string;
   minApp?: string;
+  /** only for people with one of these experiments on. apps before 3.10.0 ignore this, so the
+   * designer sets minApp with it */
+  experiments?: string[];
+  /** with experiments: also people who had one on before */
+  had?: boolean;
   body: string;
+}
+
+/** remote off switch per experiment, main/experiments.js setRemote */
+export interface RemoteExperiment {
+  off: boolean;
+  versions?: string;
+  reason?: string;
 }
 
 export interface Feed {
   format: number;
   notes: Note[];
   broadcasts: Broadcast[];
+  experiments?: Record<string, RemoteExperiment>;
 }
 
 export const EMPTY_FEED: Feed = { format: FEED_FORMAT, notes: [], broadcasts: [] };
@@ -107,10 +121,19 @@ export function readFeed(raw: unknown): Feed | null {
       start: str(b.start),
       end: str(b.end),
       minApp: str(b.minApp),
+      experiments: Array.isArray(b.experiments) ? b.experiments.filter((x: unknown) => typeof x === "string") : undefined,
+      had: b.had === true ? true : undefined,
       body,
     });
   }
-  return { format, notes, broadcasts };
+  const experiments: Record<string, RemoteExperiment> = {};
+  if (r.experiments && typeof r.experiments === "object") {
+    for (const [id, v] of Object.entries(r.experiments as Record<string, Record<string, unknown>>)) {
+      if (!v || typeof v !== "object") continue;
+      experiments[id] = { off: v.off === true, versions: str(v.versions), reason: str(v.reason) };
+    }
+  }
+  return { format, notes, broadcasts, experiments };
 }
 
 // store: last good feed from localStorage until a fetch lands
@@ -169,6 +192,8 @@ export function refreshFeed(): Promise<void> {
       const next = readFeed(await res.json());
       if (!next) return;
       feed = next;
+      // main applies it on the next start, and stops a running one right away
+      window.clips?.experimentsRemote?.(next.experiments ?? {});
       try {
         localStorage.setItem(CACHE_KEY, JSON.stringify(next));
       } catch {
@@ -188,6 +213,8 @@ let polling = false;
 export function startFeedPolling(): void {
   if (polling) return;
   polling = true;
+  // targeted broadcasts need it before the launch queue is built
+  void refreshExperiments();
   void refreshFeed();
   window.setInterval(() => void refreshFeed(), REFRESH_MS);
 }
@@ -203,7 +230,7 @@ function appOk(minApp: string | undefined, version: string): boolean {
 export function broadcastLive(b: Broadcast, version: string, day = today()): boolean {
   if (b.start && day < b.start) return false;
   if (b.end && day > b.end) return false;
-  return appOk(b.minApp, version) && inRange(version, b.versions);
+  return appOk(b.minApp, version) && inRange(version, b.versions) && experimentsMatch(b.experiments, b.had);
 }
 
 const LEVEL_ORDER: Record<Level, number> = { critical: 0, warning: 1, info: 2 };

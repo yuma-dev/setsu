@@ -139,7 +139,7 @@ const OUTPUT_RESTART_KEYS = ['audio_bitrate_bps', 'ffmpeg_path', 'keep_sidecars'
 function reloadLevelFor(patch) {
   let level = 0;
   for (const [key, value] of Object.entries(patch)) {
-    if (key === 'video' || key === 'audio' || key === 'replay_seconds') return 2;
+    if (key === 'video' || key === 'audio' || key === 'replay_seconds' || key === 'experiments') return 2;
     if (key === 'output' && value && typeof value === 'object' &&
         OUTPUT_RESTART_KEYS.some((k) => k in value)) {
       return 2;

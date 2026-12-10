@@ -36,7 +36,8 @@ and two blocks:
   type as a category (system drive / other drive / removable / network).
 - `app`: resolved encoder (e.g. `nvenc_h264`), capture mode (WGC or desktop
   duplication), capture resolution, replay length, fps, lifetime count of
-  clips saved, free storage in GB.
+  clips saved, free storage in GB, and `experiments`, the ids of the
+  experiments turned on in Setsu's Settings, Experimental (empty when none).
 
 **Events**, when something notable happens: crashes, capture and encoder
 failures, save failures, disk-full conditions, update outcomes, config
@@ -44,7 +45,11 @@ corruption, uncaught UI errors, and one success metric (`clip_saved`, with
 purely numeric fields: duration, fps, file size, save latency). Every event
 carries a stable code, a severity, and a small context object of numbers and
 enum strings. High-frequency conditions are coalesced client-side and carry
-an occurrence count instead of firing repeatedly.
+an occurrence count instead of firing repeatedly. With an experiment on,
+every event also carries its id as `context.exp`. If an experiment crashes the
+recorder or writes a clip that does not check out, the recorder turns it off
+and sends `experiment_struck` (fatal, with the id, the reason and a short
+detail).
 
 **Session end**, when the app exits cleanly, with a reason (quit, update,
 OS shutdown, or a deliberate recovery restart). A session that just stops
@@ -103,6 +108,10 @@ registry `machine_key` remains on your machine but is never transmitted
 again; delete `HKCU\Software\Clipdip` to remove it entirely.
 
 ## Changelog
+
+- 2026-12: experiments. `experiments` in the `app` block, `context.exp` on
+  events while one is on, and `experiment_struck`. Native saves write
+  `setsu native mux 1` as the mp4's encoder tag, which stays in the file.
 
 - 2026-07: v2, added machine_key (random, registry), hardware profile block,
   sessions with end reasons, event severities, and ~35 new failure signals.
