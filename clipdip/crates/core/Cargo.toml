@@ -23,6 +23,7 @@ clipdip-encoder.workspace = true
 clipdip-audio.workspace = true
 clipdip-ringbuf.workspace = true
 clipdip-muxer.workspace = true
+clipdip-media.workspace = true
 clipdip-hotkey.workspace = true
 clipdip-profile.workspace = true
 clipdip-diagnostics.workspace = true

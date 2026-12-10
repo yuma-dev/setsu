@@ -1,0 +1,17 @@
+[package]
+name = "clipdip-media"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+tracing.workspace = true
+windows.workspace = true
+windows-core.workspace = true
+symphonia-core = { version = "0.5.5", optional = true }
+symphonia-codec-aac = { version = "0.5.5", optional = true }
+
+[features]
+# aac decoding for the setsu-media helper; the recorder doesn't need it
+decode = ["dep:symphonia-core", "dep:symphonia-codec-aac"]

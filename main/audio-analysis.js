@@ -18,6 +18,7 @@ const telemetry = require('./telemetry');
 const clipHealth = require('./clip-health');
 
 const { ffmpegPath } = require('./ffmpeg-binaries');
+const mediaHelper = require('./media-helper');
 
 const VERSION = 1;
 const DIR = 'analysis_v1';
@@ -245,7 +246,20 @@ async function measure(clipName, lowPriority) {
   const tracks = Array.isArray(info?.audioTracks) ? info.audioTracks : [];
   let out = [];
   let loud = { lufs: null, peak: null, mode: 'none' };
-  if (tracks.length > 0) {
+  let by = 'ffmpeg';
+  const mixTrack = tracks.find((t) => t.name === 'Mix');
+  // envelopes at the native rate instead of 8 kHz read about 1 dB apart in quiet stretches, loudness within 0.1 LU
+  const fast = tracks.length > 0
+    ? await mediaHelper.analyze(clipPath, tracks.map((t) => t.streamIndex), mixTrack ? mixTrack.streamIndex : null, { background: lowPriority })
+    : null;
+  if (fast && fast.tracks.length === tracks.length) {
+    by = 'setsu-media';
+    loud = fast.loudness;
+    out = tracks.map((t) => {
+      const m = fast.tracks.find((x) => x.streamIndex === t.streamIndex) || { peak: [], rms: [] };
+      return { ordinal: t.ordinal, streamIndex: t.streamIndex, peak: m.peak, rms: m.rms };
+    });
+  } else if (tracks.length > 0) {
     const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'cliplib-analysis-'));
     try {
       const raws = tracks.map((_, i) => path.join(tmp, `${i}.raw`));
@@ -262,7 +276,7 @@ async function measure(clipName, lowPriority) {
       await fs.rm(tmp, { recursive: true, force: true }).catch(() => undefined);
     }
   }
-  const entry = { v: VERSION, mtimeMs: stat.mtimeMs, size: stat.size, rate: RATE, tracks: out, loudness: loud };
+  const entry = { v: VERSION, mtimeMs: stat.mtimeMs, size: stat.size, rate: RATE, tracks: out, loudness: loud, by };
   await fs.mkdir(path.dirname(file), { recursive: true });
   const tmpFile = `${file}.tmp`;
   await fs.writeFile(tmpFile, JSON.stringify(entry));
@@ -385,7 +399,8 @@ async function worker() {
           await new Promise((resolve) => setTimeout(resolve, Math.min(wait, 250)));
           continue;
         }
-        const active = userActive();
+        // thumbnails go first, they are what the grid is waiting on and both want every core
+        const active = userActive() || require('./thumbnails').isQueueProcessing();
         if (active !== waitingForIdle) {
           waitingForIdle = active;
           emitProgress(true);
