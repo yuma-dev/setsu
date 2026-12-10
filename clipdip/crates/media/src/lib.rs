@@ -15,4 +15,4 @@ pub mod mp4;
 pub mod resample;
 pub mod wav;
 
-pub use clip::{write_clip, ClipAudio, ClipVideo, Frame, Unsupported, VideoCodec, WriteStats};
+pub use clip::{write_clip, ClipAudio, ClipVideo, Frame, Unsupported, VerifyFailed, VideoCodec, WriteStats, ENCODER_TAG};

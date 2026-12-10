@@ -1,10 +1,10 @@
 //! a recorder clip straight to mp4: video frames from memory, each wav sidecar (and the mix
 //! of them) through the windows aac encoder on its own thread, one pass write
 
-use crate::{aac, av1, h264, mp4, wav};
+use crate::{aac, av1, demux, h264, mp4, wav};
 use anyhow::{bail, Context, Result};
 use std::fs::File;
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::Instant;
@@ -57,6 +57,23 @@ impl std::fmt::Display for Unsupported {
 }
 
 impl std::error::Error for Unsupported {}
+
+/// the mp4 read back from disk does not match what was planned. a bug in this writer, the
+/// caller muxes the clip again through ffmpeg and counts it against the experiment
+#[derive(Debug)]
+pub struct VerifyFailed(pub String);
+
+impl std::fmt::Display for VerifyFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "native mux wrote a bad mp4: {}", self.0)
+    }
+}
+
+impl std::error::Error for VerifyFailed {}
+
+/// in every native mp4 so clips from a writer version found broken later can be told apart.
+/// bump the number with any change to what gets written
+pub const ENCODER_TAG: &str = "setsu native mux 1";
 
 const MIX_TITLE: &str = "Mix";
 /// share of the progress bar the audio encode covers, the write is the rest
@@ -182,7 +199,7 @@ pub fn write_clip(
     }
 
     let write_started = Instant::now();
-    let plan = mp4::plan(&tracks);
+    let plan = mp4::plan(&tracks, ENCODER_TAG);
     let audio_offsets: Vec<Vec<usize>> = encoded_tracks
         .iter()
         .map(|(_, e)| {
@@ -222,6 +239,14 @@ pub fn write_clip(
         bail!("mp4 came out {written} bytes, planned {}", plan.total_bytes);
     }
     drop(file);
+    verify(out, &tracks, &plan, |ti, i, buf| {
+        if ti == 0 {
+            video_samples.write(video, i, buf);
+        } else {
+            let offs = &audio_offsets[ti - 1];
+            buf.extend_from_slice(&encoded_tracks[ti - 1].1.frames.data[offs[i]..offs[i + 1]]);
+        }
+    })?;
     progress.report(1.0);
     Ok(WriteStats {
         audio_streams: encoded_tracks.len(),
@@ -230,6 +255,62 @@ pub fn write_clip(
         write_ms: write_started.elapsed().as_millis() as u64,
         bytes: written,
     })
+}
+
+/// the file's own moov against the plan, every sample's offset, size and time, then the first
+/// and last sample of each track byte for byte. a few ms on a 60 s clip
+fn verify(out: &Path, tracks: &[mp4::Track], plan: &mp4::Plan, sample: impl Fn(usize, usize, &mut Vec<u8>)) -> Result<()> {
+    let fail = |m: String| -> anyhow::Error { VerifyFailed(m).into() };
+    let len = std::fs::metadata(out).map_err(|e| fail(format!("stat: {e}")))?.len();
+    if len != plan.total_bytes {
+        return Err(fail(format!("{len} bytes on disk, planned {}", plan.total_bytes)));
+    }
+    let movie = demux::read(out).map_err(|e| fail(format!("read back: {e:#}")))?;
+    if movie.tracks.len() != tracks.len() {
+        return Err(fail(format!("{} tracks, wrote {}", movie.tracks.len(), tracks.len())));
+    }
+    for (ti, (got, want)) in movie.tracks.iter().zip(tracks).enumerate() {
+        let kind = if want.codec.is_video() { demux::Kind::Video } else { demux::Kind::Audio };
+        if got.kind != kind || got.timescale != want.timescale || got.samples.len() != want.sizes.len() {
+            return Err(fail(format!(
+                "track {ti}: {:?} {} Hz {} samples, wrote {kind:?} {} Hz {}",
+                got.kind,
+                got.timescale,
+                got.samples.len(),
+                want.timescale,
+                want.sizes.len()
+            )));
+        }
+    }
+    for c in &plan.chunks {
+        let (got, want) = (&movie.tracks[c.track], &tracks[c.track]);
+        let mut at = c.offset;
+        for i in c.first..c.first + c.count {
+            let s = got.samples[i];
+            if s.offset != at || s.size != want.sizes[i] || s.dts != i as u64 * want.delta as u64 {
+                return Err(fail(format!("track {} sample {i} at {} size {} dts {}", c.track, s.offset, s.size, s.dts)));
+            }
+            at += s.size as u64;
+        }
+    }
+    let mut f = File::open(out).map_err(|e| fail(format!("open: {e}")))?;
+    let (mut got, mut want) = (Vec::new(), Vec::new());
+    for (ti, t) in movie.tracks.iter().enumerate() {
+        let Some(last) = t.samples.len().checked_sub(1) else { continue };
+        for i in if last == 0 { vec![0] } else { vec![0, last] } {
+            let s = t.samples[i];
+            got.resize(s.size as usize, 0);
+            f.seek(SeekFrom::Start(s.offset))
+                .and_then(|_| f.read_exact(&mut got))
+                .map_err(|e| fail(format!("track {ti} sample {i}: {e}")))?;
+            want.clear();
+            sample(ti, i, &mut want);
+            if got != want {
+                return Err(fail(format!("track {ti} sample {i} bytes differ")));
+            }
+        }
+    }
+    Ok(())
 }
 
 struct Progress<'a> {
