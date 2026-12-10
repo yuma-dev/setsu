@@ -7,12 +7,14 @@
 //        [--click <css>] [--hover <css>] [--eval <js>] [--wait <ms>] [--pad <px>] [--jpeg]
 //        [--scale 2] [--out <dir>] [--repo <feed clone>]
 //   node scripts/note-shot.mjs --spec shots.json [--scale 2] [--out <dir>]
-//        shots.json: [{ "name", "go", "click", "eval", "hover", "crop", "wait", "pad", "jpeg" }, ...]
+//        shots.json: [{ "name", "go", "click", "eval", "hover", "crop", "wait", "pad", "jpeg", "dump" }, ...]
 //
 // go is "library" or "settings/<section id>" (settings/nav.ts). steps run in that order: go, wait,
 // click, eval, hover, then the shot of crop (the whole window without one). a raw shot straight in a
 // note is rarely right: the bubble shows it ~350 px wide, so a full page turns into a strip nobody
 // can read. crop tight, or shoot at --scale 2 into --out and build a card with note-card.mjs.
+// dump (with --out) is a js expression whose result lands in <name>.json beside the shot, element
+// boxes for an animated card that has to line up with the real ui
 // png for plain ui, --jpeg (q88) when gameplay or thumbnails are in it: a compare shot was 752 KB as png
 //
 // starts its own vite (if 5173 is free) and its own electron window with a debugging port, which
@@ -212,6 +214,7 @@ try {
     }
     fs.writeFileSync(file, img);
     saved.push(file);
+    if (s.dump && out) fs.writeFileSync(path.join(out, `${slug}.json`), JSON.stringify(await page.evaluate(s.dump), null, 1));
     const shown = out ? file : path.relative(repo, file).replace(/\\/g, '/');
     console.log(`${shown}  ${(img.length / 1024).toFixed(0)} KB${clip ? `  ${Math.round(clip.width * scale)}x${Math.round(clip.height * scale)}` : ''}`);
   }
