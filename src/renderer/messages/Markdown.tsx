@@ -123,6 +123,7 @@ function Buttons({ buttons }: { buttons: ButtonSpec[] }) {
       const [route, section] = b.to.split("/");
       if (route === "settings") nav.openSettings(section);
       else if (route === "library") nav.openLibrary();
+      else if (route === "playtime") nav.openPlaytime();
       return;
     }
     setBusy(true);
