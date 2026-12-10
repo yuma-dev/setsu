@@ -615,6 +615,9 @@ pub struct OutputConfig {
     pub keep_sidecars: bool,
     /// AAC bitrate per audio track in the output MP4.
     pub audio_bitrate_bps: u32,
+    /// write the mp4 in-process instead of through ffmpeg; ffmpeg stays the fallback
+    /// for clips the native path does not take
+    pub native_mux: bool,
 }
 
 impl Default for OutputConfig {
@@ -629,6 +632,7 @@ impl Default for OutputConfig {
             ffmpeg_path: None,
             keep_sidecars: true,
             audio_bitrate_bps: 192_000,
+            native_mux: true,
         }
     }
 }

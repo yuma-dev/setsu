@@ -162,10 +162,12 @@ async function cheapDuration(location, clip) {
   return null;
 }
 
-async function fullProbe(location, clip, background = true) {
+/** exact: a merge rebuilds from it and needs ffprobe's bit rates and layouts, the background
+ * compare only needs sizes, rates and durations from the moov box */
+async function fullProbe(location, clip, background = true, exact = false) {
   const hit = cache.probes[clip.name];
-  if (fresh(hit, clip) && hit.full) return hit.info;
-  const info = await media.probeMedia(path.join(location, clip.name), { background });
+  if (fresh(hit, clip) && hit.full && !(exact && hit.info.quick)) return hit.info;
+  const info = await media.probeMedia(path.join(location, clip.name), { background, quick: !exact });
   cache.probes[clip.name] = { size: clip.size, mtimeMs: clip.mtimeMs, duration: info.duration, full: true, info };
   scheduleSave();
   return info;
@@ -469,7 +471,7 @@ async function merge(key, onProgress = () => undefined) {
 
   const [a, b] = await Promise.all([statClip(location, pair.earlier), statClip(location, pair.later)]);
   if (pairKey(a, b) !== key) throw new Error('One of the clips changed on disk. Run the check again.');
-  const [ai, bi] = await Promise.all([fullProbe(location, a, false), fullProbe(location, b, false)]);
+  const [ai, bi] = await Promise.all([fullProbe(location, a, false, true), fullProbe(location, b, false, true)]);
   const A = { ...a, path: path.join(location, a.name), info: ai };
   const B = { ...b, path: path.join(location, b.name), info: bi };
 

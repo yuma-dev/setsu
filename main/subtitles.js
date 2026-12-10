@@ -154,7 +154,18 @@ function install(onProgress) {
 }
 
 /** 16 kHz mono wav of the chosen streams (mixed when several) over start..end */
-function extractAudio(ffmpegPath, input, streams, start, end, wav) {
+async function extractAudio(ffmpegPath, input, streams, start, end, wav) {
+  const dur = Math.max(0.1, end - start);
+  let picked = streams;
+  if (!picked.length) {
+    const p = await require('../player-legacy/mp4').probe(input).catch(() => null);
+    const first = p && p.streams.find((s) => s.codec_type === 'audio');
+    picked = first ? [first.index] : [];
+  }
+  if (picked.length && Number.isFinite(dur)) {
+    const done = await require('./media-helper').pcm(input, picked, { rate: RATE, format: 's16', start, dur, out: wav });
+    if (done) return;
+  }
   const args = ['-y', '-v', 'error', '-ss', String(start), '-t', String(Math.max(0.1, end - start)), '-i', input];
   if (streams.length > 1) {
     const ins = streams.map((s) => `[0:${s}]`).join('');

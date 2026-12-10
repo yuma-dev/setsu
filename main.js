@@ -2044,6 +2044,7 @@ app.on('before-quit', () => {
   // the process is gone before an async write lands
   loudnessModule.flushSync();
   bootTrace.flush();
+  require('./main/media-helper').stop();
 });
 
 ipcMain.handle("regenerate-thumbnail-for-trim", async (event, clipName, startTime) => {

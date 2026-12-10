@@ -17,7 +17,8 @@ use clipdip_audio::{list_devices, AudioCapture, AudioDeviceInfo, AudioKind, Devi
 use clipdip_capture::{CaptureBackend, Capturer};
 use clipdip_encoder::{ActiveCodec, CodecPreference, EncoderConfig, NvEncoderD3D11, RateControl};
 use clipdip_muxer::{
-    mux_with_progress, resolve_ffmpeg_path, AudioTrack, MuxOptions, MuxProgress, VideoBitstream,
+    mux_native, mux_with_progress, resolve_ffmpeg_path, AudioTrack, ClipVideo, Frame, MuxOptions,
+    MuxProgress, Unsupported, VideoBitstream, VideoCodec,
 };
 use clipdip_ringbuf::{EncodedPacket, MediaClock, PacketRing, STREAM_VIDEO};
 
@@ -1515,49 +1516,61 @@ fn save_clip_with_stem(
         .with_context(|| format!("create output dir {}", cfg.output.directory.display()))?;
 
     let save_started = Instant::now();
-    let mut vf = File::create(&video_path)
-        .inspect_err(|e| report_disk_error("create", e))
-        .with_context(|| format!("create {}", video_path.display()))?;
-    // ffmpeg's obu demuxer needs every TU (incl. sequence header) to start with a TD, else
-    // "Missing Temporal Delimiter"; nvEncGetSequenceParams gives a bare SEQ_HDR.
-    // a TU of its own took frame slot 0 in the demuxer, so every clip held its keyframe
-    // for two frames and ran one frame behind the audio. it goes inside the first TU now
-    let mut first_written = false;
-    if matches!(codec, ActiveCodec::Av1) && !codec_header.is_empty() {
-        // OBU_TEMPORAL_DELIMITER, obu_has_size_field=1, payload size=0
-        const AV1_TD: [u8; 2] = [0x12, 0x00];
-        let first = video_pkts.first().map(|p| &p.bytes[..]).unwrap_or(&[]);
-        let (lead, rest): (&[u8], &[u8]) = if first.starts_with(&AV1_TD) {
-            first_written = true;
-            (&AV1_TD, &first[AV1_TD.len()..])
-        } else {
-            (&AV1_TD, &[])
-        };
-        for (part, what) in [(lead, "TD"), (&codec_header[..], "SEQ_HDR"), (rest, "first TU")] {
-            vf.write_all(part)
+    let native = cfg.output.native_mux;
+    // the native mux reads the frames from memory, so the raw sidecar is only written for an
+    // ffmpeg mux (off or fallback) or keep_sidecars, which gets it after the mp4 is out
+    let write_video_sidecar = |show_progress: bool| -> Result<()> {
+        let mut vf = File::create(&video_path)
+            .inspect_err(|e| report_disk_error("create", e))
+            .with_context(|| format!("create {}", video_path.display()))?;
+        // ffmpeg's obu demuxer needs every TU (incl. sequence header) to start with a TD, else
+        // "Missing Temporal Delimiter"; nvEncGetSequenceParams gives a bare SEQ_HDR.
+        // a TU of its own took frame slot 0 in the demuxer, so every clip held its keyframe
+        // for two frames and ran one frame behind the audio. it goes inside the first TU now
+        let mut first_written = false;
+        if matches!(codec, ActiveCodec::Av1) && !codec_header.is_empty() {
+            // OBU_TEMPORAL_DELIMITER, obu_has_size_field=1, payload size=0
+            const AV1_TD: [u8; 2] = [0x12, 0x00];
+            let first = video_pkts.first().map(|p| &p.bytes[..]).unwrap_or(&[]);
+            let (lead, rest): (&[u8], &[u8]) = if first.starts_with(&AV1_TD) {
+                first_written = true;
+                (&AV1_TD, &first[AV1_TD.len()..])
+            } else {
+                (&AV1_TD, &[])
+            };
+            for (part, what) in [(lead, "TD"), (&codec_header[..], "SEQ_HDR"), (rest, "first TU")] {
+                vf.write_all(part)
+                    .inspect_err(|e| report_disk_error("header", e))
+                    .with_context(|| format!("write {what} to {}", video_path.display()))?;
+            }
+        } else if !codec_header.is_empty() {
+            vf.write_all(codec_header)
                 .inspect_err(|e| report_disk_error("header", e))
-                .with_context(|| format!("write {what} to {}", video_path.display()))?;
+                .with_context(|| format!("write header to {}", video_path.display()))?;
         }
-    } else if !codec_header.is_empty() {
-        vf.write_all(codec_header)
-            .inspect_err(|e| report_disk_error("header", e))
-            .with_context(|| format!("write header to {}", video_path.display()))?;
-    }
-    report(SaveStage::WritingVideo, 0.0);
-    let total_pkts = video_pkts.len().max(1);
-    // every 2% of the packets, plenty for a bar and nothing next to the write itself
-    let step = (total_pkts / 50).max(1);
-    for (i, p) in video_pkts.iter().enumerate().skip(first_written as usize) {
-        vf.write_all(&p.bytes)
-            .inspect_err(|e| report_disk_error("packet", e))
-            .with_context(|| format!("write {}", video_path.display()))?;
-        if i % step == 0 {
-            report(SaveStage::WritingVideo, VIDEO_WRITE_SHARE * i as f32 / total_pkts as f32);
+        if show_progress {
+            report(SaveStage::WritingVideo, 0.0);
         }
+        let total_pkts = video_pkts.len().max(1);
+        // every 2% of the packets, plenty for a bar and nothing next to the write itself
+        let step = (total_pkts / 50).max(1);
+        for (i, p) in video_pkts.iter().enumerate().skip(first_written as usize) {
+            vf.write_all(&p.bytes)
+                .inspect_err(|e| report_disk_error("packet", e))
+                .with_context(|| format!("write {}", video_path.display()))?;
+            if show_progress && i % step == 0 {
+                report(SaveStage::WritingVideo, VIDEO_WRITE_SHARE * i as f32 / total_pkts as f32);
+            }
+        }
+        // no fsync: ffmpeg reads the sidecars back through the page cache and they are
+        // deleted after the mux, flushing 200MB first only delayed the encode
+        Ok(())
+    };
+    if !native {
+        write_video_sidecar(true)?;
     }
-    report(SaveStage::WritingAudio, VIDEO_WRITE_SHARE);
-    // no fsync: ffmpeg reads the sidecars back through the page cache and they are
-    // deleted after the mux, flushing 200MB first only delayed the encode
+    let audio_base = if native { 0.0 } else { VIDEO_WRITE_SHARE };
+    report(SaveStage::WritingAudio, audio_base);
 
     let mut audio_tracks: Vec<AudioTrack> = Vec::new();
     for AudioMeta {
@@ -1626,9 +1639,16 @@ fn save_clip_with_stem(
         ActiveCodec::H264 => VideoBitstream::H264,
         ActiveCodec::Av1 => VideoBitstream::Av1,
     };
-    let mux_base = VIDEO_WRITE_SHARE + AUDIO_WRITE_SHARE;
+    let mux_base = audio_base + AUDIO_WRITE_SHARE;
     report(SaveStage::Muxing, mux_base);
-    let mux_report = |frac: f32| report(SaveStage::Muxing, mux_base + frac * (1.0 - mux_base));
+    // highest fraction sent, f32 bits; an ffmpeg fallback restarts at 0 and the bar holds
+    let mux_high = AtomicU32::new(0);
+    let mux_report = |frac: f32| {
+        if frac > f32::from_bits(mux_high.load(Ordering::Relaxed)) {
+            mux_high.store(frac.to_bits(), Ordering::Relaxed);
+            report(SaveStage::Muxing, mux_base + frac * (1.0 - mux_base));
+        }
+    };
     // ClipLib's per-clip listen, from the wavs while ffmpeg encodes them; same rule for the mix
     // track as the muxer's
     let with_mix = cfg.audio.include_mix && audio_tracks.len() >= 2;
@@ -1641,23 +1661,61 @@ fn save_clip_with_stem(
                 .collect();
             clip_analysis::analyze(&inputs, with_mix).map(|a| (a, started.elapsed()))
         });
-        let muxed = mux_with_progress(
-            &ffmpeg,
-            &video_path,
-            bitstream,
-            actual_fps,
-            &audio_tracks,
-            cfg.audio.include_mix,
-            &mp4_path,
-            MuxOptions::default(),
-            progress.map(|_| MuxProgress {
-                duration_secs: span_secs,
-                report: &mux_report,
-            }),
-        );
+        let muxed = (|| -> Result<&'static str> {
+            if native {
+                let clip = ClipVideo {
+                    codec: match codec {
+                        ActiveCodec::H264 => VideoCodec::H264,
+                        ActiveCodec::Av1 => VideoCodec::Av1,
+                    },
+                    header: codec_header,
+                    frames: video_pkts.iter().map(|p| Frame { data: &p.bytes, key: p.is_keyframe }).collect(),
+                    fps: actual_fps,
+                };
+                let native_report = progress.map(|_| &mux_report as &(dyn Fn(f32) + Sync));
+                match mux_native(&clip, &audio_tracks, cfg.audio.include_mix, &mp4_path, native_report) {
+                    Ok(()) => return Ok("native"),
+                    Err(e) if e.is::<Unsupported>() => info!("{e}, muxing through ffmpeg"),
+                    Err(e) => {
+                        warn!("native mux failed, falling back to ffmpeg: {e:#}");
+                        if let clipdip_diagnostics::Gate::Send { suppressed } =
+                            clipdip_diagnostics::gate("native_mux_failed", Duration::from_secs(600))
+                        {
+                            clipdip_diagnostics::report_error_with(
+                                "native_mux_failed",
+                                clipdip_diagnostics::Severity::Warning,
+                                clipdip_diagnostics::scrub_user_paths(&format!("{e:#}")),
+                                Some(serde_json::json!({
+                                    "codec": video_ext,
+                                    "audio_tracks": audio_tracks.len(),
+                                    "occurrences": suppressed + 1,
+                                })),
+                            );
+                        }
+                    }
+                }
+                write_video_sidecar(false)?;
+            }
+            mux_with_progress(
+                &ffmpeg,
+                &video_path,
+                bitstream,
+                actual_fps,
+                &audio_tracks,
+                cfg.audio.include_mix,
+                &mp4_path,
+                MuxOptions::default(),
+                progress.map(|_| MuxProgress {
+                    duration_secs: span_secs,
+                    report: &mux_report,
+                }),
+            )
+            .context("ffmpeg mux")?;
+            Ok("ffmpeg")
+        })();
         (muxed, listen.join())
     });
-    muxed.context("ffmpeg mux")?;
+    let muxer = muxed?;
     // a missing sidecar only means ClipLib listens itself, so failures just log
     match listened {
         Ok(Ok((Some(analysis), took))) => match clip_analysis::write(&mp4_path, analysis) {
@@ -1694,11 +1752,17 @@ fn save_clip_with_stem(
             "mp4_bytes": mp4_bytes,
             "save_ms": save_started.elapsed().as_millis() as u64,
             "codec": video_ext,
+            "muxer": muxer,
             "audio_tracks": audio_tracks.len(),
             "kind": if t_min_override.is_some() { "recording" } else { "clip" },
             "clips_saved_total": total,
         })),
     );
+    if muxer == "native" && cfg.output.keep_sidecars {
+        if let Err(e) = write_video_sidecar(false) {
+            warn!("video sidecar after the native mux: {e:#}");
+        }
+    }
     Ok(mp4_path)
 }
 

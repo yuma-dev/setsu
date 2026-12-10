@@ -1,6 +1,6 @@
-//! Clip muxing. Two paths: `mux_with_progress` (used today, shells out to
-//! ffmpeg to combine raw h264 + WAV sidecars into an MP4 with N audio streams)
-//! and `ClipWriter` (future libavformat fragmented MP4, stubbed, see HANDOFF.md).
+//! Clip muxing. `mux_native` writes the mp4 in-process (clipdip-media), `mux_with_progress`
+//! shells out to ffmpeg with raw video + WAV sidecars and is the fallback for what the
+//! native path does not take. `ClipWriter` is a stub for a libavformat fragmented MP4.
 //!
 //! timing: `cargo run --release -p clipdip-muxer --example bench_mux -- --clip <mp4>`
 
@@ -297,6 +297,51 @@ pub fn mux_with_progress(
         mix_track = do_mix,
         ?strategy,
         encoder = used.ffmpeg_name(),
+        mux_ms = started.elapsed().as_millis() as u64,
+        "muxed clip"
+    );
+    Ok(())
+}
+
+pub use clipdip_media::{ClipVideo, Frame, Unsupported, VideoCodec};
+
+/// the same clip as [`mux_with_progress`] without an ffmpeg process: video frames straight
+/// from memory (no sidecar), aac from the windows encoder in-process. fails with
+/// [`Unsupported`] for input it does not take, the caller then goes to ffmpeg
+pub fn mux_native(
+    video: &ClipVideo,
+    audio_tracks: &[AudioTrack],
+    include_mix: bool,
+    output_mp4: &Path,
+    progress: Option<&(dyn Fn(f32) + Sync)>,
+) -> Result<()> {
+    let audio: Vec<clipdip_media::ClipAudio> = audio_tracks
+        .iter()
+        .map(|t| clipdip_media::ClipAudio {
+            wav: &t.path,
+            title: &t.title,
+            bitrate_bps: t.bitrate_bps,
+            offset_secs: t.offset_secs,
+        })
+        .collect();
+    let staging = staging_path(output_mp4);
+    let started = Instant::now();
+    let stats = clipdip_media::write_clip(video, &audio, include_mix, &staging, progress).inspect_err(|_| {
+        let _ = std::fs::remove_file(&staging);
+    })?;
+    std::fs::rename(&staging, output_mp4).with_context(|| {
+        format!("rename {} to {}", staging.display(), output_mp4.display())
+    })?;
+    info!(
+        output = %output_mp4.display(),
+        frames = video.frames.len(),
+        audio_sources = audio_tracks.len(),
+        output_audio_streams = stats.audio_streams,
+        mix_track = include_mix && audio_tracks.len() >= 2,
+        encoder = "native",
+        aac_bitrate_bps = stats.aac_bitrate_bps,
+        encode_ms = stats.encode_ms,
+        write_ms = stats.write_ms,
         mux_ms = started.elapsed().as_millis() as u64,
         "muxed clip"
     );

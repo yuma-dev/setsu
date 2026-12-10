@@ -26,3 +26,12 @@ mkdirSync(outDir, { recursive: true });
 const dest = join(outDir, "Setsu Recorder.exe");
 copyFileSync(exe, dest);
 console.log(`vendor-clipdip: Setsu Recorder.exe (${(statSync(dest).size / 1048576).toFixed(1)} MB) -> ${outDir}`);
+
+// the library's audio decode helper (main/media-helper.js); without it the library spawns ffmpeg
+const helper = join(repo, "clipdip", "target", "release", "setsu-media.exe");
+if (existsSync(helper)) {
+  copyFileSync(helper, join(outDir, "setsu-media.exe"));
+  console.log(`vendor-clipdip: setsu-media.exe -> ${outDir}`);
+} else {
+  console.warn(`vendor-clipdip: no ${helper}, the build ships without it`);
+}

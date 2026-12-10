@@ -4,7 +4,10 @@
 const { execFile, spawn } = require('child_process');
 const os = require('os');
 const { Worker } = require('worker_threads');
+const fs = require('fs');
 const { ffmpegPath, ffprobePath } = require('./ffmpeg-binaries');
+const mediaHelper = require('./media-helper');
+const mp4 = require('../player-legacy/mp4');
 
 // alignment pcm: plenty for broadband game audio, a 23 s window is ~740 KB of f32
 const ALIGN_RATE = 8000;
@@ -51,8 +54,52 @@ function fpsOf(stream) {
 
 const numOr = (v, fallback = null) => (Number.isFinite(Number(v)) && v !== '' && v != null ? Number(v) : fallback);
 
-/** the fields the storage tools compare and rebuild from, one ffprobe spawn */
-async function probeMedia(file, { background = false } = {}) {
+/** probeMedia's shape from the moov box alone. no bit rates, channel layout or pixel format, so
+ * not for a merge's inputs; quick: true says so. null when mp4.js can't read the file */
+async function quickProbe(file) {
+  const [p, st] = await Promise.all([mp4.probe(file).catch(() => null), fs.promises.stat(file)]);
+  if (!p) return null;
+  const v = p.streams.find((s) => s.codec_type === 'video');
+  return {
+    duration: p.duration,
+    size: st.size,
+    streams: p.streams.length,
+    video: v
+      ? {
+          codec: v.codec_name || null,
+          width: numOr(v.width, 0),
+          height: numOr(v.height, 0),
+          fps: fpsOf(v),
+          pixFmt: null,
+          bitRate: null,
+          startTime: numOr(v.start_time, 0),
+          duration: numOr(v.duration, p.duration),
+        }
+      : null,
+    audio: p.streams.filter((s) => s.codec_type === 'audio').map((s) => ({
+      index: s.index,
+      codec: s.codec_name || null,
+      sampleRate: numOr(s.sample_rate),
+      channels: numOr(s.channels),
+      layout: null,
+      bitRate: null,
+      startTime: numOr(s.start_time, 0),
+      title: null,
+      handler: s.tags?.handler_name || null,
+      language: s.tags?.language || null,
+      isDefault: Boolean(s.disposition?.default),
+    })),
+    quick: true,
+  };
+}
+
+/** the fields the storage tools compare and rebuild from, one ffprobe spawn. quick reads the moov
+ * box instead when it can, for callers that only compare */
+async function probeMedia(file, { background = false, quick = false } = {}) {
+  if (quick) {
+    const q = await quickProbe(file);
+    if (q) return q;
+  }
   const out = await run(ffprobePath, ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', file], { background });
   const parsed = JSON.parse(out || '{}');
   const streams = Array.isArray(parsed.streams) ? parsed.streams : [];
@@ -91,8 +138,25 @@ async function probeMedia(file, { background = false } = {}) {
   };
 }
 
+/** audio stream indices from the moov box, null when mp4.js can't read it */
+async function audioStreams(file) {
+  const p = await mp4.probe(file).catch(() => null);
+  return p ? p.streams.filter((s) => s.codec_type === 'audio').map((s) => s.index) : null;
+}
+
+const f32Of = (buf) => {
+  const copy = new Float32Array(Math.floor(buf.length / 4));
+  new Uint8Array(copy.buffer).set(buf.subarray(0, copy.length * 4));
+  return copy;
+};
+
 /** mono f32 pcm of [start, start+dur) with every audio track summed, so a muted mic track can't blank it */
 async function extractPcm(file, start, dur, audioCount, { background = false } = {}) {
+  const streams = await audioStreams(file);
+  if (streams && streams.length >= audioCount && audioCount > 0) {
+    const r = await mediaHelper.pcm(file, streams.slice(0, audioCount), { rate: ALIGN_RATE, format: 'f32', start, dur, background });
+    if (r) return f32Of(r.data);
+  }
   const args = ['-hide_banner', '-loglevel', 'error', '-ss', start.toFixed(4), '-t', dur.toFixed(4), '-i', file, '-vn'];
   if (audioCount > 1) {
     const inputs = Array.from({ length: audioCount }, (_, i) => `[0:a:${i}]`).join('');
@@ -101,10 +165,7 @@ async function extractPcm(file, start, dur, audioCount, { background = false } =
     args.push('-map', '0:a:0', '-ac', '1', '-ar', String(ALIGN_RATE));
   }
   args.push('-f', 'f32le', '-');
-  const buf = await run(ffmpegPath, args, { background, buffer: true, maxBuffer: 64 * 1024 * 1024 });
-  const copy = new Float32Array(Math.floor(buf.length / 4));
-  new Uint8Array(copy.buffer).set(buf.subarray(0, copy.length * 4));
-  return copy;
+  return f32Of(await run(ffmpegPath, args, { background, buffer: true, maxBuffer: 64 * 1024 * 1024 }));
 }
 
 // trim scrubbing pcm: enough for voices and game sfx at up to 4x, ~2.9 MB of s16 a minute
@@ -116,10 +177,18 @@ const SCRUB_RATE = 24000;
  * @param {{ streamIndex: number, volume: number }[] | null} mix
  */
 async function extractScrubPcm(file, mix) {
+  const tracks = Array.isArray(mix) ? mix.filter((t) => Number.isInteger(t && t.streamIndex) && t.streamIndex >= 0) : null;
+  if (tracks && tracks.length === 0) return null;
+  const first = tracks ? null : (await audioStreams(file))?.[0];
+  if (tracks || first != null) {
+    const streams = tracks
+      ? tracks.map((t) => ({ index: t.streamIndex, volume: Math.max(0, Number(t.volume) || 0) }))
+      : [{ index: first, volume: 1 }];
+    const r = await mediaHelper.pcm(file, streams, { rate: SCRUB_RATE, format: 's16' });
+    if (r) return { rate: SCRUB_RATE, pcm: r.data };
+  }
   const args = ['-hide_banner', '-loglevel', 'error', '-i', file, '-vn'];
-  if (Array.isArray(mix)) {
-    const tracks = mix.filter((t) => Number.isInteger(t && t.streamIndex) && t.streamIndex >= 0);
-    if (tracks.length === 0) return null;
+  if (tracks) {
     const parts = tracks.map((t, i) => `[0:${t.streamIndex}]volume=${Math.max(0, Number(t.volume) || 0).toFixed(4)}[s${i}]`);
     const inputs = tracks.map((_, i) => `[s${i}]`).join('');
     const mixed = tracks.length > 1 ? `${inputs}amix=inputs=${tracks.length}:normalize=0:duration=longest,` : `${inputs}`;
@@ -440,8 +509,28 @@ async function encodeMerge({ first, second, offset, output, nvencAvailable, audi
   throw lastError || new Error('Merge encode failed');
 }
 
-/** latest keyframe at or before t, decoding keyframes only over a short span first */
+/** latest keyframe at or before t on the first video track, from the sample tables */
+async function keyframeFromTables(file, t) {
+  const fh = await mp4.open(file);
+  try {
+    const v = (await mp4.readTracks(fh)).find((tr) => tr && tr.kind === 'video');
+    if (!v) return null;
+    let best = null;
+    for (let i = 0; i < v.count; i++) {
+      if (v.keys[i] && v.times[i] <= t + 1e-3 && (best == null || v.times[i] > best)) best = v.times[i];
+    }
+    return best;
+  } finally {
+    await fh.close();
+  }
+}
+
+/** latest keyframe at or before t. ffprobe decodes keyframes over a short span when the tables
+ * can't be read */
 async function keyframeAtOrBefore(file, t) {
+  if (t <= 0) return 0;
+  const fromTables = await keyframeFromTables(file, t).catch(() => null);
+  if (fromTables != null) return Math.max(0, fromTables);
   const read = async (from) => {
     const out = await run(ffprobePath, [
       '-v', 'error', '-select_streams', 'v:0', '-skip_frame', 'nokey',
@@ -457,7 +546,6 @@ async function keyframeAtOrBefore(file, t) {
     }
     return best;
   };
-  if (t <= 0) return 0;
   let kf = await read(Math.max(0, t - 15));
   if (kf == null && t > 15) kf = await read(0);
   return kf == null ? 0 : Math.max(0, kf);
@@ -477,6 +565,7 @@ async function streamCopyCut(file, kf, end, output) {
 module.exports = {
   extractScrubPcm,
   probeMedia,
+  quickProbe,
   extractPcm,
   xcorr,
   xcorrKernel,
