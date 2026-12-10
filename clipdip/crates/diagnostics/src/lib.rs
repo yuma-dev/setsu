@@ -325,7 +325,6 @@ pub fn global() -> Option<Arc<Diagnostics>> {
     GLOBAL.get().cloned()
 }
 
-/// Cheap; manager only re-sends when the value changed. No-op if disabled.
 /// experiments on in this process, comma separated. every event carries it as `context.exp`
 /// so an error can be filtered by what was on when it happened
 static EXPERIMENTS: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
@@ -340,6 +339,7 @@ pub fn experiments() -> String {
     EXPERIMENTS.lock().map(|e| e.clone()).unwrap_or_default()
 }
 
+/// Cheap; manager only re-sends when the value changed. No-op if disabled.
 pub fn update_app_info(app: serde_json::Value) {
     if let Some(d) = GLOBAL.get() {
         if d.is_enabled() {

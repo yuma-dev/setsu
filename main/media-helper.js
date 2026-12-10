@@ -40,13 +40,14 @@ function locate() {
 
 let exePath;
 let disabled = false;
-// the native_media experiment (main/experiments.js); off means never spawned, every caller's ffmpeg path
-let enabled = false;
+// the native_media experiment (main/experiments.js), asked per job: a strike or a remote switch
+// off mid session stops it at the next job. off means never spawned, every caller's ffmpeg path
+let isOn = () => false;
 let onCrash = null;
 
-/** @param {{ enabled: boolean, onExit?: (code: number|null, signal: string|null) => void }} opts */
+/** @param {{ isOn: () => boolean, onExit?: (code: number|null, signal: string|null) => void }} opts */
 function configure(opts) {
-  enabled = Boolean(opts.enabled);
+  isOn = opts.isOn;
   onCrash = opts.onExit || null;
 }
 let child = null;
@@ -156,8 +157,12 @@ function onExit(c, code, signal, stderr) {
 }
 
 function start() {
+  if (!isOn()) {
+    if (child) stop();
+    return null;
+  }
   if (child) return child;
-  if (disabled || !enabled) return null;
+  if (disabled) return null;
   if (exePath === undefined) {
     exePath = locate();
     if (!exePath) logger().info('[media-helper] no setsu-media.exe, ffmpeg does the audio');

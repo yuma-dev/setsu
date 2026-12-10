@@ -121,7 +121,7 @@ const TITLES: Record<SectionId, string[]> = {
   cliplib: ["Setsu account", "API tokens", "Create token", "Invite codes", "Invite friends"],
   "dev-messages": ["Release notes", "Broadcasts", "Publish"],
   whatsnew: ["Release notes", "Changelog", "Updates", "Announcements"],
-  experimental: ["Experiments", "Native media", "Report a problem"],
+  experimental: ["How these work", "Native media", "Turn it on", "Report a problem"],
   about: ["Updates", "Check for updates", "Report a problem", "Send diagnostics", "Anonymous diagnostics"],
   "clipdip-general": ["Enable Setsu Recorder", "Start with Windows", "Process", "Setsu Recorder binary", "Diagnostics"],
   "clipdip-video": [

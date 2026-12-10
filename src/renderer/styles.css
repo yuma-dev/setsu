@@ -4474,6 +4474,11 @@ body.marquee-active .clip-item {
 .exp-stage-beta {
   color: #e3c06b;
 }
+/* set-status breaks anywhere for paths, these are sentences */
+.exp-status .set-status {
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
 .exp-stage-tweak {
   color: var(--color-text-secondary);
 }

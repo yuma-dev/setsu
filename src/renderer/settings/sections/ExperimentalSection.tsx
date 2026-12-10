@@ -61,7 +61,7 @@ function Experiment({ e, forced }: { e: ExperimentItem; forced: boolean }) {
 
   return (
     <SetGroup title={e.title} aside={<span className={`exp-stage exp-stage-${e.stage}`}>{e.stage}</span>}>
-      <SetRow title={e.title} description={e.description} status={status}>
+      <SetRow title="Turn it on" description={e.description} status={status ? <div className="exp-status">{status}</div> : null}>
         <div className="set-btn-row">
           {e.restartNeeded ? (
             <button type="button" className="btn" onClick={() => void restart()}>
@@ -114,7 +114,7 @@ export default function ExperimentalSection() {
     <>
       <SetGroup title="Experiments" aside={<FlaskConical size={14} />}>
         <SetRow
-          title="Experiments"
+          title="How these work"
           description="Things still being tried out. They can break. If one crashes or saves a bad clip, Setsu turns it off by itself and tells you. Each one applies after a restart."
           status={
             state?.forced ? (
