@@ -77,6 +77,7 @@ export interface ClipdipConfig {
     competing?: boolean;
   };
   telemetry?: { enabled?: boolean };
+  playtime?: { enabled?: boolean };
   profile?: { report_interval_ms?: number };
   [key: string]: unknown;
 }
@@ -522,6 +523,27 @@ type ClipsUnsubscribe = () => void;
 type ClipsEventCallback = (...args: any[]) => void;
 
 /** game a clip was recorded in, from the recorder or the library backfill */
+export interface PlaytimeSpan {
+  s: number;
+  e: number;
+}
+
+export interface PlaytimeGameSpan extends PlaytimeSpan {
+  id: string;
+  name: string;
+  icon: string | null;
+  /** ms the game was open but not in front */
+  away: number;
+  live?: boolean;
+}
+
+export interface PlaytimeData {
+  pc: PlaytimeSpan[];
+  games: PlaytimeGameSpan[];
+  /** unix ms where game history starts; pc time imported from the windows event log can go further back */
+  gamesSince: number | null;
+}
+
 export interface ClipGame {
   /** Discord application id, or steam:<appid> / epic:<id> */
   id: string;
@@ -753,6 +775,12 @@ export interface ClipsApi {
   setClipGame(clipNames: string[], game: GameSearchResult | null): Promise<{ written: number }>;
   /** null when a pass was already running */
   runGameBackfill(): Promise<{ tagged: number; without: number } | { error: string } | null>;
+
+  /** clipdip's playtime log, oldest first, unix ms; `live` marks the game running right now */
+  getPlaytime(): Promise<PlaytimeData>;
+  deletePlaytime(): Promise<{ success: boolean }>;
+  /** dominant hue per icon url, null for black and white art */
+  playtimeIconHues(urls: string[]): Promise<Record<string, { h: number; s: number } | null>>;
 
   getRecap(year: number): Promise<RecapData>;
   /** cheap, cached ten minutes in main; the rail button only shows when ok */

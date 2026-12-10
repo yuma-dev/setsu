@@ -20,6 +20,7 @@ pub struct Config {
     pub discord: DiscordConfig,
     pub telemetry: TelemetryConfig,
     pub memory: MemoryConfig,
+    pub playtime: PlaytimeConfig,
     /// Ring buffer evicts by time to hold exactly this much footage; see
     /// [`Config::ring_byte_budget`] for the memory ceiling.
     pub replay_seconds: u32,
@@ -53,6 +54,7 @@ impl Default for Config {
             discord: DiscordConfig::default(),
             telemetry: TelemetryConfig::default(),
             memory: MemoryConfig::default(),
+            playtime: PlaytimeConfig::default(),
             replay_seconds: 60,
             config_revision: CONFIG_REVISION,
         }
@@ -784,6 +786,20 @@ pub struct TelemetryConfig {
 }
 
 impl Default for TelemetryConfig {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
+/// Local log of when the PC was on and which game ran, for ClipLib's Playtime page. Stays on
+/// this PC; `enabled = false` stops writing, what's there stays until ClipLib deletes it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlaytimeConfig {
+    pub enabled: bool,
+}
+
+impl Default for PlaytimeConfig {
     fn default() -> Self {
         Self { enabled: true }
     }

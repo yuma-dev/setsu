@@ -6,6 +6,7 @@ import {
   Code2,
   FolderOpen,
   HardDrive,
+  Hourglass,
   Info,
   Keyboard,
   Mic,
@@ -28,6 +29,7 @@ export type SectionId =
   | "audio"
   | "export"
   | "storage"
+  | "playtime"
   | "shortcuts"
   | "cliplib"
   | "whatsnew"
@@ -58,6 +60,7 @@ export const NAV_GROUPS: { label?: string; items: SectionDef[] }[] = [
       { id: "audio", label: "Audio", icon: AudioLines, blurb: "Waveforms and even loudness across clips" },
       { id: "export", label: "Export & Import", icon: Clapperboard, blurb: "Export presets and clip imports" },
       { id: "storage", label: "Storage", icon: HardDrive, blurb: "What takes up space, and ways to get it back" },
+      { id: "playtime", label: "Playtime", icon: Hourglass, blurb: "What you played and when. Kept on this PC only" },
       { id: "shortcuts", label: "Shortcuts", icon: Keyboard, blurb: "Player keyboard bindings" },
       { id: "cliplib", label: "Setsu", icon: Share2, blurb: "Account, invite codes, and API tokens" },
       { id: "whatsnew", label: "What's new", icon: Sparkles, blurb: "Notes on each update and announcements" },

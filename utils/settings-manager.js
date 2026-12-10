@@ -46,6 +46,8 @@ const DEFAULT_SETTINGS = {
   messagesDismissed: [],
   messagesRead: [],
   iconGreyscale: false,
+  // game ids left out of Settings, Playtime
+  playtimeHidden: [],
   // loudness matching: clips without a custom volume play at targetLufs; null target
   // means the library median. levels come from the audio analysis every clip gets once
   // (<clips>/.clip_metadata/analysis_v1), indexed in loudness_v1.json

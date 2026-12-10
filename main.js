@@ -245,6 +245,7 @@ const gameBackfillModule = lazyModule('./main/game-backfill');
 const gamesModule = lazyModule('./main/games');
 // year recap numbers and its card export
 const recapModule = lazyModule('./main/recap');
+const playtimeModule = lazyModule('./main/playtime');
 
 // FFmpeg verification (and the NVENC probe it chains) runs from
 // runDeferredServices() once the library is on screen; see there.
@@ -301,7 +302,7 @@ const DEFERRED_STEP_GAP_MS = 120;
 async function runDeferredServices() {
   bootTrace.mark('deferred_start');
   const gap = () => delay(DEFERRED_STEP_GAP_MS);
-  // Bench bisecting: CLIPLIB_SKIP_DEFERRED=updater,discord,ffmpeg,machine,clipdip,pins,warm
+  // Bench bisecting: CLIPLIB_SKIP_DEFERRED=updater,discord,ffmpeg,machine,clipdip,pins,warm,playtime
   const skip = new Set(String(process.env.CLIPLIB_SKIP_DEFERRED || '').split(',').filter(Boolean));
   const win = mainWindow;
   if (win && !win.isDestroyed() && !skip.has('updater')) {
@@ -365,6 +366,11 @@ async function runDeferredServices() {
   });
   bootTrace.mark('deferred_pins_done');
 
+  // the playtime import reads clipdip logs that rotate within days, so it can't wait for someone to
+  // open Settings. a few minutes in, clipdip has written its first span by then
+  if (!skip.has('playtime')) setTimeout(() => {
+    playtimeModule.getPlaytime().catch((error) => logger.warn(`playtime import failed: ${error.message}`));
+  }, 4 * 60_000);
   // newest clips are the likeliest first opens; warm them once other deferred work settles.
   if (!skip.has('warm')) setTimeout(() => clipWarmer.warmMany(lastClipNames, 12), 3000);
   // resumes the one-time library listen; no-op once every clip has its sidecar
@@ -2270,6 +2276,9 @@ ipcMain.handle('get-library-games', (event, clipNames) => gamesModule.getLibrary
 ipcMain.handle('get-played-games', () => gamesModule.getPlayedGames());
 
 ipcMain.handle('get-recap', (event, year) => recapModule.getRecap(year, getSettings));
+ipcMain.handle('get-playtime', () => playtimeModule.getPlaytime());
+ipcMain.handle('delete-playtime', () => playtimeModule.deletePlaytime());
+ipcMain.handle('playtime-icon-hues', (event, urls) => playtimeModule.getIconHues(Array.isArray(urls) ? urls : []));
 ipcMain.handle('recap-eligible', (event, year) => recapModule.recapEligible(year, getSettings));
 ipcMain.handle('recap-inline-images', (event, srcs) => recapModule.inlineImages(srcs));
 ipcMain.handle('save-recap-card', (event, dataUrl, fileName) => recapModule.saveCard(mainWindow, dataUrl, fileName));
