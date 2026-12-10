@@ -1,6 +1,6 @@
 # Setsu Privacy Policy
 
-**Last updated: 17 October 2026**
+**Last updated: 10 December 2026**
 
 ## 1. Who is responsible (Controller)
 
@@ -29,6 +29,9 @@ Most of what Setsu does happens entirely locally and never reaches us or any thi
   (renames, trims, speed/volume changes, tag edits, and when you shared a clip). This log
   stays on your machine and is **never uploaded automatically**. It may contain clip names
   and your sharing history.
+- **Experiments** (`experiments.json`): which experimental features you turned on, and
+  when and why one was turned off. Messages meant for people who use an experiment are
+  picked on your device from this file.
 - **Minor UI state** (e.g. whether the sidebar is pinned).
 
 You can delete any of this at any time by deleting the corresponding files or your clips.
@@ -144,6 +147,9 @@ machine can be matched.
     **That log itself is never uploaded**, and the rollup carries no clip names, custom
     names, tag text, folder paths or share ids.
   - a **session end** notice when the app closes.
+  - if you turned on an **experimental feature** in Settings > Experimental: its id on the
+    heartbeat and on every event, a notice when you switch one, and a crash report if it
+    breaks and gets turned off. Nothing extra is sent with no experiment on.
 - **What the recorder sends automatically (if not disabled):** heartbeats, hardware and
   capture configuration, and capture/encoder/save failures. See `clipdip/TELEMETRY.md`.
 - **Note on log contents:** crash reports attach a **short compressed tail of the app log**.

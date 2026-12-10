@@ -18,7 +18,7 @@ use clipdip_capture::{CaptureBackend, Capturer};
 use clipdip_encoder::{ActiveCodec, CodecPreference, EncoderConfig, NvEncoderD3D11, RateControl};
 use clipdip_muxer::{
     mux_native, mux_with_progress, resolve_ffmpeg_path, AudioTrack, ClipVideo, Frame, MuxOptions,
-    MuxProgress, Unsupported, VideoBitstream, VideoCodec,
+    MuxProgress, Unsupported, VerifyFailed, VideoBitstream, VideoCodec,
 };
 use clipdip_ringbuf::{EncodedPacket, MediaClock, PacketRing, STREAM_VIDEO};
 
@@ -1516,7 +1516,7 @@ fn save_clip_with_stem(
         .with_context(|| format!("create output dir {}", cfg.output.directory.display()))?;
 
     let save_started = Instant::now();
-    let native = cfg.output.native_mux;
+    let native = crate::experiments::on(cfg, crate::experiments::NATIVE_MEDIA);
     // the native mux reads the frames from memory, so the raw sidecar is only written for an
     // ffmpeg mux (off or fallback) or keep_sidecars, which gets it after the mp4 is out
     let write_video_sidecar = |show_progress: bool| -> Result<()> {
@@ -1673,9 +1673,22 @@ fn save_clip_with_stem(
                     fps: actual_fps,
                 };
                 let native_report = progress.map(|_| &mux_report as &(dyn Fn(f32) + Sync));
-                match mux_native(&clip, &audio_tracks, cfg.audio.include_mix, &mp4_path, native_report) {
+                let muxed = {
+                    let _inflight = crate::experiments::Inflight::begin(crate::experiments::NATIVE_MEDIA, "native mux");
+                    mux_native(&clip, &audio_tracks, cfg.audio.include_mix, &mp4_path, native_report)
+                };
+                match muxed {
                     Ok(()) => return Ok("native"),
                     Err(e) if e.is::<Unsupported>() => info!("{e}, muxing through ffmpeg"),
+                    // the writer itself is wrong, so no more native saves; this one still comes out
+                    Err(e) if e.is::<VerifyFailed>() => {
+                        warn!("{e:#}, muxing through ffmpeg");
+                        crate::experiments::strike(
+                            crate::experiments::NATIVE_MEDIA,
+                            "verify",
+                            &format!("{e:#} ({video_ext}, {} audio)", audio_tracks.len()),
+                        );
+                    }
                     Err(e) => {
                         warn!("native mux failed, falling back to ffmpeg: {e:#}");
                         if let clipdip_diagnostics::Gate::Send { suppressed } =

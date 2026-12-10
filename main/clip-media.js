@@ -96,7 +96,7 @@ async function quickProbe(file) {
 /** the fields the storage tools compare and rebuild from, one ffprobe spawn. quick reads the moov
  * box instead when it can, for callers that only compare */
 async function probeMedia(file, { background = false, quick = false } = {}) {
-  if (quick) {
+  if (quick && require('./experiments').isOn('native_media')) {
     const q = await quickProbe(file);
     if (q) return q;
   }

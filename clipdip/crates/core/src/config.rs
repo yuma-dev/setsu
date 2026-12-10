@@ -21,6 +21,7 @@ pub struct Config {
     pub telemetry: TelemetryConfig,
     pub memory: MemoryConfig,
     pub playtime: PlaytimeConfig,
+    pub experiments: ExperimentsConfig,
     /// Ring buffer evicts by time to hold exactly this much footage; see
     /// [`Config::ring_byte_budget`] for the memory ceiling.
     pub replay_seconds: u32,
@@ -55,6 +56,7 @@ impl Default for Config {
             telemetry: TelemetryConfig::default(),
             memory: MemoryConfig::default(),
             playtime: PlaytimeConfig::default(),
+            experiments: ExperimentsConfig::default(),
             replay_seconds: 60,
             config_revision: CONFIG_REVISION,
         }
@@ -615,9 +617,6 @@ pub struct OutputConfig {
     pub keep_sidecars: bool,
     /// AAC bitrate per audio track in the output MP4.
     pub audio_bitrate_bps: u32,
-    /// write the mp4 in-process instead of through ffmpeg; ffmpeg stays the fallback
-    /// for clips the native path does not take
-    pub native_mux: bool,
 }
 
 impl Default for OutputConfig {
@@ -632,7 +631,6 @@ impl Default for OutputConfig {
             ffmpeg_path: None,
             keep_sidecars: true,
             audio_bitrate_bps: 192_000,
-            native_mux: true,
         }
     }
 }
@@ -1106,4 +1104,13 @@ mod tests {
         let budget = cfg.ring_byte_budget_with_ram(32 * GIB) as u64;
         assert!(budget > 2 * GIB, "got {budget}");
     }
+}
+
+/// written by ClipLib's Settings, Experimental (src/shared/experiments.js), every one off by
+/// default. a strike file can still turn one off, see [`crate::experiments`]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ExperimentsConfig {
+    /// mp4 written in-process instead of through ffmpeg, ffmpeg stays the fallback
+    pub native_media: bool,
 }

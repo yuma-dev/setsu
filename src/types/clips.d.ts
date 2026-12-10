@@ -83,6 +83,39 @@ export interface ClipdipConfig {
 }
 
 /** Where a clip's playback volume comes from; gain fields only when source is normalized. */
+/** main/experiments.js list() */
+export interface ExperimentItem {
+  id: string;
+  title: string;
+  description: string;
+  stage: "alpha" | "beta" | "tweak";
+  since: string;
+  recorder: boolean;
+  /** the user's choice */
+  on: boolean;
+  /** what runs this session */
+  active: boolean;
+  restartNeeded: boolean;
+  struck: { at: string; reason: string; by: string; detail?: string; version: string; revision: number } | null;
+  retry: boolean;
+  killed: { reason: string } | null;
+  everOn: boolean;
+}
+
+export interface ExperimentsState {
+  /** SETSU_EXPERIMENTS is set, toggles do nothing */
+  forced: boolean;
+  items: ExperimentItem[];
+}
+
+export interface ExperimentNotice {
+  id: string;
+  title: string;
+  kind: "struck" | "remote";
+  reason: string;
+  at: string;
+}
+
 export interface VolumeDetail {
   volume: number;
   source: "custom" | "normalized" | "default";
@@ -945,6 +978,11 @@ export interface ClipsApi {
   generateDiagnosticsZip(...args: any[]): Promise<any>;
   uploadSessionLogs(...args: any[]): Promise<any>;
   uploadDiagnosticsBundle(...args: any[]): Promise<any>;
+  experimentsList(): Promise<ExperimentsState>;
+  experimentsSet(id: string, on: boolean): Promise<ExperimentsState>;
+  experimentsNotices(): Promise<ExperimentNotice[]>;
+  experimentsRelaunch(): Promise<{ relaunched: boolean }>;
+  experimentsRemote(block: unknown): void;
   logWatchSession(...args: any[]): Promise<any>;
   getFfmpegVersion(): Promise<string>;
   getExportAccelerationStatus(): Promise<any>;
@@ -1038,6 +1076,7 @@ export interface ClipsApi {
   onNewClipAdded(cb: ClipsEventCallback): ClipsUnsubscribe;
   /** the library backfill tagged these clips with their game */
   onGameInfoUpdated(cb: (clipNames: string[]) => void): ClipsUnsubscribe;
+  onExperimentsChanged(cb: (state: ExperimentsState) => void): ClipsUnsubscribe;
   onAnalysisProgress(cb: (p: AnalysisProgress) => void): ClipsUnsubscribe;
   onAnalysisReady(cb: (p: { clipName: string; waveform: ClipWaveform }) => void): ClipsUnsubscribe;
   onLoudnessMeasured(cb: (p: { clipName: string; gain: number; gainDb: number; lufs: number | null; trackGains?: Record<number, number> | null }) => void): ClipsUnsubscribe;

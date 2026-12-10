@@ -326,6 +326,20 @@ pub fn global() -> Option<Arc<Diagnostics>> {
 }
 
 /// Cheap; manager only re-sends when the value changed. No-op if disabled.
+/// experiments on in this process, comma separated. every event carries it as `context.exp`
+/// so an error can be filtered by what was on when it happened
+static EXPERIMENTS: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+pub fn set_experiments(ids: &str) {
+    if let Ok(mut e) = EXPERIMENTS.lock() {
+        *e = ids.to_string();
+    }
+}
+
+pub fn experiments() -> String {
+    EXPERIMENTS.lock().map(|e| e.clone()).unwrap_or_default()
+}
+
 pub fn update_app_info(app: serde_json::Value) {
     if let Some(d) = GLOBAL.get() {
         if d.is_enabled() {
@@ -736,6 +750,19 @@ fn build_wire_event(
     if let Some(msg) = message {
         map.insert("message".into(), truncate(msg, MAX_MESSAGE_LEN).into());
     }
+    let exp = experiments();
+    let context = if exp.is_empty() {
+        context
+    } else {
+        match context {
+            Some(serde_json::Value::Object(mut m)) => {
+                m.insert("exp".into(), exp.into());
+                Some(serde_json::Value::Object(m))
+            }
+            None => Some(serde_json::json!({ "exp": exp })),
+            other => other,
+        }
+    };
     if let Some(ctx) = context {
         // drop oversized context rather than have the whole event rejected 400
         if serde_json::to_string(&ctx).map(|s| s.len()).unwrap_or(0) <= MAX_CONTEXT_BYTES {

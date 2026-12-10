@@ -119,6 +119,8 @@ function summary(md: string): string {
 // first release whose corner knows :::details, older apps print it as text. set at the 3.10.0 draft,
 // change it if the release that ships it ends up numbered differently
 const DETAILS_SINCE = "3.10.0";
+// older apps ignore a broadcast's experiments field and would show it to everyone
+const EXPERIMENTS_SINCE = "3.10.0";
 const usesDetails = (body: string) => /^\s*:::details\[/m.test(body);
 
 function problems(body: string, dir: string): string[] {
@@ -325,6 +327,8 @@ export default function MessagesSection() {
       problems(b.body, dir).forEach((p) => out.push(`"${name}": ${p}`));
       if (usesDetails(b.body) && !(b.minApp && compareVersions(b.minApp, DETAILS_SINCE) >= 0))
         out.push(`"${name}": uses an expandable, set "minApp" to ${DETAILS_SINCE} or older apps show it as raw text`);
+      if (b.experiments?.length && !(b.minApp && compareVersions(b.minApp, EXPERIMENTS_SINCE) >= 0))
+        out.push(`"${name}": aimed at an experiment, set "minApp" to ${EXPERIMENTS_SINCE} or older apps show it to everyone`);
     }
     return out;
   }, [feed, dir]);
@@ -704,6 +708,27 @@ export default function MessagesSection() {
                             <div className="dz-prop-val">
                               <input value={bc.id} readOnly={bcStatus(bc) !== "new"} onChange={(e) => patchBc({ id: slug(e.target.value) })} />
                               <span className="dz-muted">Dismissals are remembered by this, it can't change once published.</span>
+                            </div>
+                          </div>
+                        ) : null}
+                        {bc ? (
+                          <div className="dz-prop">
+                            <span className="dz-prop-key">Experiments</span>
+                            <div className="dz-prop-val">
+                              <input
+                                value={(bc.experiments ?? []).join(", ")}
+                                placeholder="everyone"
+                                onChange={(e) => {
+                                  const ids = e.target.value.split(",").map((s) => s.trim()).filter(Boolean);
+                                  const minApp = ids.length && !(bc.minApp && compareVersions(bc.minApp, EXPERIMENTS_SINCE) >= 0) ? EXPERIMENTS_SINCE : bc.minApp;
+                                  patchBc({ experiments: ids.length ? ids : undefined, minApp, had: ids.length ? bc.had : undefined });
+                                }}
+                              />
+                              <label className="dz-inline">
+                                <input type="checkbox" checked={Boolean(bc.had)} disabled={!bc.experiments?.length} onChange={(e) => patchBc({ had: e.target.checked || undefined })} />
+                                also people who had it on before
+                              </label>
+                              <span className="dz-muted">Ids from main/experiments.js, comma separated. Only people with one on get it. Sets Hide from to {EXPERIMENTS_SINCE}.</span>
                             </div>
                           </div>
                         ) : null}

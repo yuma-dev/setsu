@@ -71,6 +71,8 @@ const state = {
   fatalEventsThisSession: 0,
   capReported: false,
   appInfo: {},
+  // main/experiments.js, comma separated; every event carries it as context.exp
+  experiments: '',
   lastSentAppInfo: null,
   machinePending: null,
   remoteConfig: {},
@@ -270,7 +272,8 @@ function event(code, opts = {}) {
       ...opts.context,
       ...(derived.errno && !opts.context?.errno ? { errno: derived.errno } : {}),
       ...(derived.frames && !opts.context?.frames ? { frames: derived.frames } : {}),
-      ...(result.occurrences > 1 ? { occurrences: result.occurrences } : {})
+      ...(result.occurrences > 1 ? { occurrences: result.occurrences } : {}),
+      ...(state.experiments ? { exp: state.experiments } : {})
     });
 
     const wire = {
@@ -347,6 +350,12 @@ function setAppInfo(partial) {
   } catch {
     /* ignore */
   }
+}
+
+/** ids on this session. into the heartbeat app block too, so a died session shows what was on */
+function setExperiments(ids) {
+  state.experiments = Array.isArray(ids) ? ids.join(',') : '';
+  setAppInfo({ experiments: state.experiments });
 }
 
 function appInfoChanged() {
@@ -724,6 +733,7 @@ module.exports = {
   metric,
   timer,
   setAppInfo,
+  setExperiments,
   setEnabled,
   sessionEnd,
   collectMachine,

@@ -86,6 +86,8 @@ fn run(job: &Job) -> Result<(Value, Option<Vec<u8>>)> {
         "ping" => Ok((json!({ "version": env!("CARGO_PKG_VERSION") }), None)),
         "analyze" => analyze(job).map(|v| (v, None)),
         "pcm" => pcm(job),
+        // ClipLib's __experiments.crash, a real abort so the strike path gets tested
+        "crash" => std::process::abort(),
         other => bail!("unknown op {other}"),
     }
 }

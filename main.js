@@ -345,6 +345,9 @@ async function runDeferredServices() {
   if (!skip.has('machine')) void telemetry.collectMachine({ app, screen, clipLocation: settings.clipLocation });
   await gap();
 
+  // before the recorder starts, so it comes up with this session's experiments
+  if (!skip.has('clipdip')) await require('./main/experiments').syncRecorder(clipdipModule);
+
   // first launch with no clipdip.enabled key auto-enables clipdip (supported hardware only); a
   // failed start records enabled=false so it never loops. later launches just start if enabled.
   if (!skip.has('clipdip')) clipdipModule
@@ -1270,6 +1273,12 @@ async function createWindow() {
     clipdipInstallIdPath: clipdipInstallIdPath(),
     ipcMain
   });
+  require('./main/experiments').attach({
+    telemetry,
+    notify: (channel, payload) => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
+    },
+  });
   reportAppInfo();
   scheduleDynamicAppInfo();
 
@@ -1468,6 +1477,22 @@ app.whenReady().then(async () => {
     else delete process.env.SETSU_FRESH_CLIPS;
   } catch (error) {
     logger.warn(`[fresh-clips] startup swap failed: ${error.message}`);
+  }
+  // fixed for the session before any module picks a media path
+  try {
+    const experiments = require('./main/experiments');
+    experiments.init({
+      userDataDir: app.getPath('userData'),
+      appVersion: app.getVersion(),
+      recorderDataDir: path.dirname(clipdipInstallIdPath() || ''),
+      logger,
+    });
+    require('./main/media-helper').configure({
+      enabled: experiments.isOn('native_media'),
+      onExit: (code, signal) => experiments.helperExited(code, signal),
+    });
+  } catch (error) {
+    logger.warn(`[experiments] init failed, all off: ${error.message}`);
   }
 
   registerCliplibProtocol();
@@ -1724,12 +1749,30 @@ ipcMain.handle("fresh-clips", async (event, op, opts = {}) => {
 });
 
 // dev runs under concurrently -k, electron quitting takes vite down with it, so dev restarts by hand
-ipcMain.handle("fresh-clips-relaunch", () => {
+function relaunchApp() {
   if (isDev) return { relaunched: false };
   const launcher = path.join(path.dirname(process.execPath), LAUNCHER_EXE);
   app.relaunch(require('fs').existsSync(launcher) ? { execPath: launcher, args: [] } : undefined);
   app.quit();
   return { relaunched: true };
+}
+ipcMain.handle("fresh-clips-relaunch", relaunchApp);
+
+// Settings, Experimental (main/experiments.js)
+ipcMain.handle('experiments-list', () => require('./main/experiments').list());
+ipcMain.handle('experiments-set', (event, id, on) => require('./main/experiments').set(String(id), Boolean(on)));
+ipcMain.handle('experiments-notices', () => require('./main/experiments').takeNotices());
+ipcMain.on('experiments-remote', (event, block) => require('./main/experiments').setRemote(block));
+ipcMain.handle('experiments-relaunch', relaunchApp);
+// console only, see preload's __experiments
+ipcMain.handle('experiments-crash', async (event, id, where) => {
+  const experiments = require('./main/experiments');
+  if (where === 'helper') {
+    if (!experiments.isOn(id)) return { ok: false, error: `${id} is not on this session` };
+    await require('./main/media-helper').crash();
+    return { ok: true, crashes: 'one helper abort, two strike it' };
+  }
+  return experiments.simulateCrash(id, where);
 });
 
 ipcMain.handle("save-track-state", async (event, clipName, trackState) => {

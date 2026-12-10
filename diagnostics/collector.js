@@ -29,6 +29,11 @@ const DATA_FILES = [
         description: 'Tag sidebar preferences'
     },
     {
+        name: 'settings/experiments.json',
+        path: (userDataPath) => path.join(userDataPath, 'experiments.json'),
+        description: 'Experiments turned on and what happened to them'
+    },
+    {
         name: 'state/last-clips.json',
         path: (userDataPath) => path.join(userDataPath, 'last-clips.json'),
         description: 'Previously seen clips list'

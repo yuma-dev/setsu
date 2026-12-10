@@ -62,7 +62,9 @@ export function readLive(dir: string): Feed {
 export function serialize(feed: Feed): string {
   const clean = <T extends object>(o: T) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== ""));
   const notes = [...feed.notes].sort((a, b) => compareVersions(b.version, a.version)).map(clean);
-  return `${JSON.stringify({ format: FEED_FORMAT, notes, broadcasts: feed.broadcasts.map(clean) }, null, 2)}\n`;
+  // experiments: the remote off switches, edited by hand in feed.json for now. kept as they are
+  const experiments = feed.experiments && Object.keys(feed.experiments).length ? { experiments: feed.experiments } : {};
+  return `${JSON.stringify({ format: FEED_FORMAT, notes, broadcasts: feed.broadcasts.map(clean), ...experiments }, null, 2)}\n`;
 }
 
 export function writeDraft(dir: string, feed: Feed): void {

@@ -214,6 +214,37 @@ rather than attached to everything. A tail is attached only:
 Everything at `error` and below travels without one. If that trade is not
 acceptable to you, turn telemetry off; nothing is sent at all.
 
+## Experiments
+
+Settings, Experimental lists features that are still being tried out. Every one
+is off until you turn it on. While one is on:
+
+- the heartbeat's `app` block carries `experiments`, the ids on this session
+  (for example `native_media`), and every event carries the same list as
+  `context.exp`. That is how a failure gets matched to the experiment that may
+  have caused it.
+- switching one on or off sends `experiment_toggled` with the id and the new
+  state.
+- if one crashes or produces a broken result, Setsu turns it off, tells you, and
+  sends `experiment_auto_disabled` with the id, the reason (`crash` or
+  `verify`), which side noticed it (`library` or `recorder`) and the
+  experiment's revision. It is a fatal event, so like every fatal event it
+  carries a log tail (see the caveat above).
+- `experiment_remote_off` is sent when an experiment was switched off for your
+  version through the message feed below.
+
+With diagnostics off none of this is sent, and experiments work the same.
+
+Experiments can be switched off for a version range through the same public
+message feed that carries release notes (`yuma-dev/setsu-messages`). The feed
+is one file, the same for everyone. Whether a switch or a message aimed at
+people with an experiment on applies to you is decided on your machine.
+
+Locally, `experiments.json` in Setsu's data folder keeps which experiments are
+on and what happened to them (when turned on or off, and why one was turned off
+for you). It is never sent on its own. It is part of the diagnostic bundle you
+upload yourself.
+
 ## Remote controls
 
 The heartbeat response can carry three settings, all optional:
@@ -275,3 +306,7 @@ again; delete `HKCU\Software\ClipLib` to remove it entirely.
 - 2026-10: renamed to Setsu (the recorder to Setsu Recorder). Nothing about what
   is sent changed. Same server, same ids, same registry keys, product still
   `cliplib`.
+- 2026-12: experiments. The heartbeat's `app` block and every event carry the
+  ids of the experiments that are on, and three new events cover turning one
+  on or off, an automatic turn-off and a remote turn-off. With no experiment
+  on, nothing changes.
