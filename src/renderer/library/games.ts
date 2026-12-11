@@ -26,7 +26,18 @@ function emit(): void {
 
 /** no-op while a scan runs or when the list is current; safe to call every render */
 export function ensureGames(clipNames: string[]): void {
-  if (loading || clipNames.length === 0) return;
+  if (loading) return;
+  // the last clips deleted or moved away: nothing to scan, but the old list must go
+  if (clipNames.length === 0) {
+    if (games.length || byClip.size) {
+      games = [];
+      byClip = new Map();
+      nameIndex = new Map();
+      builtFor = [];
+      emit();
+    }
+    return;
+  }
   if (!dirty && builtFor && builtFor.length === clipNames.length) return;
   loading = true;
   dirty = false;
