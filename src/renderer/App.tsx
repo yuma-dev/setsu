@@ -45,10 +45,26 @@ const writeBool = (key: string, value: boolean) => {
   }
 };
 
+// the design studio opens a frame straight on its view with ?nav={"view":"settings","section":"audio"},
+// same payload as cliplib-navigate, so the library is never mounted first. the app itself has no query
+const startNav = ((): { view?: string; section?: string; userId?: string } | null => {
+  try {
+    return JSON.parse(new URLSearchParams(window.location.search).get("nav") ?? "null");
+  } catch {
+    return null;
+  }
+})();
+const START_ROUTES: Route[] = ["library", "feed", "playtime", "settings"];
+const startRoute: Route = START_ROUTES.includes(startNav?.view as Route) ? (startNav?.view as Route) : "library";
+if (startRoute === "settings") {
+  const id = resolveSection(startNav?.section);
+  if (id) openSection(id);
+}
+
 export default function App() {
-  const [route, setRoute] = useState<Route>("library");
+  const [route, setRoute] = useState<Route>(startRoute);
   // profile overlay, over the routed view when set; navigate() clears it, wired to children via AppNav
-  const [profileUserId, setProfileUserId] = useState<string | null>(null);
+  const [profileUserId, setProfileUserId] = useState<string | null>(startNav?.view === "profile" ? (startNav.userId ?? null) : null);
   // read by navigate without recreating it each route change (its identity is a sidebar prop)
   const routeRef = useRef(route);
   routeRef.current = route;

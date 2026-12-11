@@ -18,6 +18,9 @@ export default defineConfig({
     strictPort: true,
     // allow importing assets from the project root (root is src/renderer)
     fs: { allow: [path.resolve(__dirname)] },
+    // transform the app's import graph at server start instead of on the first page load
+    // (npm run dev, and the design studio booting several frames at once)
+    warmup: { clientFiles: ["./main.tsx"] },
   },
   build: {
     // separate from electron-builder's output dir (dist/) so the renderer
