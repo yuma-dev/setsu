@@ -44,6 +44,7 @@ const VIEW = {
   section: z.string().optional().describe('settings section id, e.g. "audio" or "clipdip-video"'),
   userId: z.string().optional().describe('profile user id for route "profile"'),
   clip: z.union([z.number(), z.string()]).optional().describe('open the player on this clip: index in newest-first order, or an originalName'),
+  run: z.string().optional().describe('JS run in the frame once the view is up, e.g. "__showOnboarding()". Saved with the frame'),
 };
 
 function build(h) {
@@ -99,8 +100,8 @@ function build(h) {
   server.registerTool(
     'navigate_frame',
     { title: 'Navigate frame', description: 'Point a frame at a view. Saved with the frame, so it comes back there after reloads.', inputSchema: { frame: z.string(), ...VIEW } },
-    async ({ frame, route, section, userId, clip }) => {
-      const view = { route, ...(section ? { section } : {}), ...(userId ? { userId } : {}), ...(clip !== undefined ? { clip } : {}) };
+    async ({ frame, route, section, userId, clip, run }) => {
+      const view = { route, ...(section ? { section } : {}), ...(userId ? { userId } : {}), ...(clip !== undefined ? { clip } : {}), ...(run ? { run } : {}) };
       h.updateFrame(frame, { view });
       const g = h.guestForFrame(frame);
       if (g && g.readyAt) await h.applyView(g, view);
@@ -122,8 +123,8 @@ function build(h) {
         scenario: z.string().optional().describe('default "live"'),
       },
     },
-    async ({ page, title, route, section, userId, clip, width, height, scenario }) => {
-      const view = { route, ...(section ? { section } : {}), ...(userId ? { userId } : {}), ...(clip !== undefined ? { clip } : {}) };
+    async ({ page, title, route, section, userId, clip, run, width, height, scenario }) => {
+      const view = { route, ...(section ? { section } : {}), ...(userId ? { userId } : {}), ...(clip !== undefined ? { clip } : {}), ...(run ? { run } : {}) };
       const f = h.addFrame({ page, title, view, w: width || 1600, h: height || 900, scenario: scenario || 'live' });
       return text(frameSummary(h, f));
     },

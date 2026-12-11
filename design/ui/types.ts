@@ -4,6 +4,8 @@ export interface View {
   userId?: string;
   /** open the player: index in newest-first order, or an originalName */
   clip?: number | string;
+  /** js run in the frame once the view is up, e.g. "__showOnboarding()" */
+  run?: string;
 }
 
 export interface Frame {

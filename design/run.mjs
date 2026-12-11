@@ -1,5 +1,6 @@
 // npm run design: setsu's vite (5173, reused when npm run dev already has it), the studio ui's
 // vite (5174), then the studio host. ctrl+c or closing the window stops what this started.
+// a port held by some other project's vite (onlook kept one on 5173) is skipped, not reused
 import { spawn } from 'node:child_process';
 import net from 'node:net';
 import path from 'node:path';
@@ -33,6 +34,27 @@ async function waitFor(port, ms) {
   throw new Error(`nothing came up on ${port} in ${ms / 1000} s`);
 }
 
+// only a vite in this repo serves its package.json over /@fs, and the probe, a file at the vite
+// root, tells the app's vite from the studio ui's. a miss comes back as the spa index.html with a
+// 200, so html counts as no
+async function servesRepo(port, probe) {
+  const get = (p) =>
+    fetch(`http://127.0.0.1:${port}${p}`, { signal: AbortSignal.timeout(3000) }).then(
+      (r) => r.ok && !String(r.headers.get('content-type')).includes('text/html'),
+      () => false,
+    );
+  return (await get(`/@fs/${repo.replace(/\\/g, '/')}/package.json`)) && (await get(probe));
+}
+
+async function pickPort(port, label, probe) {
+  for (let p = port; p < port + 20; p++) {
+    if (!(await listening(p))) return { port: p, reuse: false };
+    if (await servesRepo(p, probe)) return { port: p, reuse: true };
+    console.log(`[design] ${p} is held by something else, not ${label}`);
+  }
+  throw new Error(`no free port for ${label} near ${port}`);
+}
+
 function run(label, cmd, args) {
   // node directly, not npx: on windows npx goes through cmd
   const child = spawn(cmd, args, { cwd: repo, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env } });
@@ -52,15 +74,20 @@ process.on('SIGINT', () => {
   process.exit(0);
 });
 
-if (await listening(5173)) console.log('[design] reusing the setsu vite already on 5173');
-else run('vite', process.execPath, [viteBin]);
+const app = await pickPort(5173, 'the setsu vite', '/settings/nav.ts');
+if (app.reuse) console.log(`[design] reusing the setsu vite already on ${app.port}`);
+else run('vite', process.execPath, [viteBin, '--port', String(app.port)]);
+// localStorage is per origin, the copied profile only carries it for 5173
+if (app.port !== 5173) console.log('[design] frames miss the app\'s localStorage prefs (rail pin, feed groups, boot intro) off 5173');
 
-if (await listening(5174)) console.log('[design] reusing the studio vite already on 5174');
-else run('ui', process.execPath, [viteBin, '--config', path.join(here, 'vite.config.mjs')]);
+// skip the app's port so the two never race for the same one
+const ui = await pickPort(app.port === 5174 ? 5175 : 5174, 'the studio ui vite', '/FrameView.tsx');
+if (ui.reuse) console.log(`[design] reusing the studio vite already on ${ui.port}`);
+else run('ui', process.execPath, [viteBin, '--config', path.join(here, 'vite.config.mjs'), '--port', String(ui.port)]);
 
-await Promise.all([waitFor(5173, 60000), waitFor(5174, 60000)]);
+await Promise.all([waitFor(app.port, 60000), waitFor(ui.port, 60000)]);
 
-const env = { ...process.env };
+const env = { ...process.env, STUDIO_RENDERER_URL: `http://127.0.0.1:${app.port}`, STUDIO_UI_URL: `http://127.0.0.1:${ui.port}` };
 delete env.ELECTRON_RUN_AS_NODE;
 const host = spawn(electron, [path.join(here, 'host', 'main.cjs')], { cwd: repo, stdio: 'inherit', env });
 host.on('exit', (code) => {

@@ -20,6 +20,7 @@ class Backend extends EventEmitter {
     this.nextId = 1;
     this.ready = null;
     this.channels = new Set();
+    this.hooks = [];
     this.start();
   }
 
@@ -67,6 +68,9 @@ class Backend extends EventEmitter {
         markReady();
       } else if (m.t === 'send') {
         this.emit('send', m.to, m.channel, m.args || []);
+      } else if (m.t === 'webrequest') {
+        this.hooks.push(m.hook);
+        this.emit('webrequest', m.hook);
       } else if (m.t === 'relaunch') {
         this.emit('relaunch');
       }
@@ -97,6 +101,17 @@ class Backend extends EventEmitter {
 
   guest(op, sender, url) {
     this.ready.then(() => this.post({ t: 'guest', op, sender, url }));
+  }
+
+  callHook(hook, details) {
+    const id = this.nextId++;
+    return new Promise((resolve) => {
+      this.pending.set(id, { resolve, reject: () => resolve({}) });
+      this.post({ t: 'webrequest-call', id, hook, details });
+      setTimeout(() => {
+        if (this.pending.delete(id)) resolve({});
+      }, 5000);
+    });
   }
 
   async state() {

@@ -75,6 +75,9 @@ const bridge = {
   relaunch() {
     post({ t: 'relaunch' });
   },
+  webRequest(hook) {
+    post({ t: 'webrequest', hook });
+  },
 };
 shim.attachBridge(bridge);
 
@@ -141,6 +144,14 @@ process.on('message', async (msg) => {
       }
     } else if (msg.op === 'gone') {
       shim.guestGone(msg.sender);
+    }
+  } else if (msg.t === 'webrequest-call') {
+    const listener = shim.webRequestHooks.get(msg.hook);
+    if (!listener) return post({ t: 'reply', id: msg.id, ok: true, value: {} });
+    try {
+      listener(msg.details, (result) => post({ t: 'reply', id: msg.id, ok: true, value: result || {} }));
+    } catch (error) {
+      post({ t: 'reply', id: msg.id, ok: true, value: {} });
     }
   } else if (msg.t === 'state') {
     post({ t: 'state', id: msg.id, changes: cow.changes(), blocked: guards.blocked() });

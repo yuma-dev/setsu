@@ -28,9 +28,26 @@ function lenient(target) {
   });
 }
 
+// webRequest hooks main.js puts on its window's session (feed media auth). the host installs them
+// on every frame's session and calls back here per request
+const webRequestHooks = new Map();
+let nextHookId = 1;
+function hook(event) {
+  return (filter, listener) => {
+    if (typeof filter === 'function') {
+      listener = filter;
+      filter = { urls: ['<all_urls>'] };
+    }
+    if (!listener) return;
+    const id = nextHookId++;
+    webRequestHooks.set(id, listener);
+    if (bridge) bridge.webRequest({ id, event, urls: (filter && filter.urls) || ['<all_urls>'] });
+  };
+}
+
 const fakeSession = lenient(
   Object.assign(new EventEmitter(), {
-    webRequest: lenient({}),
+    webRequest: lenient({ onBeforeSendHeaders: hook('onBeforeSendHeaders'), onHeadersReceived: hook('onHeadersReceived') }),
     protocol: lenient({}),
     clearCache: async () => {},
     clearStorageData: async () => {},
@@ -401,4 +418,5 @@ module.exports = {
   senderFor,
   guestGone,
   getMainWindow: () => mainWindow,
+  webRequestHooks,
 };

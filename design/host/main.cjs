@@ -32,6 +32,7 @@ let win = null;
 const backends = new Map();
 const guests = new Map(); // webContents id -> { wc, scenario, frameId, readyAt }
 const sessions = new Map(); // session storagePath -> scenario
+const scenarioSessions = new Map(); // scenario -> Set of sessions
 const partitions = new Map(); // scenario:frame -> partition name
 const routed = new Set();
 // main.js reveals its one window once per process; frames that boot after that get the reveal from us
@@ -140,6 +141,9 @@ function backendFor(name) {
     }
   });
   b.on('relaunch', () => restartScenario(name, false));
+  b.on('webrequest', () => {
+    for (const ses of scenarioSessions.get(name) || []) installHooks(ses, name);
+  });
   b.on('exit', (code) => {
     if (backends.get(name) === b) backends.delete(name);
     if (win && !win.isDestroyed()) win.webContents.send('studio:backend', { scenario: name, state: 'exited', code });
@@ -176,9 +180,35 @@ function preparePartition(name, frameId) {
     cb({ cancel: true });
   });
   ses.setPermissionRequestHandler((_wc, _perm, cb) => cb(true));
+  if (!scenarioSessions.has(name)) scenarioSessions.set(name, new Set());
+  scenarioSessions.get(name).add(ses);
+  installHooks(ses, name);
   partitions.set(key, part);
   backendFor(name);
   return part;
+}
+
+// '<all_urls>' or 'https://host/path*' style patterns, enough for what main.js registers
+function patternToRegex(p) {
+  if (p === '<all_urls>') return /^[a-z]+:/;
+  return new RegExp(`^${p.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`);
+}
+
+// one listener per event per session (electron replaces older ones), dispatching to the backend's hooks
+function installHooks(ses, name) {
+  const b = backends.get(name);
+  if (!b) return;
+  for (const event of ['onBeforeSendHeaders', 'onHeadersReceived']) {
+    const hooks = b.hooks.filter((h) => h.event === event).map((h) => ({ ...h, res: h.urls.map(patternToRegex) }));
+    if (!hooks.length) continue;
+    const urls = [...new Set(hooks.flatMap((h) => h.urls))];
+    ses.webRequest[event]({ urls }, (details, cb) => {
+      const h = hooks.find((x) => x.res.some((r) => r.test(details.url)));
+      if (!h) return cb({});
+      const plain = { url: details.url, method: details.method, resourceType: details.resourceType, requestHeaders: details.requestHeaders, responseHeaders: details.responseHeaders, statusCode: details.statusCode };
+      b.callHook(h.id, plain).then((r) => cb(r || {}));
+    });
+  }
 }
 
 async function restartScenario(name, wipe) {
@@ -219,6 +249,10 @@ function attachGuest(wc) {
   guests.set(wc.id, g);
   const id = wc.id;
   wc.setAudioMuted(true);
+  wc.on('preload-error', (_e, file, error) => console.warn(`studio: preload in ${g.frameId || id} failed (${file}):`, error));
+  wc.on('console-message', (e) => {
+    if (e.level === 'error') console.warn(`[${g.frameId || id}] ${e.message}`);
+  });
   wc.on('ipc-message', (_e, channel, ...args) => {
     if (channel === 'renderer-ready') awaitReveal(g);
     backendFor(g.scenario).emitToMain(id, channel, args);
@@ -278,7 +312,7 @@ async function onRendererReady(g) {
 
 async function applyView(g, view) {
   if (!view) return;
-  const { route, section, userId, clip } = view;
+  const { route, section, userId, clip, run } = view;
   if (route && route !== 'library') g.wc.send('cliplib-navigate', { view: route, section, userId });
   else if (route === 'library') g.wc.send('cliplib-navigate', { view: 'library' });
   if (typeof clip === 'number' || typeof clip === 'string') {
@@ -291,6 +325,11 @@ async function applyView(g, view) {
       if (c && window.legacyPlayer) await window.legacyPlayer.openClip(c.originalName, c.customName);
       return c ? c.originalName : null;
     })()`, true);
+  }
+  if (typeof run === 'string' && run.trim()) {
+    // after the route switch has painted
+    await new Promise((r) => setTimeout(r, 600));
+    await g.wc.executeJavaScript(`(async () => { ${run} })()`, true).catch((error) => console.warn(`studio: run in ${g.frameId}: ${error.message}`));
   }
 }
 
@@ -432,6 +471,8 @@ function createWindow() {
     delete prefs.preloadURL;
     prefs.preload = PRELOAD;
     prefs.nodeIntegration = true;
+    // a sandboxed preload's require only knows electron's own modules, player-legacy/* fails
+    prefs.sandbox = false;
     prefs.nodeIntegrationInSubFrames = false;
     prefs.contextIsolation = false;
     prefs.webSecurity = false;

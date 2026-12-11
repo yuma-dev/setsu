@@ -9,6 +9,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 export default defineConfig({
   root: path.join(here, 'ui'),
   plugins: [react()],
+  // the app's vite owns node_modules/.vite, sharing it makes each one re-optimize over the other
+  cacheDir: path.join(here, 'local', 'vite-cache'),
   server: {
     host: '127.0.0.1',
     port: 5174,

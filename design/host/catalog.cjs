@@ -13,12 +13,15 @@ const PAGES = [
   { id: 'settings', title: 'Settings' },
   { id: 'feed', title: 'Feed and profiles' },
   { id: 'playtime', title: 'Playtime' },
-  { id: 'recap', title: 'Recap', later: 'recap frames come with the matrix (milestone 2)' },
-  { id: 'onboarding', title: 'Onboarding', later: 'first run states come with the matrix (milestone 2)' },
+  { id: 'recap', title: 'Recap' },
+  { id: 'onboarding', title: 'Onboarding' },
   { id: 'mockups', title: 'Mockups', later: 'old mockups get imported in milestone 5' },
   { id: 'promos', title: 'Promos', later: 'the timeline comes in milestone 6' },
   { id: 'release-notes', title: 'Release notes', later: 'milestone 5' },
 ];
+
+// the pill mounts once the eligibility check is back, a few seconds into boot
+const RECAP = "for (let i = 0; i < 100 && !document.querySelector('.rail-recap'); i++) await new Promise((r) => setTimeout(r, 100)); document.querySelector('.rail-recap')?.click()";
 
 function settingsSections() {
   const src = fs.readFileSync(path.join(REPO, 'src', 'renderer', 'settings', 'nav.ts'), 'utf8');
@@ -39,6 +42,11 @@ function defaultFrames() {
     { id: 'player-laptop', page: 'player', title: 'Player, laptop', view: { route: 'library', clip: 0 }, w: 1280, h: 760 },
     { id: 'feed', page: 'feed', title: 'Feed', view: { route: 'feed' }, w: W, h: H },
     { id: 'playtime', page: 'playtime', title: 'Playtime', view: { route: 'playtime' }, w: W, h: H },
+    // the app's own dev hooks (OnboardingGate, RebrandGate, AnalysisIntro) and the rail's recap pill
+    { id: 'onboarding-wizard', page: 'onboarding', title: 'First run wizard', view: { route: 'library', run: '__showOnboarding()' }, w: W, h: H },
+    { id: 'onboarding-rebrand', page: 'onboarding', title: 'Rebrand intro', view: { route: 'library', run: '__showRebrand()' }, w: W, h: H },
+    { id: 'onboarding-analysis', page: 'onboarding', title: 'Analysis intro', view: { route: 'library', run: '__showAnalysisIntro()' }, w: W, h: H },
+    { id: 'recap', page: 'recap', title: 'Recap', view: { route: 'library', run: RECAP }, w: W, h: H },
   ];
   for (const s of settingsSections()) {
     frames.push({ id: `settings-${s.id}`, page: 'settings', title: `Settings, ${s.label}`, view: { route: 'settings', section: s.id }, w: 1400, h: 900 });

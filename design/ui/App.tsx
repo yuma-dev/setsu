@@ -554,6 +554,14 @@ function Inspector({ frame, scenarios, live, onWake, onSleep, onFit, onRemove }:
             }}
           />
         </label>
+        <label>
+          Run
+          <input
+            placeholder="js after load"
+            defaultValue={frame.view.run ?? ""}
+            onBlur={(e) => setView({ run: e.target.value.trim() || undefined })}
+          />
+        </label>
       </section>
 
       <section>
