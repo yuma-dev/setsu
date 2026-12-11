@@ -243,7 +243,14 @@ async function measure(clipName, lowPriority) {
   if (isCurrent(existing, stat)) return { entry: existing, fresh: false };
   if (await clipHealth.isKnownUnreadable(clipPath)) throw Object.assign(new Error('unreadable clip'), { code: 'UNREADABLE' });
 
-  const info = await getClipInfo(clipName);
+  const info = await getClipInfo(clipName).catch((error) => {
+    // ffprobe exit 1 is a file it can't read. the thumbnail queue retries it, reports it once and marks
+    // it unreadable, but analysis usually gets there first: analysis_failed with an empty stderr_tail
+    if (/ffprobe exited with code 1\b/.test(String(error?.message))) {
+      throw Object.assign(new Error('unreadable clip'), { code: 'UNREADABLE' });
+    }
+    throw error;
+  });
   const tracks = Array.isArray(info?.audioTracks) ? info.audioTracks : [];
   let out = [];
   let loud = { lufs: null, peak: null, mode: 'none' };
@@ -427,7 +434,8 @@ async function worker() {
           telemetry.event('analysis_failed', {
             kind: telemetry.KIND.DEGRADED,
             severity: telemetry.SEVERITY.WARNING,
-            context: { errno: error?.code, stderr_tail: String(error?.stderr || '').slice(-200) },
+            // probe and media-helper errors carry no stderr, their message is the only reason
+            context: { errno: error?.code, stderr_tail: String(error?.stderr || error?.message || '').slice(-200) },
             coalesceMs: 60000
           });
         }
