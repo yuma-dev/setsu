@@ -54,9 +54,26 @@ async function initDiscordRPC(getSettingsFn) {
     return;
   }
 
-  rpc = new DiscordRPC.Client({ transport: 'ipc' });
+  const client = new DiscordRPC.Client({ transport: 'ipc' });
+  rpc = client;
+
+  // Discord quit or restarted: the transport is dead, and a send on it fails or hangs forever
+  client.on('disconnected', () => {
+    if (rpc !== client) return;
+    logger.info('Discord RPC disconnected');
+    rpc = null;
+    rpcReady = false;
+    clearInterval(gamePoll);
+    gamePoll = null;
+    clearTimeout(pumpTimer);
+  });
 
   rpc.on('ready', async () => {
+    // turned off while the handshake was still running
+    if (rpc !== client) {
+      client.destroy().catch(() => {});
+      return;
+    }
     logger.info('Discord RPC connected successfully');
     rpcReady = true;
     shown = null;
@@ -70,6 +87,9 @@ async function initDiscordRPC(getSettingsFn) {
 
   rpc.login({ clientId: CLIENT_ID }).catch((error) => {
     logger.error('Failed to initialize Discord RPC:', error);
+    // Discord not running: the transport never got a socket. keeping the client blocked every later
+    // init, and destroying it threw (IPCTransport.send on a null socket)
+    if (rpc === client && !rpcReady) rpc = null;
   });
 }
 
@@ -200,19 +220,16 @@ function destroyDiscordRPC() {
   clearInterval(gamePoll);
   gamePoll = null;
   yielded = false;
-  if (!rpc) {
-    rpcReady = false;
-    return;
-  }
-
-  try {
-    rpc.destroy();
-  } catch (error) {
+  const client = rpc;
+  const connected = rpcReady;
+  rpc = null;
+  rpcReady = false;
+  // destroy() is async and writes a CLOSE frame: on a client that never connected the socket is null
+  // and it rejects, past any try/catch
+  if (!client || !connected) return;
+  client.destroy().catch((error) => {
     logger.error('Error destroying Discord RPC client:', error);
-  } finally {
-    rpc = null;
-    rpcReady = false;
-  }
+  });
 }
 
 // art_*, badge_* and logo as uploaded to the app; the settings preview draws the same images Discord
