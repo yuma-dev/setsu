@@ -1074,6 +1074,8 @@ export interface ClipsApi {
 
   onLog(cb: ClipsEventCallback): ClipsUnsubscribe;
   onNewClipAdded(cb: ClipsEventCallback): ClipsUnsubscribe;
+  /** a listed clip's file is gone: deleted, renamed or moved outside the app */
+  onClipRemoved(cb: (clipName: string) => void): ClipsUnsubscribe;
   /** the library backfill tagged these clips with their game */
   onGameInfoUpdated(cb: (clipNames: string[]) => void): ClipsUnsubscribe;
   onExperimentsChanged(cb: (state: ExperimentsState) => void): ClipsUnsubscribe;

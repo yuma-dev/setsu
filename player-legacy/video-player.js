@@ -1947,6 +1947,16 @@ function abortOpenUnreadable(originalName, customName) {
   callbacks.showCustomAlert(`Error opening clip: "${name}" could not be read, it may be corrupted or still recording.`);
 }
 
+/** the file was deleted, renamed or moved outside the app after the grid listed it; main drops the card */
+function abortOpenMissing(originalName, customName) {
+  elements.playerOverlay.style.display = "none";
+  elements.fullscreenPlayer.style.display = "none";
+  document.body.classList.remove('player-open');
+  if (callbacks.isBenchmarkMode || !callbacks.showCustomAlert) return;
+  const name = customName || originalName;
+  callbacks.showCustomAlert(`Clip not found: "${name}" was moved, renamed or deleted outside Setsu.`);
+}
+
 /**
  * @param {string} originalName
  * @param {string} customName
@@ -2081,6 +2091,10 @@ async function openClip(originalName, customName) {
       openState = await openStatePromise;
       // the react timeline takes duration, thumbnail and waveform from here
       document.dispatchEvent(new CustomEvent('clip-open-state', { detail: { originalName, openState } }));
+      if (openState.clipMissing) {
+        abortOpenMissing(originalName, customName);
+        return;
+      }
       clipInfo = openState.clipInfo;
       trimData = openState.trimData;
       clipTags = openState.clipTags;

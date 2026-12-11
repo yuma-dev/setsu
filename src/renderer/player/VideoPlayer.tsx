@@ -62,6 +62,7 @@ import "./player.css";
 const ALERT_CODES: Array<[string, string]> = [
   ["Failed to export clip", "export_failed"],
   ["Error opening clip", "open_failed"],
+  ["Clip not found", "open_missing"],
   ["Error saving trim", "trim_save_failed"],
   ["Error resetting trim times", "trim_reset_failed"],
 ];

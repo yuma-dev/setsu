@@ -15,12 +15,18 @@ const LOCKED_POLL_MS = 1000;
 // restart after a watcher error: 5s doubling to 5min, a removed drive or dropped share comes back eventually
 const RESTART_BASE_MS = 5000;
 const RESTART_MAX_MS = 5 * 60 * 1000;
+// a gone file is re-checked after this before it's called removed: the storage compressor trashes the
+// original and renames its output into place, a gap the first stat can land in
+const REMOVAL_CONFIRM_MS = 1500;
 
 let watcher = null;
 let watcherAlive = false;
 let currentLocation = '';
 let onNewClipCallback = null;
 let onOverflowCallback = null;
+let onRemovedClipCallback = null;
+// filePath -> timer, removals waiting on their confirm stat
+const removals = new Map();
 let restartTimer = null;
 let restartAttempts = 0;
 // filePath -> { size, stableSince, since, timer }
@@ -36,6 +42,25 @@ function clearPending() {
   for (const entry of pending.values()) clearTimeout(entry.timer);
   pending.clear();
   announced.clear();
+  for (const timer of removals.values()) clearTimeout(timer);
+  removals.clear();
+}
+
+// a rename event on a file that no longer stats is a delete or a move out (a rename shows up as one
+// of these plus a create). the owner drops names it never listed
+function confirmRemoved(filePath) {
+  if (removals.has(filePath)) return;
+  const location = currentLocation;
+  removals.set(filePath, setTimeout(() => {
+    removals.delete(filePath);
+    if (location !== currentLocation || pending.has(filePath)) return;
+    fs.stat(filePath, (error) => {
+      if (error?.code !== 'ENOENT' || location !== currentLocation) return;
+      announced.delete(filePath);
+      const fileName = path.relative(currentLocation, filePath).replace(/\\/g, '/');
+      if (typeof onRemovedClipCallback === 'function') onRemovedClipCallback(fileName, filePath);
+    });
+  }, REMOVAL_CONFIRM_MS));
 }
 
 function announce(filePath) {
@@ -50,8 +75,10 @@ function poll(filePath) {
   fs.stat(filePath, (error, stats) => {
     if (!pending.has(filePath)) return;
     if (error || !stats.isFile()) {
-      // deleted or replaced before it settled: not a new clip
+      // deleted or replaced before it settled: not a new clip. gone at the very first look, it was
+      // an existing clip being deleted or moved away
       pending.delete(filePath);
+      if (error?.code === 'ENOENT' && entry.size === -1) confirmRemoved(filePath);
       return;
     }
     const now = Date.now();
@@ -137,7 +164,9 @@ function onFsEvent(eventType, filename) {
     // create, move-in, or delete; the stat in poll() tells them apart
     if (announced.has(filePath)) {
       fs.stat(filePath, (error) => {
-        if (error) announced.delete(filePath);
+        if (!error) return;
+        announced.delete(filePath);
+        if (error.code === 'ENOENT') confirmRemoved(filePath);
       });
       return;
     }
@@ -152,10 +181,12 @@ function onFsEvent(eventType, filename) {
  * @param {object} options
  * @param {Function} options.onNewClip - (fileName, filePath)
  * @param {Function} [options.onOverflow] - events were lost, should rescan
+ * @param {Function} [options.onRemovedClip] - (fileName, filePath), a clip file went away
  * @returns {object|null}
  */
-function setupFileWatcher(clipLocation, { onNewClip, onOverflow } = {}) {
+function setupFileWatcher(clipLocation, { onNewClip, onOverflow, onRemovedClip } = {}) {
   restartAttempts = 0;
+  onRemovedClipCallback = onRemovedClip || null;
   return startWatcher(clipLocation, onNewClip, onOverflow);
 }
 
