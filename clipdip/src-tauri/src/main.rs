@@ -3493,7 +3493,10 @@ fn run_control_server(app: AppHandle, control_path: PathBuf) -> anyhow::Result<(
         "token": token,
         "pid": std::process::id(),
     });
-    std::fs::write(&control_path, doc.to_string())?;
+    // temp + rename: ClipLib polls this file, a plain write let it read a truncated one
+    let tmp = control_path.with_extension("json.tmp");
+    std::fs::write(&tmp, doc.to_string())?;
+    std::fs::rename(&tmp, &control_path)?;
     info!("control server listening on 127.0.0.1:{port}");
 
     for stream in listener.incoming() {
