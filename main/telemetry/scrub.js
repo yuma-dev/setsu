@@ -58,4 +58,14 @@ function scrubText(input) {
   return scrubUserPaths(redactPaths(input));
 }
 
-module.exports = { scrubUserPaths, redactPaths, scrubText };
+// a stack frame names our own code; the folders in front are the install path. redactPaths took the
+// file and line:col with them ("at IPCTransport.send (C:\<path>)"), keep those and drop the folders.
+// same rule as framesOf in src/renderer/telemetry
+const FRAME_DIRS = /(?:file:\/\/\/?|[A-Za-z]:[\\/]|\\\\)[^()]*[\\/]/g;
+
+function scrubFrame(line) {
+  if (typeof line !== 'string') return line;
+  return scrubText(line.replace(FRAME_DIRS, ''));
+}
+
+module.exports = { scrubUserPaths, redactPaths, scrubText, scrubFrame };

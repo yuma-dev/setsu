@@ -15,7 +15,7 @@ const client = require('./client');
 const metrics = require('./metrics');
 const usage = require('./usage');
 const machineProfile = require('./machine');
-const { scrubText } = require('./scrub');
+const { scrubText, scrubFrame } = require('./scrub');
 
 const PRODUCT = 'cliplib';
 const PROTOCOL = 1;
@@ -143,7 +143,7 @@ function errorFields(error) {
   if (!error) return {};
   if (typeof error === 'string') return { message: error };
   const frames = typeof error.stack === 'string'
-    ? error.stack.split('\n').slice(1, 4).map((l) => scrubText(l.trim()).slice(0, 200))
+    ? error.stack.split('\n').slice(1, 4).map((l) => scrubFrame(l.trim()).slice(0, 200))
     : undefined;
   return {
     message: error.message ? String(error.message) : String(error),
@@ -155,10 +155,10 @@ function errorFields(error) {
 
 /** Last LOG_TAIL_BYTES of the log, scrubbed then gzipped then base64. Clip filenames still survive the
  * scrub, so tails attach only to fatal events and codes the server promotes via attach_log_codes. */
-function readLogTail() {
+function readLogTail(fromPath) {
   try {
     const logger = require('../../utils/logger');
-    const logPath = typeof logger.getLogPath === 'function' ? logger.getLogPath() : null;
+    const logPath = fromPath || (typeof logger.getLogPath === 'function' ? logger.getLogPath() : null);
     if (!logPath) return undefined;
     const { size } = fs.statSync(logPath);
     if (!size) return undefined;
@@ -225,6 +225,7 @@ function shouldAttachLog(code, severity, explicit) {
  * @param {string} [opts.surface]      main|renderer|preload|player|worker
  * @param {string} [opts.fingerprint]  grouping key, derived when omitted
  * @param {number} [opts.coalesceMs]   suppression window, default 60s
+ * @param {string} [opts.logPath]      log to tail instead of this session's
  */
 function event(code, opts = {}) {
   try {
@@ -289,7 +290,7 @@ function event(code, opts = {}) {
     };
 
     if (shouldAttachLog(code, severity, opts.attachLog)) {
-      const tail = readLogTail();
+      const tail = readLogTail(opts.logPath);
       if (tail) wire.log = tail;
     }
 
@@ -496,6 +497,25 @@ function tick() {
 
 // lifecycle
 
+// the dead session's own log. this launch's tail is only the "Log Session Started" header, so the
+// crash cause was never in it. utils/logger opens logs/app-<iso>.log per launch at app ready, shortly
+// before telemetry init: the newest file named before that session's start (+60 s of slack) is it
+function previousSessionLog(previous) {
+  try {
+    const dir = path.join(state.userDataDir, 'logs');
+    const logger = require('../../utils/logger');
+    const current = path.basename((typeof logger.getLogPath === 'function' && logger.getLogPath()) || '');
+    const names = fs.readdirSync(dir).filter((n) => /^app-.+\.log$/.test(n) && n !== current).sort();
+    const startedMs = Date.parse(previous.started_at);
+    if (!Number.isFinite(startedMs)) return undefined;
+    const cutoff = `app-${new Date(startedMs + 60000).toISOString().replace(/[:.]/g, '-')}.log`;
+    const name = names.filter((n) => n <= cutoff).pop();
+    return name ? path.join(dir, name) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Marker file makes crash-vs-clean-exit decidable; cliplib had no clean-shutdown marker before this,
  * so "did the previous session die" was unanswerable from disk state. */
 function claimDirtyMarker() {
@@ -514,6 +534,7 @@ function claimDirtyMarker() {
         coalesceMs: 0,
         // no version here: the server normalises digits in issue titles, so "3.1.0" would render "<num>.0"
         message: 'previous session did not exit cleanly',
+        logPath: previousSessionLog(previous),
         context: {
           prev_session_id: previous.session_id,
           prev_app_version: previous.app_version,

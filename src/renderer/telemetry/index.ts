@@ -68,6 +68,11 @@ function hash32(input: string): string {
   return h.toString(16).padStart(8, "0");
 }
 
+// frames point at our own code, the folders in front are the user's install path. main's scrub turned
+// the whole location into "C:\<path>", file and line:col included, so no packaged frame was findable.
+// keeping only the file name also stops the username in that path splitting one bug per machine
+const FRAME_DIRS = /(?:file:\/\/\/?|[A-Za-z]:[\\/]|\\\\)[^()]*[\\/]/g;
+
 /** Top 3 stack frames, trimmed and truncated. Never the full stack. */
 export function framesOf(error: unknown): string[] {
   try {
@@ -76,7 +81,7 @@ export function framesOf(error: unknown): string[] {
     return stack
       .split("\n")
       .slice(1, 1 + MAX_FRAMES)
-      .map((line) => line.trim().slice(0, MAX_FRAME_CHARS));
+      .map((line) => line.trim().replace(FRAME_DIRS, "").slice(0, MAX_FRAME_CHARS));
   } catch {
     return [];
   }
