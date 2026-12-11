@@ -187,6 +187,34 @@ async function setConfig(patch) {
 
 let runningCache = { value: false, at: 0 };
 
+// control.json outlives a recorder that crashed or was force-killed (the installer's taskkill on every
+// update, quit()'s fallback). its port then refuses, which on windows takes ~2 s of SYN retries, past
+// the connect timeout. a dead pid answers that in microseconds
+function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return true;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === 'EPERM';
+  }
+}
+
+// a starting recorder rewrites control.json while it may be read; builds before the atomic write
+// could be caught truncated, so one short retry before calling the file bad
+async function readControlInfo() {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const info = JSON.parse(await fsp.readFile(controlJsonPath(), 'utf8'));
+      if (info && typeof info.port === 'number' && typeof info.token === 'string') return { info };
+    } catch (error) {
+      if (error?.code === 'ENOENT') return { missing: true };
+    }
+    if (attempt >= 1) return { bad: true };
+    await new Promise((r) => setTimeout(r, 150));
+  }
+}
+
 // a status answer on the control port proves it runs, ~1 ms. tasklist is 0.36 s of cpu and ran on
 // every 4 s settings poll, so it's only asked when the port says nothing. no telemetry here, a
 // stopped recorder with a stale control.json is the normal case
@@ -198,6 +226,7 @@ async function answersControl() {
     return false;
   }
   if (!info || typeof info.port !== 'number' || typeof info.token !== 'string') return false;
+  if (!pidAlive(info.pid)) return false;
   return new Promise((resolve) => {
     const socket = net.connect({ host: '127.0.0.1', port: info.port });
     let buffer = '';
@@ -380,6 +409,8 @@ async function quit() {
   await new Promise((resolve) => {
     execFile('taskkill', ['/F', '/IM', EXE_NAME, '/IM', CARGO_EXE_NAME], { windowsHide: true }, () => resolve());
   });
+  // a killed recorder never reaches its exit hook that removes this
+  await fsp.unlink(controlJsonPath()).catch(() => {});
   runningCache = { value: false, at: 0 };
   return { success: true, forced: true };
 }
@@ -498,7 +529,7 @@ async function resolveGames(items) {
 const NOT_RUNNING = { ok: false, error: 'not_running' };
 
 // six failure modes all answer not_running (hung looks like stopped); mode is reported via
-// telemetry. missing control.json is skipped, that's genuinely not running
+// telemetry. missing control.json or a dead pid in it is skipped, that's genuinely not running
 function reportControlFailure(mode) {
   telemetry.event('clipdip_control_failed', {
     kind: telemetry.KIND.SILENT_FAILURE,
@@ -509,18 +540,8 @@ function reportControlFailure(mode) {
   });
 }
 
-async function control(cmd, args) {
-  let info;
-  try {
-    info = JSON.parse(await fsp.readFile(controlJsonPath(), 'utf8'));
-  } catch (error) {
-    if (error?.code !== 'ENOENT') reportControlFailure('stale_json');
-    return { ...NOT_RUNNING };
-  }
-  if (!info || typeof info.port !== 'number' || typeof info.token !== 'string') {
-    reportControlFailure('stale_json');
-    return { ...NOT_RUNNING };
-  }
+/** one request; a connection-level failure comes back as `failure` for control() to judge */
+function controlOnce(info, cmd, args) {
   return new Promise((resolve) => {
     let settled = false;
     let connectTimer = null;
@@ -534,16 +555,11 @@ async function control(cmd, args) {
       socket.destroy();
       resolve(result);
     };
-    connectTimer = setTimeout(() => {
-      reportControlFailure('connect_timeout');
-      done({ ...NOT_RUNNING });
-    }, 500);
+    const fail = (failure) => done({ failure, value: { ...NOT_RUNNING } });
+    connectTimer = setTimeout(() => fail('connect_timeout'), 500);
     socket.on('connect', () => {
       clearTimeout(connectTimer);
-      responseTimer = setTimeout(() => {
-        reportControlFailure('response_timeout');
-        done({ ...NOT_RUNNING });
-      }, 5000);
+      responseTimer = setTimeout(() => fail('response_timeout'), 5000);
       const request = { token: info.token, cmd: String(cmd) };
       if (args && typeof args === 'object') request.args = args;
       socket.write(`${JSON.stringify(request)}\n`);
@@ -556,22 +572,31 @@ async function control(cmd, args) {
       try {
         const parsed = JSON.parse(buffer.slice(0, nl));
         if (!parsed || typeof parsed !== 'object') reportControlFailure('bad_json');
-        done(parsed && typeof parsed === 'object' ? parsed : { ok: false, error: 'bad response' });
+        done({ value: parsed && typeof parsed === 'object' ? parsed : { ok: false, error: 'bad response' } });
       } catch {
         reportControlFailure('bad_json');
-        done({ ok: false, error: 'bad response' });
+        done({ value: { ok: false, error: 'bad response' } });
       }
     });
-    // Stale control.json (dead pid) surfaces as ECONNREFUSED here
-    socket.on('error', (error) => {
-      if (!settled) reportControlFailure(error?.code === 'ECONNREFUSED' ? 'econnrefused' : 'socket_error');
-      done({ ...NOT_RUNNING });
-    });
-    socket.on('close', () => {
-      if (!settled) reportControlFailure('socket_error');
-      done({ ...NOT_RUNNING });
-    });
+    socket.on('error', (error) => fail(error?.code === 'ECONNREFUSED' ? 'econnrefused' : 'socket_error'));
+    // reset or closed before a reply, also what a recorder exiting mid-request looks like
+    socket.on('close', () => fail('socket_error'));
   });
+}
+
+async function control(cmd, args) {
+  const read = await readControlInfo();
+  if (read.missing) return { ...NOT_RUNNING };
+  if (!read.info) {
+    reportControlFailure('stale_json');
+    return { ...NOT_RUNNING };
+  }
+  const { info } = read;
+  if (!pidAlive(info.pid)) return { ...NOT_RUNNING };
+  const result = await controlOnce(info, cmd, args);
+  // exited while we were talking to it: not running, not a bridge failure
+  if (result.failure && pidAlive(info.pid)) reportControlFailure(result.failure);
+  return result.value;
 }
 
 // autostart (registry Run value points at clipdip exe)
