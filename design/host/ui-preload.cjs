@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('studio', {
   partition: (scenario, frameId) => ipcRenderer.invoke('studio:partition', scenario, frameId),
   setZoom: (frameId, factor) => ipcRenderer.invoke('studio:zoom', frameId, factor),
   frameAttached: (frameId, wcId) => ipcRenderer.invoke('studio:frame-attached', frameId, wcId),
+  assign: (wcId, frameId) => ipcRenderer.invoke('studio:assign', wcId, frameId),
   capture: (frameId) => ipcRenderer.invoke('studio:capture', frameId),
   navigate: (frameId) => ipcRenderer.invoke('studio:navigate', frameId),
   devtools: (frameId) => ipcRenderer.invoke('studio:devtools', frameId),

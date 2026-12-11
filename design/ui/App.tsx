@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Database, EyeOff, FileText, History, MessageSquarePlus, MousePointer2, Palette, Plus, Pointer, RotateCcw, ScanSearch, SlidersHorizontal, MessageSquare } from "lucide-react";
 import FrameView, { zoomFactorFor } from "./FrameView";
+import GuestView from "./GuestView";
+import { MAX_GUESTS, usePool } from "./pool";
 import FramePanel from "./panels/FramePanel";
 import ElementPanel from "./panels/ElementPanel";
 import TokensPanel from "./panels/TokensPanel";
@@ -12,24 +14,14 @@ import { defaultTarget, repoRel, sameTarget } from "./css";
 import type { Comment, CssTarget, Doc, Frame, Journal, Mask, Mode, PickInfo, PickMsg, Token } from "./types";
 import { SIZES } from "./panels/FramePanel";
 
-// each live frame is a whole setsu renderer; past this the machine starts to feel it
-const MAX_LIVE = 6;
 // a frame goes live by itself once it fills this much of the canvas width
 const FOCUS_SHARE = 0.42;
-// after the app says it is ready, wait this long before an automatic capture
-const CAPTURE_SETTLE_MS = 2500;
-// guests loading at the same time; more only split vite and the cpu between them
-const BOOT_PARALLEL = 2;
-// no background capture until the camera and the source have been still this long
-const IDLE_BEFORE_CAPTURE_MS = 8000;
-// live frames get a fresh capture this long after a source edit, once hmr has landed
-const RECAPTURE_LIVE_MS = 3000;
+// old captures are refreshed once the camera and the source have been still this long
+const IDLE_MS = 1200;
 const ZOOM_MIN = 0.05;
 const ZOOM_MAX = 3;
 // guests re-raster when the zoom settles; mid-gesture they get css scaled
 const ZOOM_SETTLE_MS = 180;
-// a 1:1 re-layout needs a couple of frames before the capture shows it
-const FULL_CAPTURE_WAIT_MS = 350;
 // screen pixels within which an edge snaps to another frame's edge
 const SNAP_PX = 7;
 const MIN_W = 320;
@@ -43,7 +35,6 @@ interface Camera {
   z: number;
 }
 
-type LiveReason = "focus" | "woken" | "capture";
 type Rect = { x: number; y: number; w: number; h: number };
 type Tab = "design" | "comments" | "tokens" | "journal" | "data";
 type Undo = { label: string; run(): Promise<unknown> };
@@ -93,10 +84,6 @@ export default function App() {
   const [tool, setTool] = useState<Mode>("use");
   const [selIds, setSelIds] = useState<string[]>([]);
   const [cameras, setCameras] = useState<Record<string, Camera>>(() => store.get("studio.cameras", {}));
-  const [live, setLive] = useState<Map<string, LiveReason>>(new Map());
-  const [ready, setReady] = useState<Set<string>>(new Set());
-  const [partitions, setPartitions] = useState<Record<string, string>>({});
-  const [full, setFull] = useState<Set<string>>(new Set());
   const [sourceAt, setSourceAt] = useState(0);
   const [viewport, setViewport] = useState({ w: 1200, h: 800 });
   const [spaceDown, setSpaceDown] = useState(false);
@@ -121,10 +108,6 @@ export default function App() {
   const updateMask = useCallback((next: Mask) => void window.studio.mask(next).then(setMask), []);
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const undoStack = useRef<Undo[]>([]);
-  const liveRef = useRef(live);
-  liveRef.current = live;
-  const readyRef = useRef(ready);
-  readyRef.current = ready;
   const docRef = useRef(doc);
   docRef.current = doc;
   const pickedRef = useRef(picked);
@@ -188,19 +171,6 @@ export default function App() {
     [pageId],
   );
 
-  // a partition per frame and scenario: chromium shares zoom (and localStorage) per partition, and
-  // every frame needs its own zoom factor. prepared by the host before the frame mounts
-  const partKey = (f: Frame) => `${f.scenario}:${f.id}`;
-  useEffect(() => {
-    if (!doc) return;
-    for (const id of live.keys()) {
-      const f = doc.frames.find((x) => x.id === id);
-      if (!f || partitions[partKey(f)]) continue;
-      const k = partKey(f);
-      void window.studio.partition(f.scenario, f.id).then((p) => setPartitions((all) => ({ ...all, [k]: p })));
-    }
-  }, [doc, live, partitions]);
-
   useEffect(() => {
     const el = canvasRef.current;
     if (!el) return;
@@ -220,53 +190,34 @@ export default function App() {
     [screenRect, viewport],
   );
 
-  // full size: the guest goes to zoom 1 at frame size for a moment, css keeps it looking the same
-  const captureFrame = useCallback(async (id: string) => {
-    setFull((cur) => new Set(cur).add(id));
-    try {
-      await window.studio.setZoom(id, 1);
-      await new Promise((r) => window.setTimeout(r, FULL_CAPTURE_WAIT_MS));
-      return await window.studio.capture(id);
-    } catch {
-      return null;
-    } finally {
-      setFull((cur) => {
-        const next = new Set(cur);
-        next.delete(id);
-        return next;
-      });
-      void window.studio.setZoom(id, zoomFactorFor(settledRef.current)).catch(() => {});
-    }
-  }, []);
+  // the canvas is idle once the camera, the frames and the source have been still for a moment;
+  // the pool refreshes old captures only then
+  const [idle, setIdle] = useState(false);
+  useEffect(() => {
+    setIdle(false);
+    const t = window.setTimeout(() => setIdle(true), IDLE_MS);
+    return () => window.clearTimeout(t);
+  }, [cam, sourceAt, draft, pageId]);
 
-  const sleep = useCallback(
-    async (ids: string[]) => {
-      // a frame from the page just left has no guest anymore, its last capture stays
-      const here = new Set(frames.map((f) => f.id));
-      await Promise.all(ids.filter((id) => ready.has(id) && here.has(id)).map(captureFrame));
-      setLive((cur) => {
-        const next = new Map(cur);
-        for (const id of ids) next.delete(id);
-        return next;
-      });
-      setReady((cur) => {
-        const next = new Set(cur);
-        for (const id of ids) next.delete(id);
-        return next;
-      });
-      if (pickedRef.current && ids.includes(pickedRef.current.frameId)) setPicked(null);
-    },
-    [ready, captureFrame, frames],
+  // frames to refresh, the ones in view first
+  const stale = useMemo(
+    () =>
+      frames
+        .filter((f) => !f.capturedAt || f.capturedAt < sourceAt)
+        .sort((a, b) => Number(isVisible(b)) - Number(isVisible(a)))
+        .map((f) => f.id),
+    [frames, sourceAt, isVisible],
   );
 
-  // live frames: ones that fill a good part of the view wake by themselves and then stay, also
-  // when zoomed or panned away, so coming back costs nothing. past MAX_LIVE the one seen longest
-  // ago sleeps to its capture, off screen ones first
-  const seenAt = useRef(new Map<string, number>());
+  const pool = usePool({ doc, zoomFactor: () => zoomFactorFor(settledRef.current), stale, idle, warm: frames[0] ?? null });
+  const { live, ready, full, wake, sleep, captureFrame } = pool;
+
+  // frames that fill a good part of the view get a guest, nearest the center first. the pool keeps
+  // a guest where it is until another frame needs it, so zooming out and back costs nothing
+  const poolWant = pool.want;
   useEffect(() => {
     if (draft) return;
     const t = window.setTimeout(() => {
-      const now = Date.now();
       const focusMin = Math.min(viewport.w * FOCUS_SHARE, 1100);
       const cx = viewport.w / 2;
       const cy = viewport.h / 2;
@@ -278,117 +229,10 @@ export default function App() {
           return Math.hypot(ra.x + ra.w / 2 - cx, ra.y + ra.h / 2 - cy) - Math.hypot(rb.x + rb.w / 2 - cx, rb.y + rb.h / 2 - cy);
         })
         .map((f) => f.id);
-      for (const f of frames) if (isVisible(f) && liveRef.current.has(f.id)) seenAt.current.set(f.id, now);
-      for (const id of focus) seenAt.current.set(id, now);
-
-      const cur = liveRef.current;
-      const onPage = new Set(frames.map((f) => f.id));
-      const keep = new Map<string, LiveReason>();
-      // focus first, nearest to the center first: boot order follows this map's order
-      for (const id of focus) keep.set(id, cur.get(id) === "woken" ? "woken" : "focus");
-      for (const [id, why] of cur) if (onPage.has(id) && !keep.has(id)) keep.set(id, why);
-      if (keep.size > MAX_LIVE) {
-        const byId = new Map(frames.map((f) => [f.id, f]));
-        const inFocus = new Set(focus);
-        const victims = [...keep.keys()]
-          .filter((id) => !inFocus.has(id) && keep.get(id) !== "capture")
-          .sort((a, b) => {
-            const va = Number(isVisible(byId.get(a)!));
-            const vb = Number(isVisible(byId.get(b)!));
-            return va - vb || (seenAt.current.get(a) ?? 0) - (seenAt.current.get(b) ?? 0);
-          });
-        for (const id of victims) {
-          if (keep.size <= MAX_LIVE) break;
-          keep.delete(id);
-        }
-      }
-      const leaving = [...cur.keys()].filter((id) => !keep.has(id));
-      const changed = leaving.length > 0 || [...keep.keys()].some((id) => !cur.has(id));
-      if (!changed) return;
-      if (leaving.length) void sleep(leaving);
-      setLive((now) => {
-        const next = new Map<string, LiveReason>();
-        for (const [id, why] of keep) next.set(id, now.get(id) === "woken" ? "woken" : why);
-        for (const id of leaving) if (now.has(id)) next.set(id, now.get(id)!);
-        return next;
-      });
-    }, 250);
+      poolWant(focus, new Set(frames.filter(isVisible).map((f) => f.id)));
+    }, 120);
     return () => window.clearTimeout(t);
-  }, [frames, cam, viewport, isVisible, screenRect, sleep, draft]);
-
-  // at most BOOT_PARALLEL guests load at once, in the live map's order, so the frame in focus is
-  // up first instead of six of them sharing vite and the cpu. a slot is kept until that guest is
-  // ready, a pan that reorders focus would otherwise unmount it halfway
-  const bootingRef = useRef(new Set<string>());
-  const booting = useMemo(() => {
-    const next = new Set([...bootingRef.current].filter((id) => live.has(id) && !ready.has(id)));
-    for (const id of live.keys()) {
-      if (next.size >= BOOT_PARALLEL) break;
-      if (!ready.has(id)) next.add(id);
-    }
-    bootingRef.current = next;
-    return next;
-  }, [live, ready]);
-
-  // the studio is busy while the camera moves or the source was just saved; background
-  // captures wait for a quiet moment
-  const busyAt = useRef(0);
-  useEffect(() => {
-    busyAt.current = Date.now();
-  }, [cam, sourceAt]);
-
-  // after a source edit, frames that are live already have it over hmr: capture them in place
-  // rather than booting sleeping ones to refresh their snapshot
-  useEffect(() => {
-    if (!sourceAt) return;
-    const t = window.setTimeout(async () => {
-      for (const id of [...liveRef.current.keys()]) {
-        if (readyRef.current.has(id) && liveRef.current.get(id) !== "capture") await captureFrame(id);
-      }
-    }, RECAPTURE_LIVE_MS);
-    return () => window.clearTimeout(t);
-  }, [sourceAt, captureFrame]);
-
-  // background captures: visible frames with no capture, or one older than the last source edit,
-  // get woken one at a time, captured, and put back to sleep. only when nothing else is going on
-  useEffect(() => {
-    const t = window.setInterval(() => {
-      if (Date.now() - busyAt.current < IDLE_BEFORE_CAPTURE_MS) return;
-      const cur = liveRef.current;
-      if (cur.size >= MAX_LIVE || [...cur.values()].includes("capture")) return;
-      if ([...cur.keys()].some((id) => !readyRef.current.has(id))) return;
-      const next = frames.find((f) => isVisible(f) && !cur.has(f.id) && (!f.capturedAt || f.capturedAt < sourceAt));
-      if (!next) return;
-      setLive((now) => new Map(now).set(next.id, "capture"));
-    }, 1200);
-    return () => window.clearInterval(t);
-  }, [frames, isVisible, sourceAt]);
-
-  useEffect(
-    () =>
-      window.studio.onFrameReady(({ frameId }) => {
-        if (!frameId) return;
-        setReady((cur) => new Set(cur).add(frameId));
-        if (liveRef.current.get(frameId) === "capture") {
-          window.setTimeout(async () => {
-            await captureFrame(frameId);
-            if (liveRef.current.get(frameId) === "capture") {
-              setLive((cur) => {
-                const next = new Map(cur);
-                next.delete(frameId);
-                return next;
-              });
-              setReady((cur) => {
-                const next = new Set(cur);
-                next.delete(frameId);
-                return next;
-              });
-            }
-          }, CAPTURE_SETTLE_MS);
-        }
-      }),
-    [captureFrame],
-  );
+  }, [frames, cam, viewport, isVisible, screenRect, draft, poolWant]);
 
   useEffect(() => window.studio.onSourceChanged(({ at }) => setSourceAt(at)), []);
   useEffect(
@@ -397,22 +241,6 @@ export default function App() {
         if (state === "exited") say(`backend for "${scenario}" exited (${code}), it restarts with the next frame that needs it`);
       }),
     [say],
-  );
-
-  const wake = useCallback(
-    (id: string) => {
-      setLive((cur) => {
-        const next = new Map(cur);
-        next.set(id, "woken");
-        // over the cap the oldest automatic frame makes room
-        if (next.size > MAX_LIVE) {
-          const drop = [...next.entries()].find(([k, why]) => k !== id && why !== "woken") ?? [...next.entries()].find(([k]) => k !== id);
-          if (drop) void sleep([drop[0]]);
-        }
-        return next;
-      });
-    },
-    [sleep],
   );
 
   const camFor = useCallback(
@@ -1129,7 +957,7 @@ export default function App() {
           <span>{page?.title}</span>
           <span className="sep" />
           <span title="frames running the app right now">
-            {live.size}/{MAX_LIVE} live
+            {ready.size}/{MAX_GUESTS} live
           </span>
           <span className="sep" />
           <button className={`mask-toggle${mask.on ? " on" : ""}`} title="Privacy mask: blur avatars and anything you marked, in frames and captures" onClick={() => updateMask({ ...mask, on: !mask.on })}>
@@ -1208,7 +1036,7 @@ export default function App() {
         <div className="world">
           {frames.map((f) => {
             const r = screenRect(f);
-            if (!live.has(f.id) && (r.x > viewport.w || r.y > viewport.h || r.x + r.w < 0 || r.y + r.h < 0)) return null;
+            if (r.x > viewport.w || r.y > viewport.h || r.x + r.w < 0 || r.y + r.h < 0) return null;
             const w = worldOf(f);
             const shown = w.w !== f.w || w.h !== f.h ? { ...f, w: w.w, h: w.h } : f;
             return (
@@ -1216,15 +1044,10 @@ export default function App() {
                 key={f.id}
                 frame={shown}
                 rect={r}
-                zoom={cam.z}
-                settledZoom={settledZoom}
                 full={full.has(f.id)}
-                live={live.has(f.id) && (ready.has(f.id) || booting.has(f.id))}
-                queued={live.has(f.id) && !ready.has(f.id) && !booting.has(f.id)}
+                live={live.has(f.id)}
                 ready={ready.has(f.id)}
                 stale={Boolean(f.capturedAt && f.capturedAt < sourceAt)}
-                partition={partitions[partKey(f)] ?? null}
-                rendererUrl={doc.rendererUrl ?? "http://127.0.0.1:5173"}
                 selected={selIds.includes(f.id)}
                 shield={tool === "select" || spaceDown || Boolean(draft) || fileDrag}
                 busy={Boolean(draft?.[f.id])}
@@ -1236,6 +1059,30 @@ export default function App() {
                   setMenu({ x: e.clientX, y: e.clientY, frameId: f.id });
                 }}
                 onWake={() => wake(f.id)}
+              />
+            );
+          })}
+          {pool.slots.map((s) => {
+            const f = s.frameId ? (doc.frames.find((x) => x.id === s.frameId) ?? null) : null;
+            const onPage = f && f.page === page?.id ? f : null;
+            const inView = onPage && isVisible(onPage) ? onPage : null;
+            const shown = onPage ? { ...onPage, ...worldOf(onPage) } : f;
+            const working = Boolean(f && (!s.booted || !ready.has(f.id) || full.has(f.id)));
+            return (
+              <GuestView
+                key={s.key}
+                slotKey={s.key}
+                partition={s.partition}
+                bootView={s.bootView}
+                frame={shown}
+                rect={inView ? screenRect(inView) : null}
+                docked={!inView && working}
+                zoom={cam.z}
+                settledZoom={settledZoom}
+                full={Boolean(f && full.has(f.id))}
+                ready={Boolean(f && ready.has(f.id))}
+                rendererUrl={doc.rendererUrl ?? "http://127.0.0.1:5173"}
+                onAttached={pool.attached}
               />
             );
           })}

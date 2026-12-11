@@ -150,6 +150,8 @@ export interface StudioApi {
   partition(scenario: string, frameId: string): Promise<string>;
   setZoom(frameId: string, factor: number): Promise<void>;
   frameAttached(frameId: string, wcId: number): Promise<boolean>;
+  /** a running guest takes over a frame; switched false means it reloads or is still booting */
+  assign(wcId: number, frameId: string): Promise<{ switched: boolean }>;
   capture(frameId: string): Promise<{ url: string; at: number }>;
   navigate(frameId: string): Promise<void>;
   devtools(frameId: string): Promise<void>;
@@ -161,7 +163,7 @@ export interface StudioApi {
   reply(id: number, ok: boolean, value: unknown): Promise<void>;
   onDoc(cb: (doc: Doc) => void): () => void;
   onCmd(cb: (c: { id: number; cmd: string; args: Record<string, unknown> }) => void): () => void;
-  onFrameReady(cb: (r: { frameId: string | null }) => void): () => void;
+  onFrameReady(cb: (r: { frameId: string | null; wcId: number; ms: number }) => void): () => void;
   onSourceChanged(cb: (r: { at: number }) => void): () => void;
   onBackend(cb: (r: { scenario: string; state: string; code?: number }) => void): () => void;
   setTool(tool: Mode): Promise<void>;

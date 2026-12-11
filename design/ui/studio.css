@@ -1864,3 +1864,19 @@ button.accent:disabled {
   pointer-events: none;
   z-index: 40;
 }
+
+/* pooled guests, drawn over their frame's capture once switched to it */
+
+.world > .guest {
+  position: absolute;
+  overflow: hidden;
+  z-index: 1;
+  opacity: 0;
+  pointer-events: none;
+  border-radius: 2px;
+}
+
+.world > .guest.is-shown {
+  opacity: 1;
+  pointer-events: auto;
+}

@@ -33,7 +33,7 @@ The library stays read only. The source does not: the Inspect tool writes css an
 
 The data tab (database icon) adds fake clips to a scenario: pick a real clip as source and give it a name, date and favorite, generate a batch (fresh session, busy month, name overflow), or drop a video on a frame. A fake clip is an alias to the real video with its own sidecars, it keeps the source's game and tags, and goes away with a reset.
 
-Frames close to focus go live by themselves and stay live when you zoom or pan away, at most 6, the one seen longest ago sleeps first. Two boot at a time, nearest the center first, and each starts on its own view (`?nav=`) instead of the library. The rest show their last capture, taken at full size. Captures of sleeping frames are only refreshed once the camera and the source have been still for a few seconds. The journal tab lists every write with undo, and checkpoints keep whole sets of files. Nothing is committed or stashed.
+Frames don't each run the app. A pool of at most 6 running copies (`ui/pool.ts`) is moved between the frames of their scenario: a frame that fills a good part of the view gets one, and switching a running copy to another view takes a few ms (`cliplib-navigate`), where a boot takes a second or more. A frame without one shows its capture. After a source edit, free copies walk the stale frames and recapture them, a page of 20 settings frames in about 15 s, so the whole page stays current while only the frames you look at are live. Copies boot straight on their view (`?nav=`) and keep their cache between launches. The journal tab lists every write with undo, and checkpoints keep whole sets of files. Nothing is committed or stashed.
 
 ## Keeping up with the app
 

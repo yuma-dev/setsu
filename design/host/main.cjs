@@ -29,6 +29,9 @@ const CHANNELS_PATH = path.join(LOCAL, 'channels.json');
 const BOOT_MUTE_MS = 5000;
 // how long the unanimated reveal takes to settle before the frame counts as ready
 const REVEAL_SETTLE_MS = 300;
+// longest wait for a switched view to paint before it counts as ready
+const SETTLE_CAP_MS = 600;
+const RAF_CAP_MS = 80;
 
 app.setPath('userData', path.join(LOCAL, 'host'));
 protocol.registerSchemesAsPrivileged([
@@ -420,7 +423,60 @@ async function onRendererReady(g) {
   if (f) await applyView(g, f.view, { booted: bootedOn(g, f.view) }).catch((error) => console.warn(`studio: navigate ${f.id}: ${error.message}`));
   const ms = Date.now() - g.startedAt;
   console.log(`studio: ${g.frameId} ready in ${ms} ms`);
-  if (win && !win.isDestroyed()) win.webContents.send('studio:frame-ready', { frameId: g.frameId, ms });
+  toUi('studio:frame-ready', { frameId: g.frameId, wcId: g.wc.id, ms });
+}
+
+// the url a guest boots on to land on a view right away (see startNav in src/renderer/App.tsx)
+function urlFor(view) {
+  const { route, section, userId } = view || {};
+  if (!route || route === 'library') return RENDERER_URL;
+  return `${RENDERER_URL}${RENDERER_URL.includes('?') ? '&' : '?'}nav=${encodeURIComponent(JSON.stringify({ view: route, section, userId }))}`;
+}
+
+// views that leave state behind when switched away from: an open player, an onboarding overlay
+const leavesState = (view) => Boolean(view && ((typeof view.clip === 'number' || typeof view.clip === 'string') || (typeof view.run === 'string' && view.run.trim())));
+
+// a running guest takes over another frame of its scenario. switching the view is a few ms where
+// a boot is seconds; after a view with a player or an overlay it reloads on the new one instead
+async function assignGuest(wcId, frameId) {
+  const g = guests.get(wcId);
+  const f = frameById(frameId);
+  if (!g || g.wc.isDestroyed() || !f) throw new Error(`no guest ${wcId} or frame ${frameId}`);
+  if (g.scenario !== f.scenario) throw new Error(`guest is in ${g.scenario}, frame ${frameId} in ${f.scenario}`);
+  for (const o of guests.values()) if (o !== g && o.frameId === frameId) o.frameId = null;
+  const before = g.view;
+  g.frameId = frameId;
+  if (selection && selection.frameId !== frameId && guestForFrame(selection.frameId) === null) selection = null;
+  g.wc.executeJavaScript('window.__studio && window.__studio.clear()').catch(() => {});
+  // still booting: onRendererReady applies whatever frame it has by then
+  if (!g.readyAt) return { switched: false };
+  if (leavesState(before)) {
+    g.view = null;
+    g.wc.loadURL(urlFor(f.view));
+    return { switched: false };
+  }
+  const t0 = Date.now();
+  await applyView(g, f.view);
+  const t1 = Date.now();
+  await settled(g);
+  console.log(`studio: ${frameId} switched in ${Date.now() - t0} ms (view ${t1 - t0}, paint ${Date.now() - t1})`);
+  toUi('studio:frame-ready', { frameId, wcId: g.wc.id, ms: Date.now() - t0 });
+  return { switched: true };
+}
+
+// two animation frames and the images in view, capped. a parked guest gets no animation frames,
+// so that part only waits RAF_CAP_MS
+function settled(g) {
+  return g.wc
+    .executeJavaScript(
+      `Promise.race([new Promise((r) => setTimeout(r, ${SETTLE_CAP_MS})), (async () => {
+        await Promise.race([new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), new Promise((r) => setTimeout(r, ${RAF_CAP_MS}))]);
+        const imgs = [...document.images].filter((i) => !i.complete && i.getBoundingClientRect().top < innerHeight);
+        await Promise.all(imgs.map((i) => new Promise((r) => { i.onload = i.onerror = r; })));
+      })()])`,
+      true,
+    )
+    .catch(() => {});
 }
 
 // a guest started from ?nav= on this view needs no navigate. a reload keeps the url, so it can be stale
@@ -436,6 +492,7 @@ function bootedOn(g, view) {
 
 async function applyView(g, view, { booted = false } = {}) {
   if (!view) return;
+  g.view = view;
   const { route, section, userId, clip, run } = view;
   if (!booted) g.wc.send('cliplib-navigate', { view: route || 'library', section, userId });
   if (typeof clip === 'number' || typeof clip === 'string') {
@@ -598,6 +655,7 @@ ipcMain.handle('studio:frame-attached', fromUi((frameId, wcId) => {
   if (g) g.frameId = frameId;
   return Boolean(g);
 }));
+ipcMain.handle('studio:assign', fromUi((wcId, frameId) => assignGuest(wcId, frameId)));
 ipcMain.handle('studio:capture', fromUi(async (frameId) => {
   const { url, at } = await capture(frameId);
   return { url, at };
@@ -680,13 +738,15 @@ function startWatching() {
   comments.onChange((list) => toUi('studio:comments', list));
 }
 
+// guests are pooled per scenario (ui/pool.ts), each slot keeps its partition and cache across launches
+const MAX_GUESTS = 6;
 const partitionName = (scenario, frameId) => `frame-${scenario}-${String(frameId).replace(/[^a-z0-9-]/gi, '')}`.toLowerCase();
 
 // partitions of frames and scenarios that are gone, and the per launch ones from before
 function cleanOldPartitions() {
   const dir = path.join(app.getPath('userData'), 'Partitions');
   if (!fs.existsSync(dir)) return;
-  const keep = new Set(doc.frames.map((f) => partitionName(f.scenario, f.id)));
+  const keep = new Set(doc.scenarios.flatMap((sc) => Array.from({ length: MAX_GUESTS }, (_, i) => partitionName(sc, `slot${i}`))));
   for (const name of fs.readdirSync(dir)) {
     if (name.startsWith('studio-') || (name.startsWith('frame-') && !keep.has(name))) fs.rmSync(path.join(dir, name), { recursive: true, force: true });
   }
