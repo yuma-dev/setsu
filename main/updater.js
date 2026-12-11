@@ -1,12 +1,8 @@
-const { app, ipcMain, shell } = require('electron');
-// axios is 73 ms of module load; required at the first check instead of with init, which runs
-// in the deferred services right when the user starts clicking
-let axiosModule = null;
-const axios = (...args) => (axiosModule ??= require('axios'))(...args);
-axios.get = (...args) => (axiosModule ??= require('axios')).get(...args);
+const { app, ipcMain, shell, net } = require('electron');
 const semver = require('semver');
 const fs = require('fs');
 const path = require('path');
+const { Readable } = require('stream');
 const { spawn } = require('child_process');
 const logger = require('../utils/logger');
 const clipdipModule = require('./clipdip');
@@ -126,28 +122,82 @@ function getAllowedManualUpdateUrl(requestedUrl) {
   return getManualUpdateUrl();
 }
 
-async function fetchLatestReleaseFromApi() {
-  const response = await axios.get(GITHUB_API_URL, {
-    timeout: 10000,
-    headers: REQUEST_HEADERS
-  });
+// electron's net (chromium's stack) instead of axios (node's): it takes the system proxy and trusts the
+// windows certificate store. behind a proxy or an https-scanning antivirus with its own root ca, node
+// failed both checks with UNABLE_TO_VERIFY_LEAF_SIGNATURE (update_check_failed, a machine in china)
+// while the browser worked. errors keep axios' shape: code (net::ERR_* name) and response.status
+function netError(error) {
+  const match = /net::(ERR_[A-Z0-9_]+)/.exec(String(error?.message || ''));
+  if (match && error && !error.code) error.code = match[1];
+  return error;
+}
 
-  if (!response.data || !response.data.tag_name) {
+// the timeout covers getting a response, like axios' did; a slow installer download keeps going
+async function netGet(url, { headers, timeoutMs }) {
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  let response;
+  try {
+    response = await net.fetch(url, { headers, signal: controller.signal });
+  } catch (error) {
+    throw timedOut ? Object.assign(new Error('Request timed out'), { code: 'ETIMEDOUT' }) : netError(error);
+  } finally {
+    clearTimeout(timer);
+  }
+  if (!response.ok) {
+    response.body?.cancel().catch(() => {});
+    throw Object.assign(new Error(`Request failed with status code ${response.status}`), { response: { status: response.status } });
+  }
+  return response;
+}
+
+// net.fetch can't stop at a redirect (manual throws) or report where it went (url stays empty)
+function redirectTarget(url, { headers, timeoutMs }) {
+  return new Promise((resolve, reject) => {
+    const req = net.request({ url, method: 'HEAD', redirect: 'manual', headers });
+    const timer = setTimeout(() => {
+      req.abort();
+      reject(Object.assign(new Error('Request timed out'), { code: 'ETIMEDOUT' }));
+    }, timeoutMs);
+    req.on('redirect', (_status, _method, redirectUrl) => {
+      clearTimeout(timer);
+      req.abort();
+      resolve(redirectUrl);
+    });
+    req.on('response', (res) => {
+      clearTimeout(timer);
+      res.on('data', () => {});
+      if (res.statusCode >= 400) {
+        reject(Object.assign(new Error(`Request failed with status code ${res.statusCode}`), { response: { status: res.statusCode } }));
+      } else {
+        resolve('');
+      }
+    });
+    req.on('error', (error) => {
+      clearTimeout(timer);
+      reject(netError(error));
+    });
+    req.end();
+  });
+}
+
+async function fetchLatestReleaseFromApi() {
+  const response = await netGet(GITHUB_API_URL, { headers: REQUEST_HEADERS, timeoutMs: 10000 });
+  const data = await response.json().catch(() => null);
+
+  if (!data || !data.tag_name) {
     throw new Error('Invalid API response');
   }
 
-  return response.data;
+  return data;
 }
 
 async function fetchLatestReleaseFromRedirectFallback() {
-  const response = await axios.get(GITHUB_RELEASES_LATEST_URL, {
-    timeout: 10000,
-    maxRedirects: 0,
-    headers: REQUEST_HEADERS,
-    validateStatus: (status) => status >= 200 && status < 400
-  });
-
-  const location = response.headers?.location || response.request?.res?.responseUrl || '';
+  const location = await redirectTarget(GITHUB_RELEASES_LATEST_URL, { headers: REQUEST_HEADERS, timeoutMs: 10000 });
   const tagName = extractTagNameFromReleaseUrl(location);
 
   if (!tagName) {
@@ -180,6 +230,8 @@ function isNetworkError(error) {
   const message = typeof error?.message === 'string' ? error.message.toLowerCase() : '';
   return (
     networkErrorCodes.includes(error?.code) ||
+    // chromium's names for the same, from net.fetch
+    /^ERR_(INTERNET_DISCONNECTED|NAME_NOT_RESOLVED|NAME_RESOLUTION_FAILED|CONNECTION_\w+|TIMED_OUT|NETWORK_\w+|ADDRESS_UNREACHABLE|PROXY_\w+|TUNNEL_CONNECTION_FAILED|EMPTY_RESPONSE)$/.test(error?.code || '') ||
     message.includes('timeout') ||
     message.includes('network')
   );
@@ -278,22 +330,17 @@ async function downloadUpdateOnce({ url, mainWindow, expectedSize = 0, version =
   lastDownloadBytes = 0;
   lastDownloadTotalBytes = 0;
 
-  const response = await axios({
-    url,
-    method: 'GET',
-    responseType: 'stream',
-    timeout: 300000,
-    maxRedirects: 5,
-    headers: {
-      'User-Agent': REQUEST_HEADERS['User-Agent']
-    }
+  const response = await netGet(url, {
+    headers: { 'User-Agent': REQUEST_HEADERS['User-Agent'] },
+    timeoutMs: 300000
   });
+  const body = Readable.fromWeb(response.body);
 
-  const totalLength = parseInt(response.headers['content-length'], 10) || 0;
+  const totalLength = parseInt(response.headers.get('content-length'), 10) || 0;
   let downloadedLength = 0;
   lastDownloadTotalBytes = totalLength;
 
-  response.data.on('data', (chunk) => {
+  body.on('data', (chunk) => {
     downloadedLength += chunk.length;
     lastDownloadBytes = downloadedLength;
     if (totalLength > 0) {
@@ -308,13 +355,13 @@ async function downloadUpdateOnce({ url, mainWindow, expectedSize = 0, version =
 
   logger.info(`Writing update to temporary path: ${tempPath}`);
   const writer = fs.createWriteStream(tempPath);
-  response.data.pipe(writer);
+  body.pipe(writer);
 
   await new Promise((resolve, reject) => {
-    const fail = (error) => reject(error);
+    const fail = (error) => reject(netError(error));
     writer.on('finish', resolve);
     writer.on('error', fail);
-    response.data.on('error', fail);
+    body.on('error', fail);
   });
 
   const downloadMs = Date.now() - downloadStartedAt;
