@@ -97,6 +97,8 @@ button {
 .app-shell {
   display: grid;
   grid-template-rows: var(--titlebar-height) 1fr;
+  /* an implicit column grows to its min-content, and charts sized from a measured width would hold it there */
+  grid-template-columns: minmax(0, 1fr);
   height: 100%;
   overflow: hidden;
 }
@@ -588,6 +590,22 @@ button {
   min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
+  container-type: size;
+}
+/* on a short window the filter and buttons go first so a few rows still fit, then the whole block,
+   instead of the head spilling over the stats (seen at 1600x900 with 60+ games) */
+@container (max-height: 180px) {
+  .rail-tags > .tagf-search,
+  .rail-tags > .tagf-actions {
+    display: none;
+  }
+}
+@container (max-height: 84px) {
+  .rail-tags > .rail-section-head,
+  .rail-tags > .tagf-list-wrap {
+    display: none;
+  }
 }
 
 .rail-section {
