@@ -35,6 +35,91 @@ export interface Doc {
   preload?: string;
 }
 
+export interface Rule {
+  selector: string;
+  /** the selector part that matched, for specificity */
+  hit: string;
+  spec: number;
+  order: number;
+  media: string | null;
+  /** vite dev id: absolute path of the css file, null for constructed sheets */
+  file: string | null;
+  decls: { name: string; value: string; important: boolean }[];
+}
+
+export interface SourceLoc {
+  file: string;
+  line: number;
+  col?: number;
+}
+
+export interface PickInfo {
+  path: string;
+  tag: string;
+  id: string | null;
+  classes: string[];
+  text: string | null;
+  rect: { x: number; y: number; w: number; h: number };
+  viewport: { w: number; h: number };
+  components: string[];
+  source: SourceLoc | null;
+  ownerSource: SourceLoc | null;
+  computed: Record<string, string>;
+  rules: Rule[];
+  inline: string | null;
+  children: number;
+  hasParent: boolean;
+}
+
+export type PickMsg =
+  | { frameId: string; t: "hello" }
+  | { frameId: string; t: "select"; why: string; info: PickInfo | null }
+  | { frameId: string; t: "rect"; path: string; rect: PickInfo["rect"] }
+  | { frameId: string; t: "text"; path: string; before: string; after: string; info: PickInfo }
+  | { frameId: string; t: "resize"; path: string; props: Record<string, string>; info: PickInfo };
+
+export interface Comment {
+  id: string;
+  createdAt: number;
+  status: "open" | "resolved";
+  frameId: string;
+  kind: "comment" | "prompt";
+  text: string;
+  element: (Partial<PickInfo> & { rule?: { selector: string; file: string; line?: number } }) | null;
+  crop: string | null;
+  replies: { at: number; by: string; text: string }[];
+}
+
+export interface JournalEntry {
+  id: string;
+  at: number;
+  file: string;
+  kind: string;
+  summary: string;
+  line: number | null;
+  by: string;
+  undone?: boolean;
+}
+
+export interface Journal {
+  entries: JournalEntry[];
+  checkpoints: { id: string; at: number; name: string; files: Record<string, string> }[];
+}
+
+export interface Token {
+  name: string;
+  value: string;
+  file: string;
+  block: string;
+  line: number;
+}
+
+export interface CssTarget {
+  file: string;
+  selector: string;
+  media?: string | null;
+}
+
 export interface StudioApi {
   doc(): Promise<Doc>;
   updateFrame(id: string, patch: Partial<Frame>): Promise<Frame>;
@@ -55,6 +140,29 @@ export interface StudioApi {
   onFrameReady(cb: (r: { frameId: string | null }) => void): () => void;
   onSourceChanged(cb: (r: { at: number }) => void): () => void;
   onBackend(cb: (r: { scenario: string; state: string; code?: number }) => void): () => void;
+  setTool(tool: Mode): Promise<void>;
+  pick(frameId: string, cmd: "selectPath" | "parent" | "child" | "refresh" | "preview" | "clearPreview" | "editText" | "clear" | "rectOf", arg?: unknown): Promise<unknown>;
+  cssSet(args: CssTarget & { prop: string; value: string }): Promise<JournalEntry | { unchanged: true }>;
+  cssRead(args: CssTarget): Promise<{ file: string; line: number; decls: { name: string; value: string }[] } | null>;
+  cssAddRule(args: { file: string; selector: string; decls: Record<string, string> }): Promise<JournalEntry>;
+  textSet(args: { before: string; after: string; file?: string }): Promise<JournalEntry>;
+  tokens(): Promise<Token[]>;
+  tokenSet(args: { name: string; value: string; file: string; block: string }): Promise<JournalEntry>;
+  journal(): Promise<Journal>;
+  undo(id: string, force?: boolean): Promise<JournalEntry>;
+  undoLast(): Promise<JournalEntry | null>;
+  checkpoint(name: string): Promise<unknown>;
+  restore(id: string): Promise<unknown>;
+  openSource(file: string, line?: number | null): Promise<void>;
+  comments(): Promise<Comment[]>;
+  addComment(c: { frameId: string; kind: Comment["kind"]; text: string; element: Comment["element"] }): Promise<Comment>;
+  updateComment(id: string, patch: Partial<Comment>): Promise<Comment>;
+  removeComment(id: string): Promise<void>;
+  copyComment(id: string): Promise<void>;
+  onPick(cb: (m: PickMsg) => void): () => void;
+  onJournal(cb: (j: Journal) => void): () => void;
+  onComments(cb: (c: Comment[]) => void): () => void;
+  onNote(cb: (n: { text: string }) => void): () => void;
 }
 
 declare global {
@@ -63,4 +171,5 @@ declare global {
   }
 }
 
-export type Mode = "use" | "select";
+// use: the app as is. select: frames on the canvas. inspect: elements inside frames. comment: pin notes
+export type Mode = "use" | "select" | "inspect" | "comment";

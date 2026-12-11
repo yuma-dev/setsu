@@ -188,6 +188,138 @@ function build(h) {
     },
   );
 
+  // what the user points at: the element picked in the studio, comments and requests on elements
+
+  const elementBrief = (info) =>
+    info && {
+      path: info.path,
+      tag: info.tag,
+      classes: info.classes,
+      text: info.text,
+      components: info.components,
+      source: info.source,
+      ownerSource: info.ownerSource,
+      rect: info.rect,
+      // writable rules first: those come from a css file, tailwind's generated ones do not
+      rules: (info.rules || []).slice(0, 8).map((r) => ({ selector: r.selector, file: r.file, media: r.media, decls: r.decls.map((d) => `${d.name}: ${d.value}`) })),
+      computed: info.computed,
+    };
+
+  server.registerTool(
+    'get_selection',
+    {
+      title: 'Get selection',
+      description: 'The element the user selected in the studio (Inspect tool): its frame, React component chain, JSX source file:line, matched CSS rules with their files, computed styles, and a crop of it. Use this when the user says "this", "the selected element" or "what I picked".',
+      inputSchema: {},
+    },
+    async () => {
+      const sel = h.selection();
+      if (!sel) return text('nothing selected. ask the user to pick an element with the Inspect tool (I)');
+      const content = [{ type: 'text', text: JSON.stringify({ frameId: sel.frameId, element: elementBrief(sel.info) }, null, 1) }];
+      const png = await h.cropElement(sel.frameId, sel.info.rect);
+      if (png) content.push({ type: 'image', data: png.toString('base64'), mimeType: 'image/png' });
+      return { content };
+    },
+  );
+
+  server.registerTool(
+    'list_requests',
+    {
+      title: 'List requests',
+      description: 'Comments and agent requests the user pinned to elements in the studio. Open ones are work for you; each comes with the element, its source and a prompt.',
+      inputSchema: { status: z.enum(['open', 'resolved', 'all']).optional().describe('default open') },
+    },
+    async ({ status }) => {
+      const want = status || 'open';
+      const list = h.comments.all().filter((c) => want === 'all' || c.status === want);
+      return text(list.map((c) => ({ id: c.id, kind: c.kind, status: c.status, frameId: c.frameId, text: c.text, replies: c.replies, prompt: h.promptFor(c) })));
+    },
+  );
+
+  server.registerTool(
+    'get_request',
+    { title: 'Get request', description: 'One comment or request with its element details and the crop the user saw.', inputSchema: { id: z.string() } },
+    async ({ id }) => {
+      const c = h.comments.get(id);
+      if (!c) throw new Error(`no request ${id}`);
+      const content = [{ type: 'text', text: JSON.stringify({ ...c, element: elementBrief(c.element), prompt: h.promptFor(c) }, null, 1) }];
+      if (c.crop) {
+        try {
+          content.push({ type: 'image', data: require('fs').readFileSync(c.crop).toString('base64'), mimeType: 'image/png' });
+        } catch (_) {}
+      }
+      return { content };
+    },
+  );
+
+  server.registerTool(
+    'resolve_request',
+    { title: 'Resolve request', description: 'Mark a comment or request done, optionally with a short note the user sees in the studio.', inputSchema: { id: z.string(), note: z.string().optional() } },
+    async ({ id, note }) => {
+      if (note) h.comments.reply(id, note, 'agent');
+      h.comments.update(id, { status: 'resolved' });
+      return text(`resolved ${id}`);
+    },
+  );
+
+  server.registerTool(
+    'reply_request',
+    { title: 'Reply to request', description: 'Answer a comment or request in the studio without resolving it, e.g. to ask a question.', inputSchema: { id: z.string(), text: z.string() } },
+    async ({ id, text: body }) => {
+      h.comments.reply(id, body, 'agent');
+      return text(`replied to ${id}`);
+    },
+  );
+
+  server.registerTool(
+    'set_css',
+    {
+      title: 'Set CSS',
+      description: 'Set or remove one declaration in a rule of a renderer .css file, edited in place. Goes in the studio journal so the user can undo it there; live frames update over hmr. An empty value removes the declaration.',
+      inputSchema: {
+        file: z.string().describe('absolute path or repo relative, under src/renderer'),
+        selector: z.string().describe('the rule selector exactly as a rule in that file'),
+        media: z.string().optional().describe('media condition when the rule sits in an @media block, e.g. "(max-width: 900px)"'),
+        prop: z.string(),
+        value: z.string(),
+      },
+    },
+    async ({ file, selector, media, prop, value }) => {
+      const abs = require('path').isAbsolute(file) ? file : require('path').join(h.source.REPO, file);
+      return text(h.source.setCss({ file: abs, selector, media, prop, value, by: 'agent' }));
+    },
+  );
+
+  server.registerTool(
+    'evaluate_in_studio',
+    {
+      title: 'Evaluate in studio',
+      description: "Run JavaScript in the studio's own ui (the canvas window, not a frame). window.studio is its bridge to the host. For driving or checking the studio itself.",
+      inputSchema: { script: z.string() },
+    },
+    async ({ script }) => {
+      const value = await h.studioEval(script);
+      return text(value === undefined ? 'undefined' : value);
+    },
+  );
+
+  server.registerTool(
+    'undo_edit',
+    { title: 'Undo edit', description: 'Undo (or redo, if already undone) one journal entry by id. Refuses when the file changed since that edit.', inputSchema: { id: z.string().describe('journal entry id from the journal tool') } },
+    async ({ id }) => text(h.source.undo(id)),
+  );
+
+  server.registerTool('list_tokens', { title: 'List tokens', description: 'CSS custom properties from @theme and :root in the renderer css, with file and line.', inputSchema: {} }, async () => text(h.source.tokens()));
+
+  server.registerTool(
+    'journal',
+    { title: 'Edit journal', description: 'Recent design edits written to the source from the studio (by the user or an agent), newest first, and the checkpoints.', inputSchema: {} },
+    async () => {
+      const j = h.source.entries();
+      return text({ entries: j.entries.slice(0, 40).map(({ id, at, file, kind, summary, by, undone, line }) => ({ id, at: new Date(at).toISOString(), file, line, kind, summary, by, undone: Boolean(undone) })), checkpoints: j.checkpoints.map(({ id, at, name }) => ({ id, at: new Date(at).toISOString(), name })) });
+    },
+  );
+
   return server;
 }
 

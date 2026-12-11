@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import type { Frame, Mode } from "./types";
+import { memo, useEffect, useRef, useState } from "react";
+import type { Frame } from "./types";
 
 // chromium's zoom factor range; below it the rest of the scale is css (blurry, but the frame is tiny)
 const ZF_MIN = 0.25;
@@ -21,15 +21,19 @@ interface Props {
   partition: string | null;
   rendererUrl: string;
   selected: boolean;
-  mode: Mode;
+  /** a cover over the guest so the canvas gets the pointer instead of the app */
+  shield: boolean;
+  /** a frame being dragged or resized */
+  busy: boolean;
+  onLabelDown(e: React.PointerEvent): void;
+  onShieldDown(e: React.PointerEvent): void;
+  onContextMenu(e: React.MouseEvent): void;
   onWake(): void;
-  onSelect(): void;
-  onMove(dx: number, dy: number, done: boolean): void;
 }
 
 // a frame sits in screen space at its on-screen size. the guest's own zoom factor follows the canvas,
 // so its css layout stays frame.w x frame.h while chromium rasters at real screen pixels
-export default function FrameView({ frame, rect, zoom, settledZoom, full, live, ready, stale, partition, rendererUrl, selected, mode, onWake, onSelect, onMove }: Props) {
+function FrameView({ frame, rect, zoom, settledZoom, full, live, ready, stale, partition, rendererUrl, selected, shield, busy, onLabelDown, onShieldDown, onContextMenu, onWake }: Props) {
   const ref = useRef<HTMLElement | null>(null);
   const [attached, setAttached] = useState(false);
   const zf = full ? 1 : zoomFactorFor(settledZoom);
@@ -55,43 +59,35 @@ export default function FrameView({ frame, rect, zoom, settledZoom, full, live, 
     if (live && attached) void window.studio.setZoom(frame.id, zf);
   }, [live, attached, zf, frame.id]);
 
-  const startDrag = (e: React.PointerEvent) => {
-    if (e.button !== 0) return;
-    e.stopPropagation();
-    onSelect();
-    const sx = e.clientX;
-    const sy = e.clientY;
-    const target = e.currentTarget as HTMLElement;
-    target.setPointerCapture(e.pointerId);
-    const move = (ev: PointerEvent) => onMove((ev.clientX - sx) / zoom, (ev.clientY - sy) / zoom, false);
-    const up = (ev: PointerEvent) => {
-      target.removeEventListener("pointermove", move);
-      target.removeEventListener("pointerup", up);
-      onMove((ev.clientX - sx) / zoom, (ev.clientY - sy) / zoom, true);
-    };
-    target.addEventListener("pointermove", move);
-    target.addEventListener("pointerup", up);
-  };
-
   const capture = frame.capturedAt ? `studio://capture/${encodeURIComponent(frame.id)}.png?v=${frame.capturedAt}` : null;
   const state = live ? (ready ? "live" : "booting") : capture ? (stale ? "stale" : "snapshot") : "asleep";
   // any css scale on the webview makes chromium raster at that scale, so a full capture shows it
   // unscaled, clipped by the frame, under the previous capture for the moment it takes
   const k = full ? 1 : zoom / zf;
+  const route = frame.view.route === "settings" && frame.view.section ? `settings/${frame.view.section}` : frame.view.route;
+  const small = rect.w < 220;
 
   return (
-    <div className={`frame${selected ? " is-selected" : ""}`} style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h }} data-frame={frame.id}>
-      <div className="frame-label" onPointerDown={startDrag} onDoubleClick={onWake}>
+    <div className={`frame${selected ? " is-selected" : ""}${busy ? " is-busy" : ""} is-${state}`} style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h }} data-frame={frame.id} onContextMenu={onContextMenu}>
+      <div className="frame-label" onPointerDown={onLabelDown} onDoubleClick={onWake} title={`${frame.title}, ${route}, ${frame.w} x ${frame.h}. drag to move, double click to wake`}>
         <span className={`frame-dot is-${state}`} />
         <span className="frame-title">{frame.title}</span>
-        {frame.scenario !== "live" && <span className="frame-scenario">{frame.scenario}</span>}
-        <span className="frame-size">
-          {frame.w}x{frame.h}
-        </span>
+        {!small && frame.scenario !== "live" && <span className="frame-scenario">{frame.scenario}</span>}
+        {!small && (
+          <span className="frame-size">
+            {frame.w} x {frame.h}
+          </span>
+        )}
       </div>
       <div className="frame-body">
         {capture && <img className={`frame-shot${live && ready ? " is-under" : ""}`} src={capture} alt="" draggable={false} />}
-        {!capture && !live && <div className="frame-empty">asleep, click to wake</div>}
+        {!capture && !live && (
+          <div className="frame-empty">
+            <span>{route}</span>
+            <small>asleep, click to wake</small>
+          </div>
+        )}
+        {live && !ready && <div className="frame-booting" />}
         {live && partition && (
           <webview
             key={partition}
@@ -110,21 +106,10 @@ export default function FrameView({ frame, rect, zoom, settledZoom, full, live, 
           />
         )}
         {full && <div className="frame-veil">{capture && <img src={capture} alt="" draggable={false} />}</div>}
-        {(!live || mode === "select") && (
-          <div
-            className="frame-shield"
-            onPointerDown={(e) => {
-              if (e.button !== 0) return;
-              if (mode === "select") startDrag(e);
-              else {
-                e.stopPropagation();
-                onSelect();
-                onWake();
-              }
-            }}
-          />
-        )}
+        {(shield || !live) && <div className="frame-shield" onPointerDown={onShieldDown} />}
       </div>
     </div>
   );
 }
+
+export default memo(FrameView);

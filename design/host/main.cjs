@@ -4,16 +4,22 @@
 
 const path = require('path');
 const fs = require('fs');
-const { app, BrowserWindow, ipcMain, protocol, session, net, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, protocol, session, net, shell, clipboard } = require('electron');
+const { spawn } = require('child_process');
 const { pathToFileURL } = require('url');
 const { Backend } = require('./backend.cjs');
 const catalog = require('./catalog.cjs');
+const source = require('./source.cjs');
+const comments = require('./comments.cjs');
+const watch = require('./watch.cjs');
 
 const REPO = path.resolve(__dirname, '..', '..');
 const LOCAL = path.join(REPO, 'design', 'local');
 const RENDERER_URL = process.env.STUDIO_RENDERER_URL || 'http://127.0.0.1:5173';
 const UI_URL = process.env.STUDIO_UI_URL || 'http://127.0.0.1:5174';
 const PRELOAD = path.join(REPO, 'preload.js');
+const PICKER = path.join(REPO, 'design', 'guest', 'picker.js');
+const PICK_TAG = '__studio__';
 const REAL_PROFILE = path.join(app.getPath('appData'), 'Clips');
 const CAPTURES = path.join(LOCAL, 'captures');
 const DOC_PATH = path.join(LOCAL, 'canvas.json');
@@ -39,6 +45,10 @@ const routed = new Set();
 const revealed = new Set();
 const launchStamp = Date.now().toString(36);
 const blockedRequests = [];
+// the canvas tool, mirrored into every frame's picker
+let tool = 'use';
+// last element picked in any frame, for get_selection over mcp
+let selection = null;
 
 // canvas document
 
@@ -105,6 +115,7 @@ function addFrame(def) {
     f.x = 0;
     f.y = same.length ? bottom + 160 : 0;
   }
+  saved.removed = (saved.removed || []).filter((r) => r !== id);
   saved.added = [...(saved.added || []), f];
   doc.frames.push(f);
   saveDoc();
@@ -251,8 +262,11 @@ function attachGuest(wc) {
   wc.setAudioMuted(true);
   wc.on('preload-error', (_e, file, error) => console.warn(`studio: preload in ${g.frameId || id} failed (${file}):`, error));
   wc.on('console-message', (e) => {
-    if (e.level === 'error') console.warn(`[${g.frameId || id}] ${e.message}`);
+    const msg = String(e.message || '');
+    if (msg.startsWith(PICK_TAG)) return onPick(g, msg.slice(PICK_TAG.length));
+    if (e.level === 'error') console.warn(`[${g.frameId || id}] ${msg}`);
   });
+  wc.on('dom-ready', () => injectPicker(g));
   wc.on('ipc-message', (_e, channel, ...args) => {
     if (channel === 'renderer-ready') awaitReveal(g);
     backendFor(g.scenario).emitToMain(id, channel, args);
@@ -338,6 +352,92 @@ function guestForFrame(frameId) {
   return null;
 }
 
+function injectPicker(g) {
+  let code;
+  try {
+    code = fs.readFileSync(PICKER, 'utf8');
+  } catch (error) {
+    return console.warn(`studio: no picker: ${error.message}`);
+  }
+  g.wc.executeJavaScript(`${code};window.__studio && window.__studio.setTool(${JSON.stringify(tool)})`).catch(() => {});
+}
+
+function toUi(channel, payload) {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+}
+
+function onPick(g, raw) {
+  let msg;
+  try {
+    msg = JSON.parse(raw);
+  } catch (_) {
+    return;
+  }
+  if (msg.t === 'select') selection = msg.info ? { frameId: g.frameId, info: msg.info, at: Date.now() } : null;
+  toUi('studio:pick', { frameId: g.frameId, ...msg });
+}
+
+const PICK_CMDS = new Set(['selectPath', 'parent', 'child', 'refresh', 'preview', 'clearPreview', 'editText', 'clear', 'rectOf']);
+async function pickCmd(frameId, cmd, arg) {
+  if (!PICK_CMDS.has(cmd)) throw new Error(`unknown picker command ${cmd}`);
+  const g = guestForFrame(frameId);
+  if (!g) throw new Error(`frame ${frameId} is not live`);
+  const call = `window.__studio ? window.__studio.${cmd}(${arg === undefined ? '' : JSON.stringify(arg)}) : null`;
+  return g.wc.executeJavaScript(call, true);
+}
+
+function setTool(next) {
+  tool = String(next || 'use');
+  for (const g of guests.values()) {
+    if (!g.wc.isDestroyed()) g.wc.executeJavaScript(`window.__studio && window.__studio.setTool(${JSON.stringify(tool)})`).catch(() => {});
+  }
+}
+
+// an element's crop at the frame's current zoom, padded a little for context
+async function cropElement(frameId, rect) {
+  const g = guestForFrame(frameId);
+  if (!g || !rect) return null;
+  const zf = g.wc.getZoomFactor();
+  const pad = 16;
+  const x = Math.max(0, Math.floor((rect.x - pad) * zf));
+  const y = Math.max(0, Math.floor((rect.y - pad) * zf));
+  const width = Math.max(1, Math.ceil((rect.w + pad * 2) * zf));
+  const height = Math.max(1, Math.ceil((rect.h + pad * 2) * zf));
+  await g.wc.executeJavaScript('window.__studio && window.__studio.overlay(false)').catch(() => {});
+  try {
+    await new Promise((r) => setTimeout(r, 50));
+    return (await g.wc.capturePage({ x, y, width, height })).toPNG();
+  } catch (_) {
+    return null;
+  } finally {
+    g.wc.executeJavaScript('window.__studio && window.__studio.overlay(true)').catch(() => {});
+  }
+}
+
+function openInEditor(file, line) {
+  const abs = path.isAbsolute(file) ? file : path.join(REPO, file);
+  const target = `${abs}${line ? `:${line}` : ''}`;
+  // STUDIO_EDITOR like "cursor" or "code"; both take -g file:line
+  const editor = process.env.STUDIO_EDITOR || 'code';
+  const child = spawn(editor, ['-g', target], { shell: true, detached: true, stdio: 'ignore' });
+  child.on('error', () => shell.openPath(abs));
+  child.on('exit', (code) => {
+    if (code) shell.openPath(abs);
+  });
+  child.unref();
+}
+
+async function addComment({ frameId, kind, text, element }) {
+  if (element && element.rule && element.rule.file) {
+    const r = await Promise.resolve().then(() => source.readRule(element.rule)).catch(() => null);
+    if (r) element.rule = { ...element.rule, file: r.file, line: r.line };
+  }
+  const crop = element && element.rect ? await cropElement(frameId, element.rect) : null;
+  const c = comments.add({ frameId, kind, text, element, crop });
+  if (kind === 'prompt') clipboard.writeText(comments.promptFor(c, frameById(frameId)));
+  return c;
+}
+
 async function capture(frameId) {
   const g = guestForFrame(frameId);
   if (!g) throw new Error(`frame ${frameId} is not live`);
@@ -412,6 +512,31 @@ ipcMain.handle('studio:add-scenario', fromUi((name) => {
   pushDoc();
   return clean;
 }));
+ipcMain.handle('studio:tool', fromUi((next) => setTool(next)));
+ipcMain.handle('studio:pick-cmd', fromUi((frameId, cmd, arg) => pickCmd(frameId, cmd, arg)));
+ipcMain.handle('studio:css-set', fromUi((args) => source.setCss(args)));
+ipcMain.handle('studio:css-read', fromUi((args) => source.readRule(args)));
+ipcMain.handle('studio:css-add-rule', fromUi((args) => source.addRule(args)));
+ipcMain.handle('studio:text-set', fromUi((args) => source.setText(args)));
+ipcMain.handle('studio:tokens', fromUi(() => source.tokens()));
+ipcMain.handle('studio:token-set', fromUi((args) => source.setToken(args)));
+ipcMain.handle('studio:journal', fromUi(() => source.entries()));
+ipcMain.handle('studio:undo', fromUi((id, force) => source.undo(id, force)));
+ipcMain.handle('studio:undo-last', fromUi(() => {
+  const e = source.lastUndoable();
+  return e ? source.undo(e.id) : null;
+}));
+ipcMain.handle('studio:checkpoint', fromUi((name) => source.checkpoint(name)));
+ipcMain.handle('studio:restore', fromUi((id) => source.restore(id)));
+ipcMain.handle('studio:open-source', fromUi((file, line) => openInEditor(file, line)));
+ipcMain.handle('studio:comments', fromUi(() => comments.all()));
+ipcMain.handle('studio:comment-add', fromUi((c) => addComment(c)));
+ipcMain.handle('studio:comment-update', fromUi((id, patch) => comments.update(id, patch)));
+ipcMain.handle('studio:comment-remove', fromUi((id) => comments.remove(id)));
+ipcMain.handle('studio:comment-copy', fromUi((id) => {
+  const c = comments.get(id);
+  if (c) clipboard.writeText(comments.promptFor(c, frameById(c.frameId)));
+}));
 ipcMain.handle('studio:open-log', fromUi((scenario) => shell.openPath(path.join(LOCAL, 'logs', `${scenario}.log`))));
 ipcMain.handle('studio:reply', fromUi((id, ok, value) => {
   const call = uiCalls.get(id);
@@ -421,19 +546,27 @@ ipcMain.handle('studio:reply', fromUi((id, ok, value) => {
   else call.reject(new Error(String(value)));
 }));
 
-// captures go stale when the renderer source changes; the ui re-captures what is visible
-function watchSources() {
-  let timer = null;
-  try {
-    fs.watch(path.join(REPO, 'src', 'renderer'), { recursive: true }, () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        if (win && !win.isDestroyed()) win.webContents.send('studio:source-changed', { at: Date.now() });
-      }, 400);
-    });
-  } catch (error) {
-    console.warn(`studio: no source watch: ${error.message}`);
-  }
+function startWatching() {
+  watch.start({
+    // captures go stale, live frames already have it over hmr
+    onRenderer: () => toUi('studio:source-changed', { at: Date.now() }),
+    onCatalog: () => {
+      buildFrames();
+      pushDoc();
+      toUi('studio:note', { text: 'settings sections changed, frames rebuilt' });
+    },
+    onMain: (files) => {
+      const names = [...backends.keys()];
+      toUi('studio:note', { text: `${files.slice(0, 2).join(', ')}${files.length > 2 ? ` and ${files.length - 2} more` : ''} changed, restarting ${names.length} backend${names.length === 1 ? '' : 's'}` });
+      for (const name of names) restartScenario(name, false).catch((error) => console.warn(`studio: restart ${name}: ${error.message}`));
+    },
+    onPreload: (files) => {
+      toUi('studio:note', { text: `${files[0]} changed, frames reload` });
+      for (const g of guests.values()) if (!g.wc.isDestroyed()) g.wc.reloadIgnoringCache();
+    },
+  });
+  source.onChange(() => toUi('studio:journal', source.entries()));
+  comments.onChange((list) => toUi('studio:comments', list));
 }
 
 function cleanOldPartitions() {
@@ -492,15 +625,16 @@ function createWindow() {
 app.whenReady().then(() => {
   protocol.handle('studio', (req) => {
     const u = new URL(req.url);
-    if (u.host !== 'capture') return new Response('not found', { status: 404 });
-    const file = path.join(CAPTURES, path.basename(decodeURIComponent(u.pathname)));
+    const dirs = { capture: CAPTURES, comment: path.join(LOCAL, 'comments') };
+    if (!dirs[u.host]) return new Response('not found', { status: 404 });
+    const file = path.join(dirs[u.host], path.basename(decodeURIComponent(u.pathname)));
     return net.fetch(pathToFileURL(file).href);
   });
   cleanOldPartitions();
   routeChannels(readJson(CHANNELS_PATH, []));
   backendFor('live');
   createWindow();
-  watchSources();
+  startWatching();
   require('./mcp.cjs').start({
     doc,
     frameById,
@@ -522,6 +656,16 @@ app.whenReady().then(() => {
       const s = b ? await b.state() : { changes: [], blocked: [] };
       return { ...s, blockedRequests: blockedRequests.filter((r) => r.scenario === name) };
     },
+    selection: () => selection,
+    studioEval: (script) => {
+      if (!win || win.isDestroyed()) throw new Error('studio window is closed');
+      return win.webContents.executeJavaScript(script, true);
+    },
+    pickCmd,
+    cropElement,
+    source,
+    comments,
+    promptFor: (c) => comments.promptFor(c, frameById(c.frameId)),
     addScenario: (name) => {
       if (!doc.scenarios.includes(name)) doc.scenarios.push(name);
       saved.scenarios = doc.scenarios;

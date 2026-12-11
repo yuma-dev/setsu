@@ -1,12 +1,12 @@
 # studio
 
-A canvas of live Setsu frames for design work. Every frame runs the real renderer against your real library, read only.
+A canvas of live Setsu frames for design work. Every frame runs the real renderer against your real library, read only. Style, token and text edits made in the studio are written to `src/renderer` and show up in every frame over hmr.
 
 ```
 npm run design
 ```
 
-Starts Setsu's vite on 5173 (or reuses the one `npm run dev` runs), the studio's own vite on 5174, and the studio window.
+Starts Setsu's vite on 5173 (or reuses the one `npm run dev` runs), the studio's own vite on 5174, and the studio window. A port held by another project's vite is skipped, the next free one is used. Off 5173 frames miss the app's localStorage prefs, which are per origin.
 
 ## How it stays read only
 
@@ -18,19 +18,50 @@ Each scenario runs Setsu's unchanged `main.js` in a hidden Electron process (`ba
 
 `node design/check-untouched.mjs snap` before and `diff` after shows whether anything under the real profile or library changed.
 
-## Using it
+The library stays read only. The source does not: the Inspect tool writes css and jsx text, on purpose, and every write is in the journal.
 
-- P uses the app inside frames, V selects and moves frames
-- space + drag pans, ctrl + wheel on the canvas zooms. Over a live frame ctrl + wheel is the app's own grid zoom
-- frames close to focus go live by themselves, at most 6. The rest show their last capture, taken at full size
-- a scenario's reset drops its fake changes
+## Tools
+
+- P, Use: the app as is
+- V, Select: drag frames, drag edges and corners to resize (snaps to other frames, shift keeps the ratio on corners, ctrl skips snapping), drag on empty canvas for a marquee, alt drag duplicates, drop a frame on a page in the rail to move it there. Arrows nudge, ctrl D duplicates, del removes, ctrl Z undoes
+- I, Inspect: click an element in a live frame. The panel shows its component, jsx file:line and matched rules. Edits go to the rule picked under Rule, in place. Labels with a dotted underline scrub. Drag the handles on the element to set width and height. Double click text to edit it, the jsx literal is rewritten when it is in exactly one place
+- C, Comment: click anything to pin a comment, or switch the box to Ask agent. A prompt is copied with the element's file:line, rule and a crop, and stays open for agents over mcp
+- ctrl shift C copies the picked element as file:line pointers
+- right click a frame for sizes, pages, capture and devtools. The label drags in every tool
+
+Frames close to focus go live by themselves, at most 6. The rest show their last capture, taken at full size. The journal tab lists every write with undo, and checkpoints keep whole sets of files. Nothing is committed or stashed.
+
+## Keeping up with the app
+
+Most of it is automatic (`host/watch.cjs`):
+
+- renderer changes reach live frames over vite hmr, captures are marked stale and retaken
+- `src/renderer/settings/nav.ts`: settings frames are rebuilt, one per section
+- `main.js`, `main/`, `utils/`: every scenario backend restarts and its frames reload
+- `preload.js`, `player-legacy/`: frames reload
+- new ipc channels are routed as main.js registers them, new fs writes land in the overlay
+
+What needs a hand when the app changes:
+
+- a new route or view: add it to the `cliplib-navigate` handler in `src/renderer/App.tsx`, then a frame in `host/catalog.cjs` (`view.route`). An overlay or modal can use `view.run` instead, a line of js run after load, like the onboarding frames
+- main.js spawning a new tool: if it only reads, add it to the allowlist in `backend/guards.cjs`, otherwise it gets a fake child that exits 0
+- a new electron api in main.js: add it to `backend/electron-shim.cjs` when the lenient default (a no-op) is wrong
+- a new localStorage key the first paint depends on: nothing, partitions copy the real Local Storage on every launch
+- css that tailwind generates (utility classes) shows as "generated" and is not written. Edit those in the jsx
+
+If a frame looks wrong and the app does not, check `local/logs/<scenario>.log` (rail, scenarios) and the frame's devtools (right click).
 
 ## Agents
 
-The studio runs an MCP server on `http://127.0.0.1:47830/mcp`, with frame, capture, evaluate and scenario tools:
+The studio runs an MCP server on `http://127.0.0.1:47830/mcp`:
 
 ```
 claude mcp add --transport http setsu-studio http://127.0.0.1:47830/mcp
 ```
 
-`local/` holds overlays, captures and logs with real clip names in them and is gitignored.
+- frames: list_pages, list_frames, capture_frame, capture_studio, evaluate_in_frame, navigate_frame, create_frame, update_frame, remove_frame, reload_frame
+- what the user points at: get_selection (the picked element with source, rules and a crop), list_requests, get_request, reply_request, resolve_request
+- writes: set_css, list_tokens, journal, undo_edit. They land in the same journal as edits made by hand
+- scenarios: scenario_state, reset_scenario. evaluate_in_studio runs js in the studio window itself
+
+`local/` holds overlays, captures, comments, the journal and logs, with real clip names in them, and is gitignored.
