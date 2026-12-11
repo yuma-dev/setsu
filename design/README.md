@@ -35,6 +35,27 @@ The data tab (database icon) adds fake clips to a scenario: pick a real clip as 
 
 Frames don't each run the app. A pool of at most 6 running copies (`ui/pool.ts`) is moved between the frames of their scenario: a frame that fills a good part of the view gets one, and switching a running copy to another view takes a few ms (`cliplib-navigate`), where a boot takes a second or more. A frame without one shows its capture. After a source edit, free copies walk the stale frames and recapture them, a page of 20 settings frames in about 15 s, so the whole page stays current while only the frames you look at are live. Copies boot straight on their view (`?nav=`) and keep their cache between launches. The journal tab lists every write with undo, and checkpoints keep whole sets of files. Nothing is committed or stashed.
 
+A copy moved to another frame keeps what was open in it (a dropdown, a scroll position). Views that open a clip or run a script reload the next time their copy moves.
+
+## Where things are
+
+```
+run.mjs               picks ports, starts both vites and the host
+host/main.cjs         window, guests, scenarios, file:// per scenario, captures, ipc for the ui
+host/backend.cjs      one hidden process per scenario running main.js
+host/catalog.cjs      pages, their frames, auto layout
+host/source.cjs       css and jsx text writeback, journal, checkpoints
+host/comments.cjs     comments and agent requests
+host/watch.cjs        app source watcher
+host/mcp.cjs          mcp server
+backend/              cow-fs, guards, electron shim, fake clips, all loaded before main.js
+guest/picker.js       injected into every frame: hover and select boxes, inspector info, resize handles
+ui/                   the studio itself (App.tsx), pool.ts and GuestView.tsx for the running copies, panels/
+check-untouched.mjs   hashes of the real profile and library
+```
+
+The app has a few hooks the studio needs, keep them when refactoring: `cliplib-navigate` and `START_ROUTES` in `src/renderer/App.tsx`, the `renderer-ready` ipc, `window.__showOnboarding` and friends for the onboarding frames, `window.legacyPlayer.openClip` for the player frames.
+
 ## Keeping up with the app
 
 Most of it is automatic (`host/watch.cjs`):
