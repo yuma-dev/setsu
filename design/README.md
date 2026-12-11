@@ -25,7 +25,7 @@ The library stays read only. The source does not: the Inspect tool writes css an
 
 - P, Use: the app as is
 - V, Select: drag frames, drag edges and corners to resize (snaps to other frames, shift keeps the ratio on corners, ctrl skips snapping), drag on empty canvas for a marquee, alt drag duplicates, drop a frame on a page in the rail to move it there. Arrows nudge, ctrl D duplicates, del removes, ctrl Z undoes
-- I, Inspect: click an element in a live frame. The panel shows its component, jsx file:line and matched rules. Edits go to the rule picked under Rule, in place. Labels with a dotted underline scrub. Drag the handles on the element to set width and height. Double click text to edit it, the jsx literal is rewritten when it is in exactly one place
+- I, Inspect: click an element in a live frame, shift click to pick more. The panel shows its component, jsx file:line and matched rules. With more than one picked, an edit goes to each element's rule, once when they share it, and a comment or prompt names all of them. Edits go to the rule picked under Rule, in place. Labels with a dotted underline scrub. Drag the handles on the element to set width and height. Double click text to edit it, the jsx literal is rewritten when it is in exactly one place
 - C, Comment: click anything to pin a comment, or switch the box to Ask agent. A prompt is copied with the element's file:line, rule and a crop, and stays open for agents over mcp
 - ctrl shift C copies the picked element as file:line pointers
 - right click a frame for sizes, size variants (one frame per common window size it does not have yet, in a row under the page), pages, capture and devtools. The label drags in every tool
@@ -33,9 +33,11 @@ The library stays read only. The source does not: the Inspect tool writes css an
 
 The data tab (database icon) adds fake clips to a scenario: pick a real clip as source and give it a name, date and favorite, generate a batch (fresh session, busy month, name overflow), or drop a video on a frame. A fake clip is an alias to the real video with its own sidecars, it keeps the source's game and tags, and goes away with a reset.
 
-Frames don't each run the app. A pool of at most 6 running copies (`ui/pool.ts`) is moved between the frames of their scenario: a frame that fills a good part of the view gets one, and switching a running copy to another view takes a few ms (`cliplib-navigate`), where a boot takes a second or more. A frame without one shows its capture. After a source edit, free copies walk the stale frames and recapture them, a page of 20 settings frames in about 15 s, so the whole page stays current while only the frames you look at are live. Copies boot straight on their view (`?nav=`) and keep their cache between launches. The journal tab lists every write with undo, and checkpoints keep whole sets of files. Nothing is committed or stashed.
+Space pans in every tool, also while a frame has focus (outside Use the app doesn't get the key). A wheel gesture that starts on the canvas stays with the canvas until it pauses, frames passing under the pointer don't take it.
 
-A copy moved to another frame keeps what was open in it (a dropdown, a scroll position). Views that open a clip or run a script reload the next time their copy moves.
+Frames don't each run the app. A pool of at most 6 running copies (`ui/pool.ts`) is moved between the frames of their scenario: a frame that fills a good part of the view gets one, and switching a running copy to another view takes a few ms (`cliplib-navigate`), where a boot takes a second or more. A frame without one shows its capture. After a source edit, free copies walk the stale frames and recapture them, the page in view first and then the other pages, a page of 20 settings frames in about 15 s, so every page stays current while only the frames you look at are live. A copy changes its zoom factor behind a picture of itself, so a zoom doesn't show the app laying out at the wrong width. Copies boot straight on their view (`?nav=`) and keep their cache between launches. The journal tab lists every write with undo, and checkpoints keep whole sets of files. Nothing is committed or stashed.
+
+A copy leaving a frame presses outside once, so popovers close, and keeps that frame's scroll positions. The next copy on the frame scrolls back there, any other frame starts at the top. Views that open a clip or run a script reload the next time their copy moves.
 
 ## Where things are
 
@@ -88,5 +90,6 @@ claude mcp add --transport http setsu-studio http://127.0.0.1:47830/mcp
 - what the user points at: get_selection (the picked element with source, rules and a crop), list_requests, get_request, reply_request, resolve_request
 - writes: set_css, list_tokens, journal, undo_edit. They land in the same journal as edits made by hand
 - scenarios: scenario_state, reset_scenario, fake_clips (list, clips, add, generate, remove). evaluate_in_studio runs js in the studio window itself
+- studio_metrics: memory and cpu per running copy (with its frame), per backend and for the studio window
 
 `local/` holds overlays, captures, comments, the journal and logs, with real clip names in them, and is gitignored.

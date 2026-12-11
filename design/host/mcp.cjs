@@ -232,13 +232,14 @@ function build(h) {
     'get_selection',
     {
       title: 'Get selection',
-      description: 'The element the user selected in the studio (Inspect tool): its frame, React component chain, JSX source file:line, matched CSS rules with their files, computed styles, and a crop of it. Use this when the user says "this", "the selected element" or "what I picked".',
+      description: 'The element the user selected in the studio (Inspect tool), plus any more picked with shift under also: its frame, React component chain, JSX source file:line, matched CSS rules with their files, computed styles, and a crop of it. Use this when the user says "this", "the selected element" or "what I picked".',
       inputSchema: {},
     },
     async () => {
       const sel = h.selection();
       if (!sel) return text('nothing selected. ask the user to pick an element with the Inspect tool (I)');
-      const content = [{ type: 'text', text: JSON.stringify({ frameId: sel.frameId, element: elementBrief(sel.info) }, null, 1) }];
+      const also = (sel.more || []).map(elementBrief);
+      const content = [{ type: 'text', text: JSON.stringify({ frameId: sel.frameId, element: elementBrief(sel.info), ...(also.length ? { also } : {}) }, null, 1) }];
       const png = await h.cropElement(sel.frameId, sel.info.rect);
       if (png) content.push({ type: 'image', data: png.toString('base64'), mimeType: 'image/png' });
       return { content };
@@ -311,6 +312,16 @@ function build(h) {
       const abs = require('path').isAbsolute(file) ? file : require('path').join(h.source.REPO, file);
       return text(h.source.setCss({ file: abs, selector, media, prop, value, by: 'agent' }));
     },
+  );
+
+  server.registerTool(
+    'studio_metrics',
+    {
+      title: 'Studio metrics',
+      description: 'Memory (working set, MB) and cpu per studio process: each running app copy with the frame it shows, each scenario backend, and the studio window itself. For checking what the guest pool costs.',
+      inputSchema: {},
+    },
+    async () => text(await h.metrics()),
   );
 
   server.registerTool(

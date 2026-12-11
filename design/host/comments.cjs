@@ -85,6 +85,8 @@ function promptFor(c, frame) {
   if (e.rule) lines.push(`CSS: ${e.rule.selector} in ${rel(e.rule.file)}${e.rule.line ? ':' + e.rule.line : ''}`);
   if (e.text) lines.push(`Text: "${e.text}"`);
   if (e.rect) lines.push(`Size: ${Math.round(e.rect.w)}x${Math.round(e.rect.h)} at ${Math.round(e.rect.x)},${Math.round(e.rect.y)}`);
+  // the other elements picked with shift, the comment is about all of them
+  for (const o of e.also || []) lines.push(`Also: ${o.path}${o.source ? ` (${rel(o.source.file)}:${o.source.line})` : ''}${o.rule ? `, css ${o.rule.selector} in ${rel(o.rule.file)}` : ''}`);
   if (c.crop) lines.push(`Screenshot: ${c.crop.replace(/\\/g, '/')}`);
   lines.push(`Studio request id: ${c.id} (resolve_request over the setsu-studio mcp when done)`);
   return lines.join('\n');

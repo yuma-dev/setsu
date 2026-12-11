@@ -380,6 +380,12 @@ function attachGuest(wc) {
     if (channel === 'renderer-ready') reveal(g);
     backendFor(g.scenario).emitToMain(id, channel, args);
   });
+  // space held in a focused guest still pans the canvas. outside Use the app does not get it
+  wc.on('before-input-event', (e, input) => {
+    if (input.code !== 'Space') return;
+    if (!input.isAutoRepeat) toUi('studio:space', { down: input.type === 'keyDown' });
+    if (tool !== 'use') e.preventDefault();
+  });
   wc.on('ipc-message-sync', (e) => {
     e.returnValue = null;
   });
@@ -421,6 +427,7 @@ async function onRendererReady(g) {
   }, Math.max(0, BOOT_MUTE_MS - (Date.now() - g.loadedAt)));
   const f = g.frameId && frameById(g.frameId);
   if (f) await applyView(g, f.view, { booted: bootedOn(g, f.view) }).catch((error) => console.warn(`studio: navigate ${f.id}: ${error.message}`));
+  if (f && frameState.has(f.id)) await restoreFrameState(g, f.id);
   const ms = Date.now() - g.startedAt;
   console.log(`studio: ${g.frameId} ready in ${ms} ms`);
   toUi('studio:frame-ready', { frameId: g.frameId, wcId: g.wc.id, ms });
@@ -443,9 +450,9 @@ async function assignGuest(wcId, frameId) {
   const f = frameById(frameId);
   if (!g || g.wc.isDestroyed() || !f) throw new Error(`no guest ${wcId} or frame ${frameId}`);
   if (g.scenario !== f.scenario) throw new Error(`guest is in ${g.scenario}, frame ${frameId} in ${f.scenario}`);
-  for (const o of guests.values()) if (o !== g && o.frameId === frameId) o.frameId = null;
   const before = g.view;
-  g.frameId = frameId;
+  if (g.frameId && g.frameId !== frameId && g.readyAt) await saveFrameState(g);
+  bindFrame(g, frameId);
   if (selection && selection.frameId !== frameId && guestForFrame(selection.frameId) === null) selection = null;
   g.wc.executeJavaScript('window.__studio && window.__studio.clear()').catch(() => {});
   // still booting: onRendererReady applies whatever frame it has by then
@@ -459,9 +466,20 @@ async function assignGuest(wcId, frameId) {
   await applyView(g, f.view);
   const t1 = Date.now();
   await settled(g);
+  await restoreFrameState(g, frameId);
   console.log(`studio: ${frameId} switched in ${Date.now() - t0} ms (view ${t1 - t0}, paint ${Date.now() - t1})`);
   toUi('studio:frame-ready', { frameId, wcId: g.wc.id, ms: Date.now() - t0 });
   return { switched: true };
+}
+
+// scroll positions per frame, so a frame looks the way it was left when a pooled copy comes back to it
+const frameState = new Map();
+async function saveFrameState(g) {
+  const list = await g.wc.executeJavaScript('window.__studio ? window.__studio.leave() : null', true).catch(() => null);
+  if (g.frameId && Array.isArray(list)) frameState.set(g.frameId, list);
+}
+function restoreFrameState(g, frameId) {
+  return g.wc.executeJavaScript(`window.__studio && window.__studio.arrive(${JSON.stringify(frameState.get(frameId) || [])})`, true).catch(() => {});
 }
 
 // two animation frames and the images in view, capped. a parked guest gets no animation frames,
@@ -513,6 +531,13 @@ async function applyView(g, view, { booted = false } = {}) {
   }
 }
 
+// a frame is shown by one guest at most. a reload re-reports its frame on dom-ready, and a stale
+// second owner would send mcp evals and picks to the wrong copy
+function bindFrame(g, frameId) {
+  for (const o of guests.values()) if (o !== g && o.frameId === frameId) o.frameId = null;
+  g.frameId = frameId;
+}
+
 function guestForFrame(frameId) {
   for (const g of guests.values()) if (g.frameId === frameId && !g.wc.isDestroyed()) return g;
   return null;
@@ -539,7 +564,7 @@ function onPick(g, raw) {
   } catch (_) {
     return;
   }
-  if (msg.t === 'select') selection = msg.info ? { frameId: g.frameId, info: msg.info, at: Date.now() } : null;
+  if (msg.t === 'select') selection = msg.info ? { frameId: g.frameId, info: msg.info, more: msg.more || [], at: Date.now() } : null;
   toUi('studio:pick', { frameId: g.frameId, ...msg });
 }
 
@@ -652,8 +677,30 @@ ipcMain.handle('studio:zoom', fromUi((frameId, factor) => {
 }));
 ipcMain.handle('studio:frame-attached', fromUi((frameId, wcId) => {
   const g = guests.get(wcId);
-  if (g) g.frameId = frameId;
+  if (g) bindFrame(g, frameId);
   return Boolean(g);
+}));
+ipcMain.handle('studio:release', fromUi(async (wcId) => {
+  const g = guests.get(wcId);
+  if (!g || g.wc.isDestroyed()) return;
+  if (g.frameId && g.readyAt) await saveFrameState(g);
+  g.frameId = null;
+  g.wc.executeJavaScript('window.__studio && window.__studio.clear()').catch(() => {});
+}));
+// a picture of the guest as it is, held over it while its zoom factor and size change together
+ipcMain.handle('studio:snap', fromUi(async (frameId) => {
+  const g = guestForFrame(frameId);
+  if (!g || !g.readyAt) return null;
+  const img = await g.wc.capturePage();
+  return img.isEmpty() ? null : `data:image/jpeg;base64,${img.toJPEG(90).toString('base64')}`;
+}));
+// two animation frames in the guest, so a size or zoom change has painted
+ipcMain.handle('studio:painted', fromUi(async (frameId) => {
+  const g = guestForFrame(frameId);
+  if (!g) return;
+  await g.wc
+    .executeJavaScript(`Promise.race([new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), new Promise((r) => setTimeout(r, ${RAF_CAP_MS * 2}))])`, true)
+    .catch(() => {});
 }));
 ipcMain.handle('studio:assign', fromUi((wcId, frameId) => assignGuest(wcId, frameId)));
 ipcMain.handle('studio:capture', fromUi(async (frameId) => {
@@ -682,6 +729,7 @@ ipcMain.handle('studio:add-scenario', fromUi((name) => {
 ipcMain.handle('studio:data', fromUi((name, op, args) => scenarioData(name, op, args)));
 ipcMain.handle('studio:tool', fromUi((next) => setTool(next)));
 ipcMain.handle('studio:mask', fromUi((next) => (next ? setMask(next) : mask)));
+ipcMain.handle('studio:metrics', fromUi(() => studioMetrics()));
 ipcMain.handle('studio:pick-cmd', fromUi((frameId, cmd, arg) => pickCmd(frameId, cmd, arg)));
 ipcMain.handle('studio:css-set', fromUi((args) => source.setCss(args)));
 ipcMain.handle('studio:css-read', fromUi((args) => source.readRule(args)));
@@ -714,6 +762,28 @@ ipcMain.handle('studio:reply', fromUi((id, ok, value) => {
   if (ok) call.resolve(value);
   else call.reject(new Error(String(value)));
 }));
+
+// memory and cpu per studio process: the window, each guest with the frame it shows, each backend
+async function studioMetrics() {
+  const byPid = new Map(app.getAppMetrics().map((m) => [m.pid, m]));
+  const mb = (m) => (m ? Math.round(m.memory.workingSetSize / 1024) : null);
+  const cpu = (m) => (m ? Math.round(m.cpu.percentCPUUsage * 10) / 10 : null);
+  const guestRows = [...guests.values()]
+    .filter((g) => !g.wc.isDestroyed())
+    .map((g) => {
+      const m = byPid.get(g.wc.getOSProcessId());
+      return { wcId: g.wc.id, scenario: g.scenario, frame: g.frameId, ready: Boolean(g.readyAt), mb: mb(m), cpu: cpu(m) };
+    });
+  const used = new Set([...guests.values()].filter((g) => !g.wc.isDestroyed()).map((g) => g.wc.getOSProcessId()));
+  const host = [...byPid.values()].filter((m) => !used.has(m.pid)).map((m) => ({ type: m.type, mb: mb(m), cpu: cpu(m) }));
+  const backendRows = [];
+  for (const [name, b] of backends) {
+    const r = await b.metrics().catch((error) => ({ error: error.message }));
+    backendRows.push({ scenario: name, ...r, mb: r.procs ? r.procs.reduce((n, p) => n + p.mb, 0) : null });
+  }
+  const sum = (rows) => rows.reduce((n, r) => n + (r.mb || 0), 0);
+  return { totalMb: sum(guestRows) + sum(host) + sum(backendRows), guests: guestRows, host, backends: backendRows };
+}
 
 function startWatching() {
   watch.start({
@@ -833,6 +903,7 @@ app.whenReady().then(() => {
       return { ...s, blockedRequests: blockedRequests.filter((r) => r.scenario === name) };
     },
     selection: () => selection,
+    metrics: studioMetrics,
     studioEval: (script) => {
       if (!win || win.isDestroyed()) throw new Error('studio window is closed');
       return win.webContents.executeJavaScript(script, true);

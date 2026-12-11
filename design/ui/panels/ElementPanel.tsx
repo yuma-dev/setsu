@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowDownToLine, ArrowUpToLine, Code2, Copy, MessageSquarePlus, Plus, Sparkles, Type, X } from "lucide-react";
 import type { CssTarget, PickInfo, Token } from "../types";
-import { overriddenBy, repoRel, sameTarget, shortFile, splitSides, fourSides, writable } from "../css";
+import { defaultTarget, overriddenBy, repoRel, sameTarget, shortFile, splitSides, fourSides, writable } from "../css";
 import { Row, Scrub, Swatch, ValueInput, isColor } from "../fields";
 
 interface Props {
   frameId: string;
   frameTitle: string;
   info: PickInfo;
+  /** picked with shift */
+  more: PickInfo[];
   target: CssTarget | null;
   tokens: Token[];
   onTarget(t: CssTarget | null): void;
-  onCommitted(): void;
+  /** writes: how many journal entries the edit made, so one undo takes them all back */
+  onCommitted(writes?: number): void;
   onNote(text: string): void;
   onComment(kind: "comment" | "prompt"): void;
   onClose(): void;
@@ -82,7 +85,7 @@ function computedFor(info: PickInfo, name: string): string {
   return c[name] ?? "";
 }
 
-export default function ElementPanel({ frameId, frameTitle, info, target, tokens, onTarget, onCommitted, onNote, onComment, onClose }: Props) {
+export default function ElementPanel({ frameId, frameTitle, info, more, target, tokens, onTarget, onCommitted, onNote, onComment, onClose }: Props) {
   const [decls, setDecls] = useState<Decls | null>(null);
   const [ruleLine, setRuleLine] = useState<number | null>(null);
   const [adding, setAdding] = useState<{ name: string; value: string } | null>(null);
@@ -107,14 +110,31 @@ export default function ElementPanel({ frameId, frameTitle, info, target, tokens
   const commit = async (prop: string, value: string) => {
     if (!target) return onNote("no css rule to write to: pick one above or add a rule");
     try {
-      await window.studio.cssSet({ ...target, prop, value });
+      let writes = 0;
+      for (const t of targets) {
+        const r = await window.studio.cssSet({ ...t, prop, value });
+        if (!("unchanged" in r)) writes++;
+      }
       await load();
-      onCommitted();
+      if (writes) onCommitted(writes);
     } catch (error) {
       void window.studio.pick(frameId, "clearPreview");
       onNote(String((error as Error).message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, ""));
     }
   };
+
+  // the picked rule when the other elements match it too, otherwise each one's own rule
+  const { targets, ruleless } = useMemo(() => {
+    const list: CssTarget[] = target ? [target] : [];
+    let none = 0;
+    for (const o of more) {
+      const shared = target && o.rules.some((r) => r.file && sameTarget(target, { file: r.file, selector: r.selector, media: r.media }));
+      const t = shared ? target : defaultTarget(o);
+      if (!t) none++;
+      else if (!list.some((x) => sameTarget(x, t))) list.push(t);
+    }
+    return { targets: list, ruleless: none };
+  }, [target, more]);
 
   const tokenNames = useMemo(() => tokens.map((t) => `var(${t.name})`), [tokens]);
   const colorTokens = useMemo(() => tokens.filter((t) => isColor(t.value)).map((t) => `var(${t.name})`), [tokens]);
@@ -187,6 +207,12 @@ export default function ElementPanel({ frameId, frameTitle, info, target, tokens
           <X size={13} />
         </button>
       </div>
+      {more.length > 0 && (
+        <div className="multi">
+          {more.length + 1} elements picked. Edits go to {targets.length === 1 ? "one rule they share" : `${targets.length} rules`}
+          {ruleless ? `, ${ruleless} with no css rule ${ruleless === 1 ? "is" : "are"} skipped` : ""}. Shift click in the frame to add or drop one.
+        </div>
+      )}
       <div className="el-tag">
         <b>{info.tag}</b>
         {info.id && <span className="el-id">#{info.id}</span>}

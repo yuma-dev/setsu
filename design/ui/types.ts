@@ -90,7 +90,7 @@ export interface PickInfo {
 
 export type PickMsg =
   | { frameId: string; t: "hello" }
-  | { frameId: string; t: "select"; why: string; info: PickInfo | null }
+  | { frameId: string; t: "select"; why: string; info: PickInfo | null; more?: PickInfo[] }
   | { frameId: string; t: "rect"; path: string; rect: PickInfo["rect"] }
   | { frameId: string; t: "text"; path: string; before: string; after: string; info: PickInfo }
   | { frameId: string; t: "resize"; path: string; props: Record<string, string>; info: PickInfo };
@@ -102,7 +102,7 @@ export interface Comment {
   frameId: string;
   kind: "comment" | "prompt";
   text: string;
-  element: (Partial<PickInfo> & { rule?: { selector: string; file: string; line?: number } }) | null;
+  element: (Partial<PickInfo> & { rule?: { selector: string; file: string; line?: number }; also?: { path: string; source: SourceLoc | null; rule?: { selector: string; file: string } }[] }) | null;
   crop: string | null;
   replies: { at: number; by: string; text: string }[];
 }
@@ -152,6 +152,12 @@ export interface StudioApi {
   frameAttached(frameId: string, wcId: number): Promise<boolean>;
   /** a running guest takes over a frame; switched false means it reloads or is still booting */
   assign(wcId: number, frameId: string): Promise<{ switched: boolean }>;
+  /** the guest no longer shows a frame; its scroll positions are kept for that frame */
+  release(wcId: number): Promise<void>;
+  /** jpeg data url of the guest as it is */
+  snap(frameId: string): Promise<string | null>;
+  /** resolves after two animation frames in the guest */
+  painted(frameId: string): Promise<void>;
   capture(frameId: string): Promise<{ url: string; at: number }>;
   navigate(frameId: string): Promise<void>;
   devtools(frameId: string): Promise<void>;
@@ -166,9 +172,12 @@ export interface StudioApi {
   onFrameReady(cb: (r: { frameId: string | null; wcId: number; ms: number }) => void): () => void;
   onSourceChanged(cb: (r: { at: number }) => void): () => void;
   onBackend(cb: (r: { scenario: string; state: string; code?: number }) => void): () => void;
+  /** space pressed or let go while a guest had focus */
+  onSpace(cb: (r: { down: boolean }) => void): () => void;
   setTool(tool: Mode): Promise<void>;
   mask(next?: Mask): Promise<Mask>;
   pick(frameId: string, cmd: "selectPath" | "parent" | "child" | "refresh" | "preview" | "clearPreview" | "editText" | "clear" | "rectOf", arg?: unknown): Promise<unknown>;
+  metrics(): Promise<unknown>;
   cssSet(args: CssTarget & { prop: string; value: string }): Promise<JournalEntry | { unchanged: true }>;
   cssRead(args: CssTarget): Promise<{ file: string; line: number; decls: { name: string; value: string }[] } | null>;
   cssAddRule(args: { file: string; selector: string; decls: Record<string, string> }): Promise<JournalEntry>;

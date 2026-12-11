@@ -133,6 +133,16 @@ class Backend extends EventEmitter {
     });
   }
 
+  async metrics() {
+    await this.ready;
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.post({ t: 'metrics', id });
+      setTimeout(() => reject(new Error('backend did not answer')), 5000);
+    });
+  }
+
   stop() {
     return new Promise((resolve) => {
       if (!this.child || this.child.exitCode !== null) return resolve();

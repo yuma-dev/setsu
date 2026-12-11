@@ -41,8 +41,6 @@ export type Reason = "focus" | "woken" | "sweep";
 
 interface Opts {
   doc: Doc | null;
-  /** zoom factor a guest runs at once a capture is done */
-  zoomFactor(): number;
   /** frames to refresh, most wanted first */
   stale: string[];
   /** nothing moving on the canvas, the sweep may run */
@@ -51,7 +49,7 @@ interface Opts {
   warm: Frame | null;
 }
 
-export function usePool({ doc, zoomFactor, stale, idle, warm }: Opts) {
+export function usePool({ doc, stale, idle, warm }: Opts) {
   const slots = useRef<Slot[]>([]);
   const ready = useRef(new Set<string>());
   const full = useRef(new Set<string>());
@@ -191,10 +189,10 @@ export function usePool({ doc, zoomFactor, stale, idle, warm }: Opts) {
       } catch {
         return null;
       } finally {
+        // GuestView takes the zoom back down behind a picture of the guest
         full.current.delete(id);
         slot.busy = false;
         bump();
-        if (slot.frameId === id) void window.studio.setZoom(id, zoomFactor()).catch(() => {});
       }
     },
     [bump],
@@ -210,6 +208,7 @@ export function usePool({ doc, zoomFactor, stale, idle, warm }: Opts) {
         if (!slot) continue;
         ready.current.delete(id);
         slot.frameId = null;
+        if (slot.wcId !== null) void window.studio.release(slot.wcId).catch(() => {});
       }
       bump();
       reconcile();
@@ -252,6 +251,7 @@ export function usePool({ doc, zoomFactor, stale, idle, warm }: Opts) {
       else if (s.frameId && !ids.has(s.frameId)) {
         ready.current.delete(s.frameId);
         s.frameId = null;
+        if (s.wcId !== null) void window.studio.release(s.wcId).catch(() => {});
         bump();
       }
     }

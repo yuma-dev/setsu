@@ -178,6 +178,9 @@ process.on('message', async (msg) => {
     }
   } else if (msg.t === 'state') {
     post({ t: 'state', id: msg.id, changes: cow.changes(), blocked: guards.blocked() });
+  } else if (msg.t === 'metrics') {
+    const procs = electron.app.getAppMetrics().map((m) => ({ pid: m.pid, type: m.type, mb: Math.round(m.memory.workingSetSize / 1024), cpu: Math.round(m.cpu.percentCPUUsage * 10) / 10 }));
+    post({ t: 'reply', id: msg.id, ok: true, value: { heapMb: Math.round(process.memoryUsage().heapUsed / 1048576), procs } });
   }
 });
 

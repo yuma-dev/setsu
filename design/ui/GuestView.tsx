@@ -21,13 +21,30 @@ interface Props {
   onAttached(key: string, wcId: number): void;
 }
 
+const decode = (src: string) => {
+  const img = new Image();
+  img.src = src;
+  return img.decode().catch(() => {});
+};
+
 // one pooled guest. it lives in a layer of its own and is only moved and resized: re-parenting a
 // webview reloads it. idle without a frame in view it is parked off the canvas, where chromium stops
 // giving it frames, which is also what keeps an idle guest cheap
 function GuestView({ slotKey, partition, bootView, frame, rect, docked, zoom, settledZoom, full, ready, rendererUrl, onAttached }: Props) {
   const ref = useRef<HTMLElement | null>(null);
-  const zf = full ? 1 : zoomFactorFor(settledZoom);
-  const [bootZf] = useState(zf);
+  const target = full ? 1 : zoomFactorFor(settledZoom);
+  const [bootZf] = useState(target);
+  // element size and the guest's zoom factor both come from zf. they can't change in the same paint
+  // (one is dom, the other ipc), and in between the app lays out at the wrong width for a frame or
+  // two, which is the twitch after a zoom. so a change happens behind a picture of the guest
+  const [zf, setZf] = useState(bootZf);
+  const zfRef = useRef(zf);
+  const [veil, setVeil] = useState<string | null>(null);
+  const seq = useRef(0);
+  const shown = Boolean(rect && ready);
+  const shownRef = useRef(shown);
+  shownRef.current = shown;
+
   // the app starts on this view from ?nav=, later frames are switched to with cliplib-navigate
   const src = useMemo(() => {
     const { route, section, userId } = bootView;
@@ -51,14 +68,37 @@ function GuestView({ slotKey, partition, bootView, frame, rect, docked, zoom, se
 
   const frameId = frame?.id ?? null;
   useEffect(() => {
-    if (ready && frameId) void window.studio.setZoom(frameId, zf).catch(() => {});
-  }, [ready, frameId, zf]);
+    if (!ready || !frameId) return;
+    const mine = ++seq.current;
+    void (async () => {
+      if (Math.abs(target - zfRef.current) < 0.001) {
+        // same factor; chromium keeps zoom per partition, a reassigned guest is already there
+        await window.studio.setZoom(frameId, target).catch(() => {});
+        if (mine === seq.current) setVeil(null);
+        return;
+      }
+      // going to 1:1 for a capture needs no picture, the frame's veil covers it
+      if (shownRef.current && !full) {
+        const pic = await window.studio.snap(frameId).catch(() => null);
+        if (mine !== seq.current) return;
+        if (pic) {
+          await decode(pic);
+          if (mine !== seq.current) return;
+          setVeil(pic);
+        }
+      }
+      zfRef.current = target;
+      setZf(target);
+      await window.studio.setZoom(frameId, target).catch(() => {});
+      await window.studio.painted(frameId).catch(() => {});
+      if (mine === seq.current) setVeil(null);
+    })();
+  }, [ready, frameId, target, full]);
 
   if (!partition) return null;
   const w = frame?.w ?? 1280;
   const h = frame?.h ?? 800;
   const k = full || !rect ? 1 : zoom / zf;
-  const shown = Boolean(rect && ready);
   return (
     <div className={`guest${shown ? " is-shown" : ""}`} style={rect ? { left: rect.x, top: rect.y, width: rect.w, height: rect.h } : { left: docked ? 0 : -30000, top: 0, width: w * zf, height: h * zf }}>
       <webview
@@ -75,6 +115,7 @@ function GuestView({ slotKey, partition, bootView, frame, rect, docked, zoom, se
           transform: Math.abs(k - 1) > 0.001 ? `scale(${k})` : undefined,
         }}
       />
+      {veil && rect && <img className="guest-veil" src={veil} alt="" draggable={false} />}
     </div>
   );
 }

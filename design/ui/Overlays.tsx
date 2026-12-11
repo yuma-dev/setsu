@@ -6,7 +6,7 @@ import { SIZES } from "./panels/FramePanel";
 type Box = { x: number; y: number; w: number; h: number };
 
 // the bar that follows the picked element on the canvas
-export function ElementBar({ box, info, onParent, onComment, onAsk, onEditText, onCopy, onMask, onClose }: { box: Box; info: PickInfo; onParent(): void; onComment(): void; onAsk(): void; onEditText(): void; onCopy(): void; onMask(): void; onClose(): void }) {
+export function ElementBar({ box, info, more, onParent, onComment, onAsk, onEditText, onCopy, onMask, onClose }: { box: Box; info: PickInfo; more: number; onParent(): void; onComment(): void; onAsk(): void; onEditText(): void; onCopy(): void; onMask(): void; onClose(): void }) {
   const above = box.y > 44;
   const name = info.components[0] ?? info.tag;
   return (
@@ -14,6 +14,7 @@ export function ElementBar({ box, info, onParent, onComment, onAsk, onEditText, 
       <span className="el-bar-name" title={info.path}>
         {name}
         <small>{info.classes[0] ? `.${info.classes[0]}` : info.tag}</small>
+        {more > 0 && <em title="picked with shift, edits and comments cover all of them">+{more}</em>}
       </span>
       <button title="Parent" disabled={!info.hasParent} onClick={onParent}>
         <ArrowUpToLine size={13} />

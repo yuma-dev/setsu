@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Database, EyeOff, FileText, History, MessageSquarePlus, MousePointer2, Palette, Plus, Pointer, RotateCcw, ScanSearch, SlidersHorizontal, MessageSquare } from "lucide-react";
-import FrameView, { zoomFactorFor } from "./FrameView";
+import FrameView from "./FrameView";
 import GuestView from "./GuestView";
 import { MAX_GUESTS, usePool } from "./pool";
 import FramePanel from "./panels/FramePanel";
@@ -28,6 +28,8 @@ const MIN_W = 320;
 const MIN_H = 240;
 // hmr needs a moment to swap the css before the picked element's numbers are worth re-reading
 const REFRESH_AFTER_WRITE_MS = 600;
+// how long after the last wheel event the canvas keeps the wheel to itself
+const WHEEL_HOLD_MS = 350;
 
 interface Camera {
   x: number;
@@ -87,12 +89,17 @@ export default function App() {
   const [sourceAt, setSourceAt] = useState(0);
   const [viewport, setViewport] = useState({ w: 1200, h: 800 });
   const [spaceDown, setSpaceDown] = useState(false);
+  // a wheel gesture on the canvas keeps the canvas: frames sliding under the pointer mid gesture
+  // would otherwise take the next events as their own scroll or grid zoom
+  const [wheeling, setWheeling] = useState(false);
+  const wheelTimer = useRef(0);
   const [draft, setDraft] = useState<Record<string, Rect> | null>(null);
   const [guides, setGuides] = useState<{ x: number | null; y: number | null }>({ x: null, y: null });
   const [marquee, setMarquee] = useState<Rect | null>(null);
   const [dropPage, setDropPage] = useState<string | null>(null);
   const [note, setNote] = useState<{ text: string; at: number } | null>(null);
-  const [picked, setPicked] = useState<{ frameId: string; info: PickInfo } | null>(null);
+  // more: elements added with shift, edits and comments cover them too
+  const [picked, setPicked] = useState<{ frameId: string; info: PickInfo; more: PickInfo[] } | null>(null);
   const [target, setTarget] = useState<CssTarget | null>(null);
   const [composer, setComposer] = useState<{ kind: Comment["kind"] } | null>(null);
   const [tab, setTab] = useState<Tab>("design");
@@ -159,8 +166,6 @@ export default function App() {
     const t = window.setTimeout(() => setSettledZoom(cam.z), ZOOM_SETTLE_MS);
     return () => window.clearTimeout(t);
   }, [cam.z]);
-  const settledRef = useRef(settledZoom);
-  settledRef.current = settledZoom;
   const setCam = useCallback(
     (next: Camera | ((c: Camera) => Camera)) => {
       setCameras((all) => {
@@ -199,17 +204,17 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [cam, sourceAt, draft, pageId]);
 
-  // frames to refresh, the ones in view first
-  const stale = useMemo(
-    () =>
-      frames
-        .filter((f) => !f.capturedAt || f.capturedAt < sourceAt)
-        .sort((a, b) => Number(isVisible(b)) - Number(isVisible(a)))
-        .map((f) => f.id),
-    [frames, sourceAt, isVisible],
-  );
+  // frames to refresh: the ones in view, then the rest of this page, then the other pages, so a page
+  // opened later is already current
+  const stale = useMemo(() => {
+    const rank = (f: Frame) => (f.page !== pageId ? 2 : isVisible(f) ? 0 : 1);
+    return (doc?.frames ?? [])
+      .filter((f) => !f.capturedAt || f.capturedAt < sourceAt)
+      .sort((a, b) => rank(a) - rank(b))
+      .map((f) => f.id);
+  }, [doc, pageId, sourceAt, isVisible]);
 
-  const pool = usePool({ doc, zoomFactor: () => zoomFactorFor(settledRef.current), stale, idle, warm: frames[0] ?? null });
+  const pool = usePool({ doc, stale, idle, warm: frames[0] ?? null });
   const { live, ready, full, wake, sleep, captureFrame } = pool;
 
   // frames that fill a good part of the view get a guest, nearest the center first. the pool keeps
@@ -235,6 +240,14 @@ export default function App() {
   }, [frames, cam, viewport, isVisible, screenRect, draft, poolWant]);
 
   useEffect(() => window.studio.onSourceChanged(({ at }) => setSourceAt(at)), []);
+  // a guest with focus eats the key, the host forwards it
+  useEffect(() => window.studio.onSpace(({ down }) => setSpaceDown(down)), []);
+  // the window losing focus mid hold never sees the keyup
+  useEffect(() => {
+    const off = () => setSpaceDown(false);
+    window.addEventListener("blur", off);
+    return () => window.removeEventListener("blur", off);
+  }, []);
   useEffect(
     () =>
       window.studio.onBackend(({ scenario, state, code }) => {
@@ -321,7 +334,7 @@ export default function App() {
           }
           const prev = pickedRef.current;
           const same = prev && prev.frameId === m.frameId && prev.info.path === m.info.path;
-          setPicked({ frameId: m.frameId, info: m.info });
+          setPicked({ frameId: m.frameId, info: m.info, more: m.more ?? [] });
           if (!same || !targetRef.current) setTarget(defaultTarget(m.info));
           if (m.why !== "refresh") {
             setTab("design");
@@ -678,6 +691,8 @@ export default function App() {
     const onBackground = t === e.currentTarget || t.classList.contains("world") || t.classList.contains("pan-shield");
     setMenu(null);
     if (!(e.button === 1 || (e.button === 0 && onBackground))) return;
+    // no text or image selection from a drag over captures
+    e.preventDefault();
     const el = e.currentTarget as HTMLElement;
     el.setPointerCapture(e.pointerId);
     if (tool === "select" && e.button === 0 && !spaceDown) {
@@ -725,6 +740,9 @@ export default function App() {
   };
 
   const onWheel = (e: React.WheelEvent) => {
+    setWheeling(true);
+    window.clearTimeout(wheelTimer.current);
+    wheelTimer.current = window.setTimeout(() => setWheeling(false), WHEEL_HOLD_MS);
     const rect = canvasRef.current!.getBoundingClientRect();
     if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-e.deltaY * 0.0022), e.clientX - rect.left, e.clientY - rect.top);
     else setCam((c) => ({ ...c, x: c.x - (e.shiftKey ? e.deltaY : e.deltaX), y: c.y - (e.shiftKey ? 0 : e.deltaY) }));
@@ -751,6 +769,7 @@ export default function App() {
     }
     lines.push(`element ${i.path}`);
     if (i.text) lines.push(`text "${i.text}"`);
+    for (const o of p.more) lines.push(`also ${o.path}${o.source ? ` at ${repoRel(o.source.file)}:${o.source.line}` : ""}`);
     await navigator.clipboard.writeText(lines.join("\n"));
     say("copied the element as file:line pointers");
   }, [say]);
@@ -869,6 +888,10 @@ export default function App() {
       source: p.info.source,
       rect: p.info.rect,
       rule: t ? { selector: t.selector, file: t.file } : undefined,
+      also: p.more.map((o) => {
+        const r = defaultTarget(o);
+        return { path: o.path, source: o.source, rule: r ? { selector: r.selector, file: r.file } : undefined };
+      }),
     };
     try {
       const c = await window.studio.addComment({ frameId: p.frameId, kind, text, element });
@@ -1049,7 +1072,7 @@ export default function App() {
                 ready={ready.has(f.id)}
                 stale={Boolean(f.capturedAt && f.capturedAt < sourceAt)}
                 selected={selIds.includes(f.id)}
-                shield={tool === "select" || spaceDown || Boolean(draft) || fileDrag}
+                shield={tool === "select" || spaceDown || wheeling || Boolean(draft) || fileDrag}
                 busy={Boolean(draft?.[f.id])}
                 onLabelDown={(e) => startMove(e, f)}
                 onShieldDown={(e) => onShieldDown(e, f)}
@@ -1122,6 +1145,7 @@ export default function App() {
           <ElementBar
             box={pickedBox}
             info={picked.info}
+            more={picked.more.length}
             onParent={() => void window.studio.pick(picked.frameId, "parent")}
             onComment={() => setComposer({ kind: "comment" })}
             onAsk={() => setComposer({ kind: "prompt" })}
@@ -1140,10 +1164,10 @@ export default function App() {
         {picked && pickedBox && composer && <Composer box={pickedBox} kind={composer.kind} info={picked.info} onKind={(k) => setComposer({ kind: k })} onSend={(t) => void sendComment(composer.kind, t)} onCancel={() => setComposer(null)} />}
 
         {(tool === "inspect" || tool === "comment") && !picked && live.size > 0 && (
-          <div className="tool-hint">{tool === "inspect" ? "Click an element in a live frame. Double click text to edit it." : "Click anything in a live frame to pin a comment."}</div>
+          <div className="tool-hint">{tool === "inspect" ? "Click an element in a live frame, shift click to pick more. Double click text to edit it." : "Click anything in a live frame to pin a comment, shift click to add more."}</div>
         )}
         {page?.later && !frames.length && <div className="page-later">{page.later}</div>}
-        {spaceDown && <div className="pan-shield" />}
+        {(spaceDown || wheeling) && <div className="pan-shield" />}
         {fileDrag && <div className="drop-banner">Drop a video on a frame to add it as a fake clip to its scenario</div>}
         {menu && menuFrame && <FrameMenu menu={menu} frame={menuFrame} pages={doc.pages} live={live.has(menuFrame.id)} onClose={() => setMenu(null)} act={(a, arg) => frameAct(menuFrame, a, arg)} />}
         <ZoomBar zoom={cam.z} onZoom={(f) => zoomAt(f, viewport.w / 2, viewport.h / 2)} onFit={() => fit()} onReset={actualSize} />
@@ -1180,11 +1204,17 @@ export default function App() {
                 frameId={picked.frameId}
                 frameTitle={pickedFrame.title}
                 info={picked.info}
+                more={picked.more}
                 target={target}
                 tokens={tokens}
                 onTarget={(t) => setTarget(sameTarget(t, target) ? target : t)}
-                onCommitted={() => {
-                  undoStack.current.push({ label: "edit", run: () => window.studio.undoLast() });
+                onCommitted={(writes = 1) => {
+                  undoStack.current.push({
+                    label: writes > 1 ? `${writes} edits` : "edit",
+                    run: async () => {
+                      for (let i = 0; i < writes; i++) await window.studio.undoLast();
+                    },
+                  });
                   refreshPick();
                 }}
                 onNote={say}

@@ -18,6 +18,9 @@ contextBridge.exposeInMainWorld('studio', {
   setZoom: (frameId, factor) => ipcRenderer.invoke('studio:zoom', frameId, factor),
   frameAttached: (frameId, wcId) => ipcRenderer.invoke('studio:frame-attached', frameId, wcId),
   assign: (wcId, frameId) => ipcRenderer.invoke('studio:assign', wcId, frameId),
+  release: (wcId) => ipcRenderer.invoke('studio:release', wcId),
+  snap: (frameId) => ipcRenderer.invoke('studio:snap', frameId),
+  painted: (frameId) => ipcRenderer.invoke('studio:painted', frameId),
   capture: (frameId) => ipcRenderer.invoke('studio:capture', frameId),
   navigate: (frameId) => ipcRenderer.invoke('studio:navigate', frameId),
   devtools: (frameId) => ipcRenderer.invoke('studio:devtools', frameId),
@@ -31,6 +34,7 @@ contextBridge.exposeInMainWorld('studio', {
   setTool: (tool) => ipcRenderer.invoke('studio:tool', tool),
   mask: (next) => ipcRenderer.invoke('studio:mask', next),
   pick: (frameId, cmd, arg) => ipcRenderer.invoke('studio:pick-cmd', frameId, cmd, arg),
+  metrics: () => ipcRenderer.invoke('studio:metrics'),
   cssSet: (args) => ipcRenderer.invoke('studio:css-set', args),
   cssRead: (args) => ipcRenderer.invoke('studio:css-read', args),
   cssAddRule: (args) => ipcRenderer.invoke('studio:css-add-rule', args),
@@ -57,4 +61,5 @@ contextBridge.exposeInMainWorld('studio', {
   onFrameReady: listen('studio:frame-ready'),
   onSourceChanged: listen('studio:source-changed'),
   onBackend: listen('studio:backend'),
+  onSpace: listen('studio:space'),
 });

@@ -8,9 +8,14 @@
   const Z = 2147483646;
   let tool = 'use';
   let hoverEl = null;
+  // the primary pick, the one the panel and the handles work on
   let selEl = null;
+  // shift click adds more; style edits go to all of them
+  let others = [];
   let editing = null;
   let previewProps = null;
+  // leave() presses outside on purpose, the swallow below must let it through
+  let dismissing = false;
 
   const root = document.createElement('div');
   root.setAttribute('data-studio', '');
@@ -32,6 +37,8 @@
     return h;
   });
   const sizeTag = mk('font:600 10px/1 Inter,system-ui,sans-serif;color:#fff;background:#7e22ce;padding:3px 5px;border-radius:3px;white-space:nowrap');
+  const otherBoxes = [];
+  const otherBox = (i) => otherBoxes[i] || (otherBoxes[i] = mk('border:1.5px dashed #a855f7;background:rgba(168,85,247,.05)'));
   const attach = () => {
     if (!root.isConnected) document.documentElement.appendChild(root);
   };
@@ -193,8 +200,20 @@
 
   function drawSel() {
     const show = selEl && selEl.isConnected && tool !== 'use' && tool !== 'select';
-    for (const b of [selBox, marginBox, padBox, sizeTag, ...handles]) b.style.display = show ? 'block' : 'none';
+    const live = show ? others.filter((o) => o.isConnected) : [];
+    otherBoxes.forEach((b, i) => {
+      if (i < live.length) place(b, rectOf(live[i]));
+      else b.style.display = 'none';
+    });
+    // margins, padding and handles only make sense for one element
+    const single = show && !live.length;
+    selBox.style.display = show ? 'block' : 'none';
+    for (const b of [marginBox, padBox, sizeTag, ...handles]) b.style.display = single ? 'block' : 'none';
     if (!show) return;
+    if (!single) {
+      place(selBox, rectOf(selEl));
+      return;
+    }
     const r = rectOf(selEl);
     const cs = getComputedStyle(selEl);
     const n = (p) => parseFloat(cs.getPropertyValue(p)) || 0;
@@ -235,11 +254,22 @@
     }, 60);
   }
 
-  function select(el, why) {
-    selEl = el;
+  function select(el, why, add = false) {
     clearPreview();
+    if (add && selEl && el) {
+      // shift click on a picked element takes it out, on a new one adds it and makes it the primary
+      const all = [...others, selEl];
+      const i = all.indexOf(el);
+      if (i >= 0) all.splice(i, 1);
+      else all.push(el);
+      selEl = all.pop() || null;
+      others = all;
+    } else {
+      selEl = el;
+      others = [];
+    }
     redraw();
-    send(el ? { t: 'select', why, info: info(el) } : { t: 'select', why, info: null });
+    send(selEl ? { t: 'select', why, info: info(selEl), more: others.filter((o) => o.isConnected).map(info) } : { t: 'select', why, info: null, more: [] });
   }
 
   const active = () => tool === 'inspect' || tool === 'comment';
@@ -253,7 +283,7 @@
   }
 
   const swallow = (e) => {
-    if (!active() || editing) return;
+    if (!active() || editing || dismissing) return;
     if (isOurs(e.target) && e.target.dataset && e.target.dataset.dir) return;
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -278,7 +308,7 @@
     e.preventDefault();
     e.stopImmediatePropagation();
     const el = targetAt(e);
-    if (el) select(el, tool === 'comment' ? 'comment' : 'click');
+    if (el) select(el, tool === 'comment' ? 'comment' : 'click', e.shiftKey);
   }, true);
   window.addEventListener('dblclick', (e) => {
     if (!active() || editing) return;
@@ -379,19 +409,24 @@
   // style preview: inline values on the selected element until the file write comes back
   function preview(props) {
     if (!selEl) return;
-    if (!previewProps) previewProps = { el: selEl, old: selEl.getAttribute('style') };
-    for (const [k, v] of Object.entries(props)) {
-      if (v === '' || v == null) selEl.style.removeProperty(k);
-      else selEl.style.setProperty(k, v, 'important');
+    const els = [selEl, ...others];
+    if (!previewProps) previewProps = els.map((el) => ({ el, old: el.getAttribute('style') }));
+    for (const el of els) {
+      for (const [k, v] of Object.entries(props)) {
+        if (v === '' || v == null) el.style.removeProperty(k);
+        else el.style.setProperty(k, v, 'important');
+      }
     }
     redraw();
   }
   function clearPreview() {
     if (!previewProps) return;
-    const { el, old } = previewProps;
+    const list = previewProps;
     previewProps = null;
-    if (old == null) el.removeAttribute('style');
-    else el.setAttribute('style', old);
+    for (const { el, old } of list) {
+      if (old == null) el.removeAttribute('style');
+      else el.setAttribute('style', old);
+    }
     redraw();
   }
 
@@ -414,9 +449,9 @@
       document.documentElement.style.cursor = active() ? (tool === 'comment' ? 'crosshair' : 'default') : '';
       redraw();
     },
-    selectPath(path) {
+    selectPath(path, add) {
       const el = path ? document.querySelector(path) : null;
-      select(el, 'host');
+      select(el, 'host', Boolean(add));
       if (el) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       return !!el;
     },
@@ -427,7 +462,7 @@
       if (selEl && selEl.firstElementChild) select(selEl.firstElementChild, 'child');
     },
     refresh() {
-      if (selEl && selEl.isConnected) send({ t: 'select', why: 'refresh', info: info(selEl) });
+      if (selEl && selEl.isConnected) send({ t: 'select', why: 'refresh', info: info(selEl), more: others.filter((o) => o.isConnected).map(info) });
     },
     preview,
     clearPreview,
@@ -455,6 +490,32 @@
     rectOf(path) {
       const el = document.querySelector(path);
       return el ? rectOf(el) : null;
+    },
+    // a pooled copy leaving its frame: popovers get an outside press so they close (Escape would
+    // navigate back in settings), and the scroll positions are handed to the host for that frame
+    leave() {
+      dismissing = true;
+      try {
+        if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+        for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) document.body.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 1, clientY: 1 }));
+      } finally {
+        dismissing = false;
+      }
+      const out = [];
+      for (const el of document.querySelectorAll('body *')) {
+        if ((el.scrollTop > 0 || el.scrollLeft > 0) && !isOurs(el)) out.push({ path: cssPath(el), top: el.scrollTop, left: el.scrollLeft });
+      }
+      return out;
+    },
+    // and arriving at one: whatever the last frame scrolled goes back to the top, then this frame's own
+    arrive(list) {
+      for (const el of document.querySelectorAll('body *')) {
+        if ((el.scrollTop > 0 || el.scrollLeft > 0) && !isOurs(el)) el.scrollTo(0, 0);
+      }
+      for (const s of list || []) {
+        const el = document.querySelector(s.path);
+        if (el) el.scrollTo(s.left, s.top);
+      }
     },
   };
   attach();
