@@ -58,6 +58,8 @@ export interface Frame {
   w: number;
   h: number;
   capturedAt?: number;
+  /** when the view, scenario or size last changed, a capture before it is out of date */
+  changedAt?: number;
 }
 
 export interface FakeClip {
@@ -183,6 +185,23 @@ export interface Mask {
   selectors: string[];
 }
 
+export interface CastPerson {
+  id: string;
+  /** the made up name shown in frames */
+  name: string;
+  /** every real name and handle seen for this id */
+  names: string[];
+  hue: number;
+}
+
+export interface Cast {
+  on: boolean;
+  /** the signed in account gets a made up name too */
+  self: boolean;
+  selfId: string | null;
+  people: CastPerson[];
+}
+
 export interface StudioApi {
   doc(): Promise<Doc>;
   updateFrame(id: string, patch: Partial<Frame>): Promise<Frame>;
@@ -219,6 +238,8 @@ export interface StudioApi {
   onSpace(cb: (r: { down: boolean }) => void): () => void;
   setTool(tool: Mode): Promise<void>;
   mask(next?: Mask): Promise<Mask>;
+  cast(next?: { on?: boolean; self?: boolean; rename?: { id: string; name: string } }): Promise<Cast>;
+  sound(next?: boolean): Promise<boolean>;
   pick(frameId: string, cmd: "selectPath" | "parent" | "child" | "refresh" | "preview" | "clearPreview" | "editText" | "clear" | "rectOf", arg?: unknown): Promise<unknown>;
   metrics(): Promise<unknown>;
   cssSet(args: CssTarget & { prop: string; value: string }): Promise<JournalEntry | { unchanged: true }>;
@@ -242,6 +263,7 @@ export interface StudioApi {
   onJournal(cb: (j: Journal) => void): () => void;
   onComments(cb: (c: Comment[]) => void): () => void;
   onNote(cb: (n: { text: string }) => void): () => void;
+  onCast(cb: (c: Cast) => void): () => void;
 }
 
 declare global {

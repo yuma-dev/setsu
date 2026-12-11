@@ -20,6 +20,7 @@ const RENDERER_URL = process.env.STUDIO_RENDERER_URL || 'http://127.0.0.1:5173';
 const UI_URL = process.env.STUDIO_UI_URL || 'http://127.0.0.1:5174';
 const PRELOAD = path.join(REPO, 'preload.js');
 const PICKER = path.join(REPO, 'design', 'guest', 'picker.js');
+const CAST = path.join(REPO, 'design', 'guest', 'cast.js');
 const PICK_TAG = '__studio__';
 const REAL_PROFILE = path.join(app.getPath('appData'), 'Clips');
 const CAPTURES = path.join(LOCAL, 'captures');
@@ -27,6 +28,16 @@ const DOC_PATH = path.join(LOCAL, 'canvas.json');
 const CHANNELS_PATH = path.join(LOCAL, 'channels.json');
 // the app plays its boot sound on every load; a wall of frames booting at once is noise
 const BOOT_MUTE_MS = 5000;
+// frames are silent unless sound is switched on in the top bar (hover previews, the player,
+// agents testing in the background). kept across launches
+const SOUND_PATH = path.join(LOCAL, 'sound.json');
+let soundOn = (() => {
+  try {
+    return Boolean(JSON.parse(fs.readFileSync(SOUND_PATH, 'utf8')).on);
+  } catch (_) {
+    return false;
+  }
+})();
 // how long the unanimated reveal takes to settle before the frame counts as ready
 const REVEAL_SETTLE_MS = 300;
 // longest wait for a switched view's on-screen images before it counts as ready
@@ -72,6 +83,84 @@ function setMask(next) {
 }
 function applyMask(g) {
   if (!g.wc.isDestroyed()) g.wc.executeJavaScript(`window.__studio && window.__studio.setMask(${JSON.stringify(mask.on)}, ${JSON.stringify(mask.selectors)})`).catch(() => {});
+}
+
+// demo cast: every real person a frame shows gets one made up name and colour, the same in every
+// frame and every session. frames report who they found, the mapping lives here
+const CAST_PATH = path.join(LOCAL, 'cast.json');
+const DEMO_NAMES = ['Nova', 'Pixel', 'Juno', 'Kestrel', 'Rook', 'Mochi', 'Vex', 'Ember', 'Atlas', 'Wren', 'Sable', 'Orbit', 'Tofu', 'Quill', 'Lumen', 'Basil', 'Cinder', 'Echo', 'Fable', 'Glint', 'Haze', 'Indigo', 'Jinx', 'Koda', 'Lark', 'Miso', 'Nimbus', 'Onyx', 'Pico', 'Rumble', 'Sprout', 'Talon', 'Umbra', 'Vesper', 'Waffle', 'Yeti', 'Zephyr', 'Bramble', 'Comet', 'Dune'];
+let cast = (() => {
+  try {
+    return { on: false, self: true, people: {}, ...JSON.parse(fs.readFileSync(CAST_PATH, 'utf8')) };
+  } catch (_) {
+    return { on: false, self: true, people: {}, selfId: null };
+  }
+})();
+const hueOf = (id) => {
+  let h = 0;
+  for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return h % 360;
+};
+function saveCast() {
+  fs.mkdirSync(LOCAL, { recursive: true });
+  fs.writeFileSync(CAST_PATH, JSON.stringify(cast, null, 1));
+}
+function castFor() {
+  const people = Object.entries(cast.people)
+    .filter(([id]) => cast.self || id !== cast.selfId)
+    .map(([id, p]) => ({ id, names: p.names, name: p.name, hue: p.hue }));
+  return { on: cast.on, people };
+}
+function applyCast(g) {
+  if (!g.wc.isDestroyed()) g.wc.executeJavaScript(`window.__studioCast && window.__studioCast.set(${JSON.stringify(castFor())})`).catch(() => {});
+}
+function pushCast(retake) {
+  for (const g of guests.values()) applyCast(g);
+  toUi('studio:cast', castState());
+  // captures show whatever names were on screen, they are retaken like after a source edit
+  if (retake) toUi('studio:source-changed', { at: Date.now() });
+}
+function castState() {
+  return { on: cast.on, self: cast.self, selfId: cast.selfId, people: Object.entries(cast.people).map(([id, p]) => ({ id, ...p })).sort((a, b) => a.name.localeCompare(b.name)) };
+}
+function learnPeople(list, selfId) {
+  let changed = false;
+  if (selfId && cast.selfId !== String(selfId)) {
+    cast.selfId = String(selfId);
+    changed = true;
+  }
+  const used = new Set(Object.values(cast.people).map((p) => p.name));
+  for (const { id, names } of list || []) {
+    const key = String(id);
+    const cur = cast.people[key];
+    if (cur) {
+      const more = (names || []).filter((n) => !cur.names.includes(n));
+      if (more.length) {
+        cur.names.push(...more);
+        changed = true;
+      }
+      continue;
+    }
+    // deterministic start, then the next free name, so two people never share one
+    let i = hueOf(key) % DEMO_NAMES.length;
+    let name = DEMO_NAMES[i];
+    for (let n = 0; used.has(name) && n < DEMO_NAMES.length; n++) name = DEMO_NAMES[(i = (i + 1) % DEMO_NAMES.length)];
+    if (used.has(name)) name = `${DEMO_NAMES[hueOf(key) % DEMO_NAMES.length]} ${used.size}`;
+    used.add(name);
+    cast.people[key] = { name, names: [...new Set(names || [])], hue: hueOf(key) };
+    changed = true;
+  }
+  if (!changed) return;
+  saveCast();
+  pushCast(cast.on);
+}
+function setCast(next) {
+  if (typeof next.on === 'boolean') cast.on = next.on;
+  if (typeof next.self === 'boolean') cast.self = next.self;
+  if (next.rename && cast.people[next.rename.id] && String(next.rename.name || '').trim()) cast.people[next.rename.id].name = String(next.rename.name).trim();
+  saveCast();
+  pushCast(true);
+  return castState();
 }
 
 // canvas document
@@ -149,6 +238,8 @@ function frameById(id) {
 function updateFrame(id, patch) {
   const f = frameById(id);
   if (!f) throw new Error(`no frame ${id}`);
+  // what it shows changed, its capture is of something else now and the sweep retakes it
+  if ((patch.view && JSON.stringify(patch.view) !== JSON.stringify(f.view)) || (patch.scenario && patch.scenario !== f.scenario) || (patch.w && patch.w !== f.w) || (patch.h && patch.h !== f.h)) patch = { ...patch, changedAt: Date.now() };
   Object.assign(f, patch);
   const added = (saved.added || []).find((a) => a.id === id);
   if (added) Object.assign(added, patch);
@@ -455,7 +546,7 @@ async function onRendererReady(g) {
   if (g.readyAt || g.wc.isDestroyed()) return;
   g.readyAt = Date.now();
   setTimeout(() => {
-    if (!g.wc.isDestroyed()) g.wc.setAudioMuted(false);
+    if (!g.wc.isDestroyed()) g.wc.setAudioMuted(!soundOn);
   }, Math.max(0, BOOT_MUTE_MS - (Date.now() - g.loadedAt)));
   const f = g.frameId && frameById(g.frameId);
   if (f) await applyView(g, f.view, { booted: bootedOn(g, f.view) }).catch((error) => console.warn(`studio: navigate ${f.id}: ${error.message}`));
@@ -697,7 +788,16 @@ function injectPicker(g) {
   } catch (error) {
     return console.warn(`studio: no picker: ${error.message}`);
   }
-  g.wc.executeJavaScript(`${code};window.__studio && window.__studio.setTool(${JSON.stringify(tool)})`).then(() => applyMask(g), () => {});
+  let castCode = '';
+  try {
+    castCode = fs.readFileSync(CAST, 'utf8');
+  } catch (error) {
+    console.warn(`studio: no cast: ${error.message}`);
+  }
+  g.wc.executeJavaScript(`${castCode};${code};window.__studio && window.__studio.setTool(${JSON.stringify(tool)})`).then(() => {
+    applyMask(g);
+    applyCast(g);
+  }, () => {});
 }
 
 function toUi(channel, payload) {
@@ -711,6 +811,7 @@ function onPick(g, raw) {
   } catch (_) {
     return;
   }
+  if (msg.t === 'people') return learnPeople(msg.list, msg.self);
   if (msg.t === 'select') selection = msg.info ? { frameId: g.frameId, info: msg.info, more: msg.more || [], at: Date.now() } : null;
   toUi('studio:pick', { frameId: g.frameId, ...msg });
 }
@@ -891,6 +992,16 @@ ipcMain.handle('studio:set-traits', fromUi((name, traits) => setTraits(name, tra
 ipcMain.handle('studio:data', fromUi((name, op, args) => scenarioData(name, op, args)));
 ipcMain.handle('studio:tool', fromUi((next) => setTool(next)));
 ipcMain.handle('studio:mask', fromUi((next) => (next ? setMask(next) : mask)));
+ipcMain.handle('studio:cast', fromUi((next) => (next ? setCast(next) : castState())));
+ipcMain.handle('studio:sound', fromUi((next) => {
+  if (typeof next === 'boolean') {
+    soundOn = next;
+    fs.mkdirSync(LOCAL, { recursive: true });
+    fs.writeFileSync(SOUND_PATH, JSON.stringify({ on: soundOn }));
+    for (const g of guests.values()) if (!g.wc.isDestroyed() && g.readyAt && Date.now() - g.loadedAt > BOOT_MUTE_MS) g.wc.setAudioMuted(!soundOn);
+  }
+  return soundOn;
+}));
 ipcMain.handle('studio:metrics', fromUi(() => studioMetrics()));
 ipcMain.handle('studio:pick-cmd', fromUi((frameId, cmd, arg) => pickCmd(frameId, cmd, arg)));
 ipcMain.handle('studio:css-set', fromUi((args) => source.setCss(args)));
@@ -1063,6 +1174,8 @@ app.whenReady().then(() => {
     restartScenario,
     scenarioData,
     setTraits,
+    setCast,
+    castState,
     catalog,
     backendState: async (name) => {
       const b = backends.get(name);

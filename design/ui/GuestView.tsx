@@ -15,6 +15,8 @@ interface Props {
   docked: boolean;
   zoom: number;
   settledZoom: number;
+  /** the camera is panning or zooming: the guest hides behind a picture of itself until it stops */
+  moving: boolean;
   full: boolean;
   ready: boolean;
   rendererUrl: string;
@@ -30,7 +32,7 @@ const decode = (src: string) => {
 // one pooled guest. it lives in a layer of its own and is only moved and resized: re-parenting a
 // webview reloads it. idle without a frame in view it is parked off the canvas, where chromium stops
 // giving it frames, which is also what keeps an idle guest cheap
-function GuestView({ slotKey, partition, bootView, frame, rect, docked, zoom, settledZoom, full, ready, rendererUrl, onAttached }: Props) {
+function GuestView({ slotKey, partition, bootView, frame, rect, docked, zoom, settledZoom, moving, full, ready, rendererUrl, onAttached }: Props) {
   const ref = useRef<HTMLElement | null>(null);
   const target = full ? 1 : zoomFactorFor(settledZoom);
   const [bootZf] = useState(target);
@@ -44,6 +46,12 @@ function GuestView({ slotKey, partition, bootView, frame, rect, docked, zoom, se
   const shown = Boolean(rect && ready);
   const shownRef = useRef(shown);
   shownRef.current = shown;
+  // frozen: the webview keeps its last size and scale and is hidden, the veil moves instead. a
+  // moving or rescaled webview costs the canvas 20 to 30 ms a paint, a picture costs nothing
+  const [frozen, setFrozen] = useState(false);
+  const frozenRef = useRef(frozen);
+  frozenRef.current = frozen;
+  const frozenStyle = useRef<React.CSSProperties | null>(null);
 
   // the app starts on this view from ?nav=, later frames are switched to with cliplib-navigate
   const src = useMemo(() => {
@@ -67,6 +75,35 @@ function GuestView({ slotKey, partition, bootView, frame, rect, docked, zoom, se
   }, [slotKey, partition, onAttached]);
 
   const frameId = frame?.id ?? null;
+  const veilRef = useRef(veil);
+  veilRef.current = veil;
+  useEffect(() => {
+    if (!moving || !shown || full || !frameId) return;
+    let gone = false;
+    void (async () => {
+      const pic = veilRef.current ?? (await window.studio.snap(frameId).catch(() => null));
+      if (gone || !pic) return;
+      await decode(pic);
+      if (gone) return;
+      setVeil(pic);
+      setFrozen(true);
+    })();
+    return () => {
+      gone = true;
+    };
+  }, [moving, shown, full, frameId]);
+
+  // stopped moving and the zoom factor is right: show the guest again once it painted where it is
+  useEffect(() => {
+    if (moving || !frozen || !frameId) return;
+    if (Math.abs(target - zfRef.current) > 0.001) return;
+    const mine = ++seq.current;
+    setFrozen(false);
+    void window.studio.painted(frameId).catch(() => {}).then(() => {
+      if (mine === seq.current) setVeil(null);
+    });
+  }, [moving, frozen, frameId, target]);
+
   useEffect(() => {
     if (!ready || !frameId) return;
     const mine = ++seq.current;
@@ -74,11 +111,11 @@ function GuestView({ slotKey, partition, bootView, frame, rect, docked, zoom, se
       if (Math.abs(target - zfRef.current) < 0.001) {
         // same factor; chromium keeps zoom per partition, a reassigned guest is already there
         await window.studio.setZoom(frameId, target).catch(() => {});
-        if (mine === seq.current) setVeil(null);
+        if (mine === seq.current && !frozenRef.current) setVeil(null);
         return;
       }
       // going to 1:1 for a capture needs no picture, the frame's veil covers it
-      if (shownRef.current && !full) {
+      if (shownRef.current && !full && !veilRef.current) {
         const pic = await window.studio.snap(frameId).catch(() => null);
         if (mine !== seq.current) return;
         if (pic) {
@@ -94,7 +131,14 @@ function GuestView({ slotKey, partition, bootView, frame, rect, docked, zoom, se
       setZf(target);
       await window.studio.setZoom(frameId, target).catch(() => {});
       await window.studio.painted(frameId).catch(() => {});
-      if (mine === seq.current) setVeil(null);
+      if (mine !== seq.current) return;
+      if (frozenRef.current) {
+        // the camera stopped, the zoom is in: unfreeze, the effect above drops the veil after a paint
+        setFrozen(false);
+        await window.studio.painted(frameId).catch(() => {});
+        if (mine !== seq.current) return;
+      }
+      setVeil(null);
     })();
   }, [ready, frameId, target, full]);
 
@@ -102,6 +146,13 @@ function GuestView({ slotKey, partition, bootView, frame, rect, docked, zoom, se
   const w = frame?.w ?? 1280;
   const h = frame?.h ?? 800;
   const k = full || !rect ? 1 : zoom / zf;
+  const live: React.CSSProperties = {
+    width: Math.round(w * zf),
+    height: Math.round(h * zf),
+    transform: Math.abs(k - 1) > 0.001 ? `scale(${k})` : undefined,
+  };
+  if (!frozen) frozenStyle.current = live;
+  const style = frozen && frozenStyle.current ? { ...frozenStyle.current, visibility: "hidden" as const } : live;
   return (
     <div className={`guest${shown ? " is-shown" : ""}`} style={rect ? { left: rect.x, top: rect.y, width: rect.w, height: rect.h } : { left: docked ? 0 : -30000, top: 0, width: w * zf, height: h * zf }}>
       <webview
@@ -112,11 +163,7 @@ function GuestView({ slotKey, partition, bootView, frame, rect, docked, zoom, se
         webpreferences={`contextIsolation=no, backgroundThrottling=no, zoomFactor=${bootZf}`}
         // electron reads these as strings; react's types want booleans
         {...({ nodeintegration: "true", disablewebsecurity: "true" } as object)}
-        style={{
-          width: Math.round(w * zf),
-          height: Math.round(h * zf),
-          transform: Math.abs(k - 1) > 0.001 ? `scale(${k})` : undefined,
-        }}
+        style={style}
       />
       {veil && rect && <img className="guest-veil" src={veil} alt="" draggable={false} />}
     </div>

@@ -14,6 +14,9 @@ const BOOT_PARALLEL = 2;
 const READY_TIMEOUT_MS = 15000;
 // a 1:1 re-layout needs a couple of frames before the capture shows it
 const FULL_CAPTURE_WAIT_MS = 250;
+// a parked guest is hidden and drops its hover. the host puts the pointer back on the zoom change,
+// and a hover card opens a while after that
+const STATE_CAPTURE_WAIT_MS = 900;
 const CAPTURE_TIMEOUT_MS = 6000;
 // guests refreshing captures at once, and how often an idle one looks for work
 const SWEEPERS = 2;
@@ -182,7 +185,7 @@ export function usePool({ doc, stale, idle, warm }: Opts) {
       bump();
       try {
         await window.studio.setZoom(id, 1);
-        await new Promise((r) => window.setTimeout(r, FULL_CAPTURE_WAIT_MS));
+        await new Promise((r) => window.setTimeout(r, frameOf(id)?.view.states?.length ? STATE_CAPTURE_WAIT_MS : FULL_CAPTURE_WAIT_MS));
         if (slot.frameId !== id) return null;
         // capturePage never settles for a guest chromium is not drawing
         return await Promise.race([window.studio.capture(id), new Promise<null>((r) => window.setTimeout(() => r(null), CAPTURE_TIMEOUT_MS))]);
@@ -246,15 +249,26 @@ export function usePool({ doc, stale, idle, warm }: Opts) {
   useEffect(() => {
     if (!doc) return;
     const ids = new Set(doc.frames.map((f) => f.id));
+    const scenarioOf = new Map(doc.frames.map((f) => [f.id, f.scenario]));
+    let moved = false;
     for (const s of [...slots.current]) {
       if (!doc.scenarios.includes(s.scenario)) destroy(s);
-      else if (s.frameId && !ids.has(s.frameId)) {
+      else if (s.frameId && ids.has(s.frameId) && scenarioOf.get(s.frameId) !== s.scenario) {
+        // the frame moved to another scenario, a guest of that one takes over
+        ready.current.delete(s.frameId);
+        settle(s.frameId, false);
+        s.frameId = null;
+        if (s.wcId !== null) void window.studio.release(s.wcId).catch(() => {});
+        moved = true;
+        bump();
+      } else if (s.frameId && !ids.has(s.frameId)) {
         ready.current.delete(s.frameId);
         s.frameId = null;
         if (s.wcId !== null) void window.studio.release(s.wcId).catch(() => {});
         bump();
       }
     }
+    if (moved) reconcile();
   }, [doc]);
 
   // the sweep: frames whose capture is missing or older than the last source edit get one, live

@@ -10,8 +10,10 @@ export const zoomFactorFor = (z: number) => Math.min(ZF_MAX, Math.max(ZF_MIN, z)
 interface Props {
   frame: Frame;
   rect: { x: number; y: number; w: number; h: number };
-  /** a pooled guest is on this frame (GuestView draws it in its own layer) */
+  /** this is the live frame and a pooled guest is on it (GuestView draws it in its own layer) */
   live: boolean;
+  /** a picture of the frame when it stopped being live, newer than its capture */
+  still: string | null;
   /** and has switched to this frame's view */
   ready: boolean;
   /** a full size capture is being taken, the old capture covers the guest */
@@ -34,15 +36,15 @@ interface Props {
 
 // a frame sits in screen space at its on-screen size and shows its capture. the live app on top of
 // it, when there is one, comes from the guest pool (pool.ts, GuestView.tsx)
-function FrameView({ frame, rect, live, ready, full, stale, selected, dimmed, tags, shield, busy, onLabelDown, onShieldDown, onContextMenu, onWake }: Props) {
-  const capture = frame.capturedAt ? `studio://capture/${encodeURIComponent(frame.id)}.png?v=${frame.capturedAt}` : null;
+function FrameView({ frame, rect, live, still, ready, full, stale, selected, dimmed, tags, shield, busy, onLabelDown, onShieldDown, onContextMenu, onWake }: Props) {
+  const capture = still ?? (frame.capturedAt ? `studio://capture/${encodeURIComponent(frame.id)}.png?v=${frame.capturedAt}` : null);
   const state = live ? (ready ? "live" : "booting") : capture ? (stale ? "stale" : "snapshot") : "asleep";
   const route = frame.view.route === "settings" && frame.view.section ? `settings/${frame.view.section}` : frame.view.route;
   const small = rect.w < 220;
 
   return (
     <div className={`frame${selected ? " is-selected" : ""}${busy ? " is-busy" : ""}${dimmed ? " is-dimmed" : ""} is-${state}`} style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h }} data-frame={frame.id} onContextMenu={onContextMenu}>
-      <div className="frame-label" onPointerDown={onLabelDown} onDoubleClick={onWake} title={`${frame.title}, ${route}, ${frame.w} x ${frame.h}. drag to move, double click to wake`}>
+      <div className="frame-label" onPointerDown={onLabelDown} onDoubleClick={onWake} title={`${frame.title}, ${route}, ${frame.w} x ${frame.h}. drag to move, click the frame to make it live`}>
         <span className={`frame-dot is-${state}`} />
         <span className="frame-title">{frame.title}</span>
         {!small && frame.scenario !== "live" && <span className="frame-scenario">{frame.scenario}</span>}
@@ -63,12 +65,12 @@ function FrameView({ frame, rect, live, ready, full, stale, selected, dimmed, ta
         {!capture && !live && (
           <div className="frame-empty">
             <span>{route}</span>
-            <small>asleep, click to wake</small>
+            <small>click to make it live</small>
           </div>
         )}
         {live && !ready && <div className="frame-booting" />}
         {full && <div className="frame-veil">{capture && <img src={capture} alt="" draggable={false} />}</div>}
-        {(shield || !ready) && <div className="frame-shield" onPointerDown={onShieldDown} />}
+        {(shield || !live || !ready) && <div className={`frame-shield${live ? "" : " is-wake"}`} onPointerDown={onShieldDown} />}
       </div>
     </div>
   );

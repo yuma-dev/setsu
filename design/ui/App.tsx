@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Database, EyeOff, FileText, History, MessageSquarePlus, MousePointer2, Palette, Plus, Pointer, RotateCcw, ScanSearch, SlidersHorizontal, MessageSquare } from "lucide-react";
+import { Database, EyeOff, FileText, History, MessageSquarePlus, MousePointer2, Palette, Plus, Pointer, RotateCcw, ScanSearch, SlidersHorizontal, MessageSquare, Users, Volume2, VolumeX } from "lucide-react";
 import FrameView from "./FrameView";
 import GuestView from "./GuestView";
 import { MAX_GUESTS, usePool } from "./pool";
@@ -11,21 +11,25 @@ import JournalPanel from "./panels/JournalPanel";
 import DataPanel from "./panels/DataPanel";
 import { Composer, ElementBar, FrameMenu, Pin, ZoomBar, type MenuState } from "./Overlays";
 import { defaultTarget, repoRel, sameTarget } from "./css";
-import type { Comment, CssTarget, Doc, Frame, Journal, Mask, Mode, PickInfo, PickMsg, Token } from "./types";
+import type { Cast, Comment, CssTarget, Doc, Frame, Journal, Mask, Mode, PickInfo, PickMsg, Token } from "./types";
 import { SIZES } from "./panels/FramePanel";
 import ViewPicker from "./ViewPicker";
 import Variants from "./Variants";
 import AxisBar, { matches, type Filters } from "./AxisBar";
 import { autoTitle, stateLabel, traitWords } from "./catalog";
 
-// a frame goes live by itself once it fills this much of the canvas width
-const FOCUS_SHARE = 0.42;
+// idle guests are switched to the frames nearest the middle of the view, parked, so a click on one
+// of them only has to move its guest into place
+const PREFETCH = 3;
+const PREFETCH_MIN_PX = 160;
+const PREFETCH_AFTER_MS = 400;
+// the camera counts as moving until it has been still this long; the live frame shows a picture
+// meanwhile, a moving webview costs a frame or more each paint
+const MOVE_SETTLE_MS = 160;
 // old captures are refreshed once the camera and the source have been still this long
 const IDLE_MS = 1200;
 const ZOOM_MIN = 0.05;
 const ZOOM_MAX = 3;
-// guests re-raster when the zoom settles; mid-gesture they get css scaled
-const ZOOM_SETTLE_MS = 180;
 // screen pixels within which an edge snaps to another frame's edge
 const SNAP_PX = 7;
 const MIN_W = 320;
@@ -113,6 +117,9 @@ export default function App() {
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [focusComment, setFocusComment] = useState<string | null>(null);
   const [mask, setMask] = useState<Mask>({ on: false, selectors: [] });
+  const [cast, setCast] = useState<Cast>({ on: false, self: true, selfId: null, people: [] });
+  const [sound, setSound] = useState(false);
+  const updateCast = useCallback((next: Parameters<typeof window.studio.cast>[0]) => void window.studio.cast(next).then(setCast), []);
   const [dataScenario, setDataScenario] = useState<string | null>(null);
   const [dataRev, setDataRev] = useState(0);
   const [fileDrag, setFileDrag] = useState(false);
@@ -120,6 +127,13 @@ export default function App() {
   const [adding, setAdding] = useState(false);
   const [newSize, setNewSize] = useState(() => store.get("studio.newSize", { w: 1600, h: 900 }));
   const [variantsOf, setVariantsOf] = useState<Frame | null>(null);
+  // the one frame running live where it is. every other frame is a picture of its last state
+  const [active, setActive] = useState<string | null>(null);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  // what a frame looked like when it stopped being live, newer than its capture until the sweep
+  // takes a sharp one
+  const [stills, setStills] = useState<Record<string, { src: string; at: number }>>({});
   const [filtersByPage, setFiltersByPage] = useState<Record<string, Filters>>(() => store.get("studio.filters", {}));
   const updateMask = useCallback((next: Mask) => void window.studio.mask(next).then(setMask), []);
   const canvasRef = useRef<HTMLDivElement | null>(null);
@@ -143,11 +157,14 @@ export default function App() {
     void window.studio.comments().then(setComments);
     void window.studio.journal().then(setJournal);
     void window.studio.mask().then(setMask);
+    void window.studio.cast().then(setCast);
+    void window.studio.sound().then(setSound);
     const offs = [
       window.studio.onDoc((d) => setDoc((prev) => ({ ...prev, ...d }))),
       window.studio.onComments(setComments),
       window.studio.onJournal(setJournal),
       window.studio.onNote(({ text }) => say(text)),
+      window.studio.onCast(setCast),
     ];
     return () => offs.forEach((off) => off());
   }, [say]);
@@ -158,7 +175,10 @@ export default function App() {
   }, [journal, sourceAt]);
 
   useEffect(() => store.set("studio.page", pageId), [pageId]);
-  useEffect(() => store.set("studio.cameras", cameras), [cameras]);
+  useEffect(() => {
+    const t = window.setTimeout(() => store.set("studio.cameras", cameras), 400);
+    return () => window.clearTimeout(t);
+  }, [cameras]);
   useEffect(() => {
     void window.studio.setTool(tool);
   }, [tool]);
@@ -176,15 +196,34 @@ export default function App() {
   const camRef = useRef(cam);
   camRef.current = cam;
   const [settledZoom, setSettledZoom] = useState(cam.z);
+  const [moving, setMoving] = useState(false);
   useEffect(() => {
-    const t = window.setTimeout(() => setSettledZoom(cam.z), ZOOM_SETTLE_MS);
+    setMoving(true);
+    const t = window.setTimeout(() => {
+      setSettledZoom(cam.z);
+      setMoving(false);
+    }, MOVE_SETTLE_MS);
     return () => window.clearTimeout(t);
-  }, [cam.z]);
+  }, [cam.x, cam.y, cam.z]);
+  // a fast mouse sends a few moves per paint, they are folded into one render
+  const camQueue = useRef<{ page: string; next: Camera | ((c: Camera) => Camera) }[]>([]);
+  const camRaf = useRef(0);
   const setCam = useCallback(
     (next: Camera | ((c: Camera) => Camera)) => {
-      setCameras((all) => {
-        const cur = all[pageId] ?? { x: 80, y: 80, z: 0.3 };
-        return { ...all, [pageId]: typeof next === "function" ? next(cur) : next };
+      camQueue.current.push({ page: pageId, next });
+      if (camRaf.current) return;
+      camRaf.current = requestAnimationFrame(() => {
+        camRaf.current = 0;
+        const queue = camQueue.current;
+        camQueue.current = [];
+        setCameras((all) => {
+          const out = { ...all };
+          for (const { page, next: n } of queue) {
+            const cur = out[page] ?? { x: 80, y: 80, z: 0.3 };
+            out[page] = typeof n === "function" ? n(cur) : n;
+          }
+          return out;
+        });
       });
     },
     [pageId],
@@ -223,35 +262,56 @@ export default function App() {
   const stale = useMemo(() => {
     const rank = (f: Frame) => (f.page !== pageId ? 2 : isVisible(f) ? 0 : 1);
     return (doc?.frames ?? [])
-      .filter((f) => !f.capturedAt || f.capturedAt < sourceAt)
+      .filter((f) => !f.capturedAt || f.capturedAt < sourceAt || f.capturedAt < (f.changedAt ?? 0) || (stills[f.id] && f.capturedAt < stills[f.id].at && f.id !== active))
       .sort((a, b) => rank(a) - rank(b))
       .map((f) => f.id);
-  }, [doc, pageId, sourceAt, isVisible]);
+  }, [doc, pageId, sourceAt, isVisible, stills, active]);
 
   const pool = usePool({ doc, stale, idle, warm: frames[0] ?? null });
   const { live, ready, full, wake, sleep, captureFrame } = pool;
 
-  // frames that fill a good part of the view get a guest, nearest the center first. the pool keeps
-  // a guest where it is until another frame needs it, so zooming out and back costs nothing
+  // the live frame first, then the frames nearest the middle, so the click that makes one live
+  // finds its guest already on that view. the pool keeps guests where they are until another
+  // frame needs one, so panning back costs nothing
   const poolWant = pool.want;
   useEffect(() => {
     if (draft) return;
     const t = window.setTimeout(() => {
-      const focusMin = Math.min(viewport.w * FOCUS_SHARE, 1100);
       const cx = viewport.w / 2;
       const cy = viewport.h / 2;
-      const focus = frames
-        .filter((f) => !dimmed.has(f.id) && isVisible(f) && screenRect(f).w >= focusMin)
+      const near = frames
+        .filter((f) => f.id !== active && !dimmed.has(f.id) && isVisible(f) && screenRect(f).w >= PREFETCH_MIN_PX)
         .sort((a, b) => {
           const ra = screenRect(a);
           const rb = screenRect(b);
           return Math.hypot(ra.x + ra.w / 2 - cx, ra.y + ra.h / 2 - cy) - Math.hypot(rb.x + rb.w / 2 - cx, rb.y + rb.h / 2 - cy);
         })
+        .slice(0, PREFETCH)
         .map((f) => f.id);
-      poolWant(focus, new Set(frames.filter(isVisible).map((f) => f.id)));
-    }, 120);
+      poolWant(active ? [active, ...near] : near, new Set(frames.filter(isVisible).map((f) => f.id)));
+    }, PREFETCH_AFTER_MS);
     return () => window.clearTimeout(t);
-  }, [frames, cam, viewport, isVisible, screenRect, draft, poolWant, dimmed]);
+  }, [frames, cam, viewport, isVisible, screenRect, draft, poolWant, dimmed, active]);
+
+  // leaving live keeps a picture of where the frame was left: scrolled, hovered, a menu open
+  const deactivate = useCallback(async () => {
+    const id = activeRef.current;
+    if (!id) return;
+    const src = ready.has(id) ? await window.studio.snap(id).catch(() => null) : null;
+    if (src) setStills((all) => ({ ...all, [id]: { src, at: Date.now() } }));
+    setActive((cur) => (cur === id ? null : cur));
+  }, [ready]);
+  const activate = useCallback(
+    (id: string) => {
+      if (activeRef.current && activeRef.current !== id) void deactivate();
+      setActive(id);
+      wake(id);
+    },
+    [deactivate, wake],
+  );
+  useEffect(() => {
+    void deactivate();
+  }, [pageId, deactivate]);
 
   useEffect(() => window.studio.onSourceChanged(({ at }) => setSourceAt(at)), []);
   // a guest with focus eats the key, the host forwards it
@@ -295,9 +355,9 @@ export default function App() {
     (f: Frame, andWake = true) => {
       if (f.page !== pageId) setPageId(f.page);
       setCameras((all) => ({ ...all, [f.page]: camFor([f]) }));
-      if (andWake) wake(f.id);
+      if (andWake) activate(f.id);
     },
-    [pageId, camFor, wake],
+    [pageId, camFor, activate],
   );
 
   // commands from the host (mcp)
@@ -308,13 +368,13 @@ export default function App() {
           // follow the agent: its frame comes into view, which is also what keeps it live
           const f = docRef.current?.frames.find((x) => x.id === String(args.frameId));
           if (f) goToFrame(f);
-          else wake(String(args.frameId));
+          else activate(String(args.frameId));
           void window.studio.reply(id, true, null);
         } else if (cmd === "capture") {
           void captureFrame(String(args.frameId)).then((r) => window.studio.reply(id, Boolean(r), r ?? "capture failed"));
         } else void window.studio.reply(id, false, `unknown command ${cmd}`);
       }),
-    [wake, captureFrame, goToFrame],
+    [activate, captureFrame, goToFrame],
   );
 
   // picks from inside frames
@@ -646,7 +706,7 @@ export default function App() {
     if (tool === "select") return startMove(e, f);
     e.stopPropagation();
     setSelIds([f.id]);
-    wake(f.id);
+    activate(f.id);
   };
 
   // a video dropped on a frame becomes a fake clip in that frame's scenario. while files are
@@ -735,7 +795,10 @@ export default function App() {
       el.addEventListener("pointerup", up);
       return;
     }
-    if (e.button === 0 && onBackground && !spaceDown) setSelIds([]);
+    if (e.button === 0 && onBackground && !spaceDown) {
+      setSelIds([]);
+      void deactivate();
+    }
     let lx = e.clientX;
     let ly = e.clientY;
     const move = (ev: PointerEvent) => {
@@ -829,7 +892,7 @@ export default function App() {
       else if ((k === "2" || k === "@") && e.shiftKey) actualSize();
       else if (k === "=" || k === "+") zoomAt(1.25, viewport.w / 2, viewport.h / 2);
       else if (k === "-") zoomAt(1 / 1.25, viewport.w / 2, viewport.h / 2);
-      else if (k === "enter" && primary) wake(primary.id);
+      else if (k === "enter" && primary) activate(primary.id);
       else if ((k === "delete" || k === "backspace") && sel.length && !picked) void remove(sel);
       else if (k.startsWith("arrow") && sel.length && tool === "select") {
         e.preventDefault();
@@ -843,6 +906,7 @@ export default function App() {
         else if (menu) setMenu(null);
         else if (composer) setComposer(null);
         else if (picked) clearPick();
+        else if (active) void deactivate();
         else setSelIds([]);
       }
     };
@@ -858,7 +922,7 @@ export default function App() {
   }, [fit, frames, sel, primary, picked, composer, menu, tool, viewport, undo, duplicate, remove, moveFrames, wake, zoomAt, actualSize, clearPick, copyTrail, adding, variantsOf]);
 
   const frameAct = (f: Frame, a: string, arg?: unknown) => {
-    if (a === "wake") wake(f.id);
+    if (a === "wake") activate(f.id);
     else if (a === "sleep") void sleep([f.id]);
     else if (a === "fit") fit([f]);
     else if (a === "duplicate") void duplicate([f]);
@@ -1016,6 +1080,12 @@ export default function App() {
           <button className={`mask-toggle${mask.on ? " on" : ""}`} title="Privacy mask: blur avatars and anything you marked, in frames and captures" onClick={() => updateMask({ ...mask, on: !mask.on })}>
             <EyeOff size={12} /> {mask.on ? "Masked" : "Mask"}
           </button>
+          <button className={`mask-toggle${cast.on ? " on" : ""}`} title="Demo cast: real names, gamertags and avatars show as made up people, in frames and captures" onClick={() => updateCast({ on: !cast.on })}>
+            <Users size={12} /> {cast.on ? "Demo cast" : "Real names"}
+          </button>
+          <button className={`mask-toggle${sound ? " on" : ""}`} title="Sound from frames: hover previews, the player, the boot sound" onClick={() => void window.studio.sound(!sound).then(setSound)}>
+            {sound ? <Volume2 size={12} /> : <VolumeX size={12} />} {sound ? "Sound" : "Muted"}
+          </button>
           {openComments.length > 0 && (
             <>
               <span className="sep" />
@@ -1054,7 +1124,7 @@ export default function App() {
               onDoubleClick={() => goToFrame(f)}
               title="click to select, double click to go there"
             >
-              <span className={`frame-dot is-${live.has(f.id) ? (ready.has(f.id) ? "live" : "booting") : f.capturedAt ? "snapshot" : "asleep"}`} />
+              <span className={`frame-dot is-${f.id === active ? (ready.has(f.id) ? "live" : "booting") : f.capturedAt ? "snapshot" : "asleep"}`} />
               <span className="rail-name">{f.title}</span>
               <span className="rail-count">{comments.filter((c) => c.frameId === f.id && c.status === "open").length || ""}</span>
             </button>
@@ -1099,9 +1169,10 @@ export default function App() {
                 frame={shown}
                 rect={r}
                 full={full.has(f.id)}
-                live={live.has(f.id)}
+                live={f.id === active && live.has(f.id)}
                 ready={ready.has(f.id)}
-                stale={Boolean(f.capturedAt && f.capturedAt < sourceAt)}
+                still={stills[f.id] && (!f.capturedAt || stills[f.id].at > f.capturedAt) ? stills[f.id].src : null}
+                stale={Boolean(f.capturedAt && (f.capturedAt < sourceAt || f.capturedAt < (f.changedAt ?? 0)))}
                 selected={selIds.includes(f.id)}
                 dimmed={dimmed.has(f.id)}
                 tags={[...(f.view.states ?? []).map((id) => stateLabel(id, doc.catalog))]}
@@ -1114,14 +1185,14 @@ export default function App() {
                   if (!selIds.includes(f.id)) setSelIds([f.id]);
                   setMenu({ x: e.clientX, y: e.clientY, frameId: f.id });
                 }}
-                onWake={() => wake(f.id)}
+                onWake={() => activate(f.id)}
               />
             );
           })}
           {pool.slots.map((s) => {
             const f = s.frameId ? (doc.frames.find((x) => x.id === s.frameId) ?? null) : null;
             const onPage = f && f.page === page?.id ? f : null;
-            const inView = onPage && isVisible(onPage) ? onPage : null;
+            const inView = onPage && onPage.id === active && isVisible(onPage) ? onPage : null;
             const shown = onPage ? { ...onPage, ...worldOf(onPage) } : f;
             const working = Boolean(f && (!s.booted || !ready.has(f.id) || full.has(f.id)));
             return (
@@ -1135,6 +1206,7 @@ export default function App() {
                 docked={!inView && working}
                 zoom={cam.z}
                 settledZoom={settledZoom}
+                moving={moving}
                 full={Boolean(f && full.has(f.id))}
                 ready={Boolean(f && ready.has(f.id))}
                 rendererUrl={doc.rendererUrl ?? "http://127.0.0.1:5173"}
@@ -1196,8 +1268,8 @@ export default function App() {
         )}
         {picked && pickedBox && composer && <Composer box={pickedBox} kind={composer.kind} info={picked.info} onKind={(k) => setComposer({ kind: k })} onSend={(t) => void sendComment(composer.kind, t)} onCancel={() => setComposer(null)} />}
 
-        {(tool === "inspect" || tool === "comment") && !picked && live.size > 0 && (
-          <div className="tool-hint">{tool === "inspect" ? "Click an element in a live frame, shift click to pick more. Double click text to edit it." : "Click anything in a live frame to pin a comment, shift click to add more."}</div>
+        {(tool === "inspect" || tool === "comment") && !picked && (
+          <div className="tool-hint">{!active ? "Click a frame to make it live first." : tool === "inspect" ? "Click an element in the live frame, shift click to pick more. Double click text to edit it." : "Click anything in the live frame to pin a comment, shift click to add more."}</div>
         )}
         {page?.later && !frames.length && <div className="page-later">{page.later}</div>}
         {(spaceDown || wheeling) && <div className="pan-shield" />}
@@ -1288,7 +1360,7 @@ export default function App() {
                 }}
                 live={live.has(primary.id)}
                 count={sel.length}
-                onWake={() => wake(primary.id)}
+                onWake={() => activate(primary.id)}
                 onSleep={() => void sleep([primary.id])}
                 onFit={() => fit([primary])}
                 onDuplicate={() => void duplicate(sel)}
@@ -1333,6 +1405,32 @@ export default function App() {
                     </div>
                   ))}
                   <p className="hint">Pick an element with Inspect and press the eye in its bar to blur it everywhere.</p>
+                </section>
+                <section className="mask-list">
+                  <h4>
+                    Demo cast <span className={`pill${cast.on ? " on" : ""}`}>{cast.on ? "on" : "off"}</span>
+                  </h4>
+                  <label className="check">
+                    <input type="checkbox" checked={cast.self} onChange={(e) => updateCast({ self: e.target.checked })} /> your own account too
+                  </label>
+                  {cast.people.map((p) => (
+                    <div key={p.id} className={`cast-row${!cast.self && p.id === cast.selfId ? " is-kept" : ""}`}>
+                      <span className="cast-dot" style={{ background: `hsl(${p.hue} 55% 42%)` }}>
+                        {p.name[0]}
+                      </span>
+                      <input
+                        defaultValue={p.name}
+                        key={p.name}
+                        onBlur={(e) => e.target.value.trim() && e.target.value !== p.name && updateCast({ rename: { id: p.id, name: e.target.value } })}
+                        onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+                      />
+                      <span className="cast-real" title={p.names.join(", ")}>
+                        {p.id === cast.selfId ? "you, " : ""}
+                        {p.names[0]}
+                      </span>
+                    </div>
+                  ))}
+                  <p className="hint">{cast.people.length ? "People are found as frames show them, from clip participants, your account and the feed. The same made up name is used in every frame." : "Turn it on and open a few frames, people are found as frames show them."}</p>
                 </section>
               </div>
             ))}

@@ -213,6 +213,24 @@ function build(h) {
   );
 
   server.registerTool(
+    'demo_cast',
+    {
+      title: 'Demo cast',
+      description: 'Real people in frames (discord participants, the account, share and feed users) shown under made up names and avatars, in every frame and capture. Read the mapping, turn it on or off, keep or swap your own name, or rename one person.',
+      inputSchema: {
+        on: z.boolean().optional(),
+        self: z.boolean().optional().describe('swap the signed in account too'),
+        rename: z.object({ id: z.string(), name: z.string() }).optional(),
+      },
+    },
+    async (args) => {
+      const st = Object.keys(args).length ? h.setCast(args) : h.castState();
+      // ids and made up names only, the real names stay out of agent transcripts
+      return text({ on: st.on, self: st.self, people: st.people.map((p) => ({ id: p.id, name: p.name, self: p.id === st.selfId })) });
+    },
+  );
+
+  server.registerTool(
     'scenario_traits',
     {
       title: 'Scenario traits',
