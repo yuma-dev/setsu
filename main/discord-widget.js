@@ -81,7 +81,9 @@ async function verifyLoggedInUser() {
   } catch (error) {
     logger.info('Discord widget: could not verify Discord user (client not running?):', error.message);
   } finally {
-    try { rpc.destroy(); } catch { /* already closed */ }
+    // destroy() is async and writes a CLOSE frame; with Discord not running there is no socket and it
+    // rejects, which the old try/catch never saw
+    if (rpc.transport?.socket) rpc.destroy().catch(() => { /* already closed */ });
   }
   return userVerified;
 }
