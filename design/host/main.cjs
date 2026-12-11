@@ -31,7 +31,12 @@ const BOOT_MUTE_MS = 5000;
 const REVEAL_SETTLE_MS = 300;
 
 app.setPath('userData', path.join(LOCAL, 'host'));
-protocol.registerSchemesAsPrivileged([{ scheme: 'studio', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'studio', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
+  // frames' file:// goes through serveFile, and the player's hover scrub video loads it with
+  // crossOrigin anonymous, which chromium refuses for a scheme outside its cors list
+  { scheme: 'file', privileges: { supportFetchAPI: true, corsEnabled: true, stream: true } },
+]);
 
 let win = null;
 const backends = new Map();
@@ -276,7 +281,7 @@ function serveFile(name, req) {
     st = file && fs.statSync(file);
   } catch (_) {}
   if (!st || !st.isFile()) return new Response('not found', { status: 404 });
-  const headers = { 'content-type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'accept-ranges': 'bytes', 'cache-control': 'no-cache' };
+  const headers = { 'content-type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'accept-ranges': 'bytes', 'cache-control': 'no-cache', 'access-control-allow-origin': '*' };
   const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get('range') || '');
   if (m && st.size > 0) {
     let start = m[1] ? Number(m[1]) : Math.max(0, st.size - Number(m[2]));

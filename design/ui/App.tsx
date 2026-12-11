@@ -241,7 +241,9 @@ export default function App() {
 
   const sleep = useCallback(
     async (ids: string[]) => {
-      await Promise.all(ids.filter((id) => ready.has(id)).map(captureFrame));
+      // a frame from the page just left has no guest anymore, its last capture stays
+      const here = new Set(frames.map((f) => f.id));
+      await Promise.all(ids.filter((id) => ready.has(id) && here.has(id)).map(captureFrame));
       setLive((cur) => {
         const next = new Map(cur);
         for (const id of ids) next.delete(id);
@@ -254,7 +256,7 @@ export default function App() {
       });
       if (pickedRef.current && ids.includes(pickedRef.current.frameId)) setPicked(null);
     },
-    [ready, captureFrame],
+    [ready, captureFrame, frames],
   );
 
   // live frames: ones that fill a good part of the view wake by themselves and then stay, also
