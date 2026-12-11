@@ -379,6 +379,7 @@ const api = {
   // events, main to renderer; each returns an unsubscribe fn
   onLog: subscribe("log"),
   onNewClipAdded: subscribe("new-clip-added"),
+  onClipRemoved: subscribe("clip-removed"),
   onGameInfoUpdated: subscribe("game-info-updated"),
   onExperimentsChanged: subscribe("experiments-changed"),
   onAnalysisProgress: subscribe("analysis-progress"),

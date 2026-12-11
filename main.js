@@ -1318,6 +1318,7 @@ async function createWindow() {
       analysisModule.enqueue(fileName, true);
       storageModule.onNewClip(fileName);
     },
+    onRemovedClip: (fileName) => forgetClip(fileName),
     // the single recursive watch has one change buffer; on overflow, walk the library and announce
     // anything not yet known.
     onOverflow: () => scheduleOverflowRescan()
@@ -1674,10 +1675,19 @@ async function runOverflowRescan() {
   const present = new Set(names);
   const known = new Set(lastClipNames);
   const added = names.filter((name) => !known.has(name));
+  const removed = lastClipNames.filter((name) => !present.has(name));
   // newest first like the scan's order, which the warmer goes by
   lastClipNames = [...added, ...lastClipNames.filter((name) => present.has(name))];
   if (!mainWindow || mainWindow.isDestroyed()) return;
   for (const name of added) mainWindow.webContents.send('new-clip-added', name);
+  for (const name of removed) mainWindow.webContents.send('clip-removed', name);
+}
+
+// the clip's file is gone (deleted, renamed or moved outside the app). the grid kept such cards
+// until the next launch and a click on one was a "file not found" alert
+function forgetClip(name) {
+  lastClipNames = lastClipNames.filter((n) => n !== name);
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('clip-removed', name);
 }
 
 ipcMain.handle('get-app-version', () => {
@@ -1837,6 +1847,7 @@ ipcMain.handle("get-clip-open-state", async (event, clipName) => {
   // why the probe failed, for clip_open_partial context; clip name is stripped (user content),
   // telemetry scrubs paths too.
   let probeError;
+  let clipMissing = false;
   const swallow = (slot, promise, fallback) => {
     const slotStartedAt = Date.now();
     const timeSlot = () => {
@@ -1851,6 +1862,7 @@ ipcMain.handle("get-clip-open-state", async (event, clipName) => {
         timeSlot();
         missing.push(slot);
         if (slot === 'clip_info') {
+          clipMissing = error?.code === 'ENOENT';
           logger.error(`get-clip-open-state: clip info probe failed for ${clipName} (code ${error?.code ?? 'n/a'}):`, error);
           // last line, the fluent probe's message starts with the ffprobe banner
           probeError = String(error?.message || error || 'unknown')
@@ -1879,14 +1891,18 @@ ipcMain.handle("get-clip-open-state", async (event, clipName) => {
   const volume = volumeDetail.volume;
   const totalMs = Date.now() - startedAt;
   telemetry.metric('clip_open_ms', totalMs, { unit: 'ms' });
-  if (missing.length > 0) {
+  if (clipMissing) {
+    // deleted, renamed or moved outside the app since the grid listed it; clip_open_failed already
+    // has it. the grid drops the card so it can't be clicked again
+    forgetClip(clipName);
+  } else if (missing.length > 0) {
     telemetry.event('clip_open_partial', {
       kind: telemetry.KIND.SILENT_FAILURE,
       severity: telemetry.SEVERITY.ERROR,
       context: { missing, total_ms: totalMs, probe_error: probeError }
     });
   }
-  return { clipInfo, trimData, clipTags, thumbnailPath, volume, volumeDetail, speed, layers, trackState, trackPreferences, waveform };
+  return { clipInfo, clipMissing, trimData, clipTags, thumbnailPath, volume, volumeDetail, speed, layers, trackState, trackPreferences, waveform };
 });
 
 ipcMain.handle("get-clip-waveform", async (event, clipName) => {

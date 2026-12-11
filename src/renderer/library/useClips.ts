@@ -183,6 +183,20 @@ export function useClips(): UseClips {
         }),
       );
 
+      // its file went away outside the app; a card left behind only opens to "file not found".
+      // out of liveNames too, so the same name coming back (restored from the bin) shows again
+      unsubs.push(
+        window.clips.onClipRemoved((fileName: string) => {
+          if (!fileName || cancelled) return;
+          liveNames.delete(fileName);
+          setClips((prev) =>
+            prev.some((c) => c.originalName === fileName)
+              ? prev.filter((c) => c.originalName !== fileName)
+              : prev,
+          );
+        }),
+      );
+
       const names = list.map((c) => c.originalName);
       loadThumbColors();
 

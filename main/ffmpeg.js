@@ -2353,7 +2353,8 @@ async function getClipInfoUncached(clipName, getSettings, thumbnailsModule) {
         severity: telemetry.SEVERITY.ERROR,
         context: { errno: accessError?.code }
       });
-      throw new Error(`Clip file not found: ${clipName}`);
+      // code survives to get-clip-open-state, which tells the grid to drop the clip
+      throw Object.assign(new Error(`Clip file not found: ${clipName}`), { code: accessError?.code });
     }
 
     const metadata = await thumbnailsModule.getThumbnailMetadata(thumbnailPath);
