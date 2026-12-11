@@ -1,0 +1,78 @@
+'use strict';
+// the pages and the frames every page starts with. settings sections are read from the app's own
+// nav.ts so a new section shows up without touching the studio
+
+const fs = require('fs');
+const path = require('path');
+
+const REPO = path.resolve(__dirname, '..', '..');
+
+const PAGES = [
+  { id: 'library', title: 'Library' },
+  { id: 'player', title: 'Player' },
+  { id: 'settings', title: 'Settings' },
+  { id: 'feed', title: 'Feed and profiles' },
+  { id: 'playtime', title: 'Playtime' },
+  { id: 'recap', title: 'Recap', later: 'recap frames come with the matrix (milestone 2)' },
+  { id: 'onboarding', title: 'Onboarding', later: 'first run states come with the matrix (milestone 2)' },
+  { id: 'mockups', title: 'Mockups', later: 'old mockups get imported in milestone 5' },
+  { id: 'promos', title: 'Promos', later: 'the timeline comes in milestone 6' },
+  { id: 'release-notes', title: 'Release notes', later: 'milestone 5' },
+];
+
+function settingsSections() {
+  const src = fs.readFileSync(path.join(REPO, 'src', 'renderer', 'settings', 'nav.ts'), 'utf8');
+  const out = [];
+  for (const m of src.matchAll(/\{\s*id:\s*"([a-z-]+)",\s*label:\s*"([^"]+)"/g)) out.push({ id: m[1], label: m[2] });
+  return out;
+}
+
+const W = 1600;
+const H = 900;
+
+function defaultFrames() {
+  const frames = [
+    { id: 'library', page: 'library', title: 'Library', view: { route: 'library' }, w: W, h: H },
+    { id: 'library-laptop', page: 'library', title: 'Library, laptop', view: { route: 'library' }, w: 1280, h: 760 },
+    { id: 'library-min', page: 'library', title: 'Library, smallest window', view: { route: 'library' }, w: 960, h: 600 },
+    { id: 'player', page: 'player', title: 'Player, newest clip', view: { route: 'library', clip: 0 }, w: W, h: H },
+    { id: 'player-laptop', page: 'player', title: 'Player, laptop', view: { route: 'library', clip: 0 }, w: 1280, h: 760 },
+    { id: 'feed', page: 'feed', title: 'Feed', view: { route: 'feed' }, w: W, h: H },
+    { id: 'playtime', page: 'playtime', title: 'Playtime', view: { route: 'playtime' }, w: W, h: H },
+  ];
+  for (const s of settingsSections()) {
+    frames.push({ id: `settings-${s.id}`, page: 'settings', title: `Settings, ${s.label}`, view: { route: 'settings', section: s.id }, w: 1400, h: 900 });
+  }
+  return frames.map((f) => ({ scenario: 'live', ...f }));
+}
+
+// frames without a saved spot go in rows of four
+function layout(frames) {
+  const GAP = 160;
+  const byPage = new Map();
+  for (const f of frames) {
+    if (typeof f.x === 'number' && typeof f.y === 'number') continue;
+    const list = byPage.get(f.page) || [];
+    list.push(f);
+    byPage.set(f.page, list);
+  }
+  for (const list of byPage.values()) {
+    let x = 0;
+    let y = 0;
+    let rowH = 0;
+    list.forEach((f, i) => {
+      if (i > 0 && i % 4 === 0) {
+        x = 0;
+        y += rowH + GAP;
+        rowH = 0;
+      }
+      f.x = x;
+      f.y = y;
+      x += f.w + GAP;
+      rowH = Math.max(rowH, f.h);
+    });
+  }
+  return frames;
+}
+
+module.exports = { PAGES, defaultFrames, layout, settingsSections };

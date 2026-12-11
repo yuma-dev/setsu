@@ -143,14 +143,20 @@ export default function App() {
     };
   }, [toast, appNav]);
 
-  // deep links from main (cliplib://settings/<section>, e.g. tray icon opening Settings to Clipdip)
+  // deep links from main (cliplib://settings/<section>, e.g. tray icon opening Settings to Clipdip).
+  // the design studio sends the other routes too, to put a frame on any view
   useEffect(() => {
-    const unsubscribe = window.clips?.onCliplibNavigate?.((payload: { view?: string; section?: string }) => {
-      if (payload?.view !== "settings") return;
-      appNav.openSettings(payload.section);
-    });
+    const unsubscribe = window.clips?.onCliplibNavigate?.(
+      (payload: { view?: string; section?: string; userId?: string }) => {
+        if (payload?.view === "settings") appNav.openSettings(payload.section);
+        else if (payload?.view === "library") appNav.openLibrary();
+        else if (payload?.view === "playtime") appNav.openPlaytime();
+        else if (payload?.view === "feed") navigate("feed");
+        else if (payload?.view === "profile" && payload.userId) appNav.openProfile(payload.userId);
+      },
+    );
     return unsubscribe;
-  }, [appNav]);
+  }, [appNav, navigate]);
 
   // keep-alive: once visited, library/feed stay mounted (.route-host hidden) so
   // switching is a style flip; remounting cost 585-930ms in the 2026-07-08 trace

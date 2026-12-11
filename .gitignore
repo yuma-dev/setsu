@@ -63,3 +63,6 @@ AGENTS.md
 
 # baked from assets/setsu by scripts/bake-splash.mjs (npm run bake:splash), ~15 MB
 clipdip/crates/launcher/splash.bin
+
+# design studio: scenario overlays, captures and logs hold real clip names
+design/local/
