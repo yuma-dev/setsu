@@ -38,16 +38,25 @@ let inFlightGenerations = 0;
 // clipName -> promise of the running generation; a second request for the same clip rides along
 const generating = new Map();
 
+// an audio-only file probes fine on its duration, then every grab fails with "Output file does not
+// contain any stream", ffmpeg's exit -22 (4294967274, EINVAL). nothing to grab, so no retries either
+const NO_VIDEO = 'NO_VIDEO_STREAM';
+const hasVideo = (streams) => !Array.isArray(streams) || streams.some((s) => s?.codec_type === 'video');
+
 /** seconds, from the moov when it reads (~1 ms), else ffprobe, whose exit code still marks a bad file */
 async function probeDuration(clipPath) {
   const probed = await mp4.probe(clipPath).catch(() => null);
-  if (probed && probed.duration > 0) return probed.duration;
+  if (probed && probed.duration > 0) {
+    if (!hasVideo(probed.streams)) throw Object.assign(new Error('no video stream'), { code: NO_VIDEO });
+    return probed.duration;
+  }
   const info = await new Promise((resolve, reject) => {
     ffmpeg.ffprobe(clipPath, (err, metadata) => {
       if (err) reject(err);
       else resolve(metadata);
     });
   });
+  if (!hasVideo(info.streams)) throw Object.assign(new Error('no video stream'), { code: NO_VIDEO });
   return info.format.duration;
 }
 
@@ -313,6 +322,12 @@ async function processQueue(getSettings, getTrimData) {
 
         } catch (error) {
           if (counted) inFlightGenerations--;
+          if (error?.code === NO_VIDEO) {
+            logger.info(`${clipName}: no video stream, no thumbnail`);
+            completedThumbnails++;
+            sendUnreadable(event, clipName);
+            return;
+          }
           if (stage === 'probe' && busyWaitedMs < BUSY_MAX_WAIT_MS && await clipHealth.isBeingWritten(clipPath)) {
             // still being copied in, could take minutes on a slow drive
             logger.info(`${clipName}: still being written, thumbnail waits`);
@@ -422,6 +437,7 @@ async function handleInitialThumbnails(clipNames, event, getSettings, getTrimDat
             duration
           };
         } catch (error) {
+          if (error?.code === NO_VIDEO) return { clipName, unreadable: true };
           logger.error(`Error getting data for ${clipName}:`, error);
           return null;
         }
