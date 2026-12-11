@@ -1724,3 +1724,52 @@ button.accent:disabled {
 .jr-meta .icon {
   margin-left: auto;
 }
+
+/* privacy mask */
+
+.mask-toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-3);
+  border-radius: 6px;
+  padding: 2px 7px;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+
+.mask-toggle:hover {
+  color: var(--text);
+}
+
+.mask-toggle.on {
+  color: var(--warn);
+  border-color: rgba(224, 180, 92, 0.35);
+}
+
+.mask-list {
+  margin-top: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mask-list h4 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 11px;
+  color: var(--text-2);
+}
+
+.mask-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--text-2);
+  word-break: break-all;
+}

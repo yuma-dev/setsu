@@ -120,6 +120,11 @@ export interface CssTarget {
   media?: string | null;
 }
 
+export interface Mask {
+  on: boolean;
+  selectors: string[];
+}
+
 export interface StudioApi {
   doc(): Promise<Doc>;
   updateFrame(id: string, patch: Partial<Frame>): Promise<Frame>;
@@ -141,6 +146,7 @@ export interface StudioApi {
   onSourceChanged(cb: (r: { at: number }) => void): () => void;
   onBackend(cb: (r: { scenario: string; state: string; code?: number }) => void): () => void;
   setTool(tool: Mode): Promise<void>;
+  mask(next?: Mask): Promise<Mask>;
   pick(frameId: string, cmd: "selectPath" | "parent" | "child" | "refresh" | "preview" | "clearPreview" | "editText" | "clear" | "rectOf", arg?: unknown): Promise<unknown>;
   cssSet(args: CssTarget & { prop: string; value: string }): Promise<JournalEntry | { unchanged: true }>;
   cssRead(args: CssTarget): Promise<{ file: string; line: number; decls: { name: string; value: string }[] } | null>;

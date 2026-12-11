@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FileText, History, MessageSquarePlus, MousePointer2, Palette, Plus, Pointer, RotateCcw, ScanSearch, SlidersHorizontal, MessageSquare } from "lucide-react";
+import { EyeOff, FileText, History, MessageSquarePlus, MousePointer2, Palette, Plus, Pointer, RotateCcw, ScanSearch, SlidersHorizontal, MessageSquare } from "lucide-react";
 import FrameView, { zoomFactorFor } from "./FrameView";
 import FramePanel from "./panels/FramePanel";
 import ElementPanel from "./panels/ElementPanel";
@@ -8,7 +8,8 @@ import CommentsPanel from "./panels/CommentsPanel";
 import JournalPanel from "./panels/JournalPanel";
 import { Composer, ElementBar, FrameMenu, Pin, ZoomBar, type MenuState } from "./Overlays";
 import { defaultTarget, repoRel, sameTarget } from "./css";
-import type { Comment, CssTarget, Doc, Frame, Journal, Mode, PickInfo, PickMsg, Token } from "./types";
+import type { Comment, CssTarget, Doc, Frame, Journal, Mask, Mode, PickInfo, PickMsg, Token } from "./types";
+import { SIZES } from "./panels/FramePanel";
 
 // each live frame is a whole setsu renderer; past this the machine starts to feel it
 const MAX_LIVE = 6;
@@ -106,6 +107,8 @@ export default function App() {
   const [tokens, setTokens] = useState<Token[]>([]);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [focusComment, setFocusComment] = useState<string | null>(null);
+  const [mask, setMask] = useState<Mask>({ on: false, selectors: [] });
+  const updateMask = useCallback((next: Mask) => void window.studio.mask(next).then(setMask), []);
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const undoStack = useRef<Undo[]>([]);
   const liveRef = useRef(live);
@@ -128,6 +131,7 @@ export default function App() {
     void window.studio.doc().then(setDoc);
     void window.studio.comments().then(setComments);
     void window.studio.journal().then(setJournal);
+    void window.studio.mask().then(setMask);
     const offs = [
       window.studio.onDoc((d) => setDoc((prev) => ({ ...prev, ...d }))),
       window.studio.onComments(setComments),
@@ -881,7 +885,26 @@ export default function App() {
     else if (a === "devtools") void window.studio.devtools(f.id);
     else if (a === "remove") void remove(sel.some((s) => s.id === f.id) ? sel : [f]);
     else if (a === "page") placeOnPage(sel.some((s) => s.id === f.id) ? sel.map((s) => s.id) : [f.id], String(arg));
-    else if (a === "size") {
+    else if (a === "variants") {
+      // one frame per common window size this view does not have yet, in a free row under the page
+      const key = JSON.stringify(f.view) + f.scenario;
+      const have = frames.filter((o) => JSON.stringify(o.view) + o.scenario === key);
+      const sizes = SIZES.filter((s) => s.w < s.h === f.w < f.h && !have.some((o) => o.w === s.w && o.h === s.h)).slice(0, 5);
+      if (!sizes.length) return say(`"${f.title}" already has every common size`);
+      void (async () => {
+        let x = f.x;
+        const y = Math.max(...frames.map((o) => o.y + o.h)) + 160;
+        const made: Frame[] = [];
+        for (const s of sizes) {
+          const { id: _id, capturedAt: _c, ...def } = f;
+          made.push(await window.studio.addFrame({ ...def, title: `${f.title}, ${s.label.toLowerCase()}`, w: s.w, h: s.h, x, y }));
+          x += s.w + 160;
+        }
+        setSelIds(made.map((m) => m.id));
+        pushUndo({ label: "size variants", run: () => Promise.all(made.map((m) => window.studio.removeFrame(m.id))) });
+        say(`${made.length} size variants of "${f.title}"`);
+      })();
+    } else if (a === "size") {
       const s = arg as { w: number; h: number };
       void moveFrames([{ id: f.id, from: { w: f.w, h: f.h }, to: { w: s.w, h: s.h } }], "resize");
     }
@@ -990,6 +1013,10 @@ export default function App() {
           <span title="frames running the app right now">
             {live.size}/{MAX_LIVE} live
           </span>
+          <span className="sep" />
+          <button className={`mask-toggle${mask.on ? " on" : ""}`} title="Privacy mask: blur avatars and anything you marked, in frames and captures" onClick={() => updateMask({ ...mask, on: !mask.on })}>
+            <EyeOff size={12} /> {mask.on ? "Masked" : "Mask"}
+          </button>
           {openComments.length > 0 && (
             <>
               <span className="sep" />
@@ -1134,6 +1161,13 @@ export default function App() {
             onAsk={() => setComposer({ kind: "prompt" })}
             onEditText={() => void window.studio.pick(picked.frameId, "editText")}
             onCopy={() => void copyTrail()}
+            onMask={() => {
+              const i = picked.info;
+              const cls = i.classes.find((c) => /^[a-z][\w-]*$/i.test(c));
+              const sel = cls ? `.${cls}` : i.path;
+              updateMask({ on: true, selectors: [...mask.selectors, sel] });
+              say(`masked ${sel} in every frame`);
+            }}
             onClose={clearPick}
           />
         )}
@@ -1225,8 +1259,22 @@ export default function App() {
                   <dt>shift 0 1 2</dt>
                   <dd>fit page, fit selection, actual size</dd>
                   <dt>right click</dt>
-                  <dd>frame menu: sizes, pages, capture</dd>
+                  <dd>frame menu: sizes, size variants, pages, capture</dd>
                 </dl>
+                <section className="mask-list">
+                  <h4>
+                    Privacy mask <span className={`pill${mask.on ? " on" : ""}`}>{mask.on ? "on" : "off"}</span>
+                  </h4>
+                  {mask.selectors.map((m) => (
+                    <div key={m} className="mask-row">
+                      <span className="mono">{m}</span>
+                      <button className="icon tiny" title="Unmask" onClick={() => updateMask({ ...mask, selectors: mask.selectors.filter((x) => x !== m) })}>
+                        x
+                      </button>
+                    </div>
+                  ))}
+                  <p className="hint">Pick an element with Inspect and press the eye in its bar to blur it everywhere.</p>
+                </section>
               </div>
             ))}
           {tab === "comments" && <CommentsPanel comments={comments} frames={doc.frames} focusId={focusComment} onGo={goToComment} />}

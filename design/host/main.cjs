@@ -49,6 +49,26 @@ const blockedRequests = [];
 let tool = 'use';
 // last element picked in any frame, for get_selection over mcp
 let selection = null;
+// privacy mask, applied in every frame. avatars come from discord's cdn
+const MASK_PATH = path.join(LOCAL, 'mask.json');
+const DEFAULT_MASK = ['img[src*="cdn.discordapp.com"]', 'img[src*="/avatars/"]'];
+let mask = (() => {
+  try {
+    return JSON.parse(fs.readFileSync(MASK_PATH, 'utf8'));
+  } catch (_) {
+    return { on: false, selectors: DEFAULT_MASK };
+  }
+})();
+function setMask(next) {
+  mask = { on: Boolean(next.on), selectors: [...new Set((next.selectors || []).map(String).filter(Boolean))] };
+  fs.mkdirSync(LOCAL, { recursive: true });
+  fs.writeFileSync(MASK_PATH, JSON.stringify(mask, null, 1));
+  for (const g of guests.values()) applyMask(g);
+  return mask;
+}
+function applyMask(g) {
+  if (!g.wc.isDestroyed()) g.wc.executeJavaScript(`window.__studio && window.__studio.setMask(${JSON.stringify(mask.on)}, ${JSON.stringify(mask.selectors)})`).catch(() => {});
+}
 
 // canvas document
 
@@ -359,7 +379,7 @@ function injectPicker(g) {
   } catch (error) {
     return console.warn(`studio: no picker: ${error.message}`);
   }
-  g.wc.executeJavaScript(`${code};window.__studio && window.__studio.setTool(${JSON.stringify(tool)})`).catch(() => {});
+  g.wc.executeJavaScript(`${code};window.__studio && window.__studio.setTool(${JSON.stringify(tool)})`).then(() => applyMask(g), () => {});
 }
 
 function toUi(channel, payload) {
@@ -513,6 +533,7 @@ ipcMain.handle('studio:add-scenario', fromUi((name) => {
   return clean;
 }));
 ipcMain.handle('studio:tool', fromUi((next) => setTool(next)));
+ipcMain.handle('studio:mask', fromUi((next) => (next ? setMask(next) : mask)));
 ipcMain.handle('studio:pick-cmd', fromUi((frameId, cmd, arg) => pickCmd(frameId, cmd, arg)));
 ipcMain.handle('studio:css-set', fromUi((args) => source.setCss(args)));
 ipcMain.handle('studio:css-read', fromUi((args) => source.readRule(args)));

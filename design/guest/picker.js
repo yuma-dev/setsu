@@ -437,6 +437,17 @@
     clear() {
       select(null, 'host');
     },
+    // privacy mask: blur what matches, for captures and promos that must not show names
+    setMask(on, selectors) {
+      let st = document.getElementById('studio-mask');
+      if (!st) {
+        st = document.createElement('style');
+        st.id = 'studio-mask';
+        document.head.appendChild(st);
+      }
+      const list = (selectors || []).filter(Boolean);
+      st.textContent = on && list.length ? `${list.join(',\n')} { filter: blur(7px) saturate(0.6) !important; }` : '';
+    },
     // crops for comments should show the app, not our boxes
     overlay(show) {
       root.style.display = show ? '' : 'none';

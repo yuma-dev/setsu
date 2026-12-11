@@ -59,12 +59,14 @@ function layout(frames) {
   const GAP = 160;
   const byPage = new Map();
   for (const f of frames) {
-    if (typeof f.x === 'number' && typeof f.y === 'number') continue;
     const list = byPage.get(f.page) || [];
     list.push(f);
     byPage.set(f.page, list);
   }
+  const hits = (a, b) => a.x < b.x + b.w + GAP / 2 && a.x + a.w + GAP / 2 > b.x && a.y < b.y + b.h + GAP / 2 && a.y + a.h + GAP / 2 > b.y;
   for (const list of byPage.values()) {
+    // the default grid slot of every frame, so a frame without a saved spot lands where it always did
+    const slots = new Map();
     let x = 0;
     let y = 0;
     let rowH = 0;
@@ -74,11 +76,23 @@ function layout(frames) {
         y += rowH + GAP;
         rowH = 0;
       }
-      f.x = x;
-      f.y = y;
+      slots.set(f, { x, y });
       x += f.w + GAP;
       rowH = Math.max(rowH, f.h);
     });
+    const placed = list.filter((f) => typeof f.x === 'number' && typeof f.y === 'number');
+    for (const f of list) {
+      if (placed.includes(f)) continue;
+      const slot = { ...slots.get(f), w: f.w, h: f.h };
+      // a moved frame may sit on this slot; then below everything instead of on top of it
+      if (placed.some((o) => hits(slot, o))) {
+        slot.x = 0;
+        slot.y = Math.max(...placed.map((o) => o.y + o.h)) + GAP;
+      }
+      f.x = slot.x;
+      f.y = slot.y;
+      placed.push(f);
+    }
   }
   return frames;
 }

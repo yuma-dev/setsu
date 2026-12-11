@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('studio', {
   openLog: (name) => ipcRenderer.invoke('studio:open-log', name),
   reply: (id, ok, value) => ipcRenderer.invoke('studio:reply', id, ok, value),
   setTool: (tool) => ipcRenderer.invoke('studio:tool', tool),
+  mask: (next) => ipcRenderer.invoke('studio:mask', next),
   pick: (frameId, cmd, arg) => ipcRenderer.invoke('studio:pick-cmd', frameId, cmd, arg),
   cssSet: (args) => ipcRenderer.invoke('studio:css-set', args),
   cssRead: (args) => ipcRenderer.invoke('studio:css-read', args),

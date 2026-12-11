@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUpToLine, ClipboardCopy, Maximize, MessageSquare, MessageSquarePlus, Minus, Plus, Sparkles, Type, X } from "lucide-react";
+import { ArrowUpToLine, ClipboardCopy, EyeOff, Maximize, MessageSquare, MessageSquarePlus, Minus, Plus, Sparkles, Type, X } from "lucide-react";
 import type { Comment, Frame, Page, PickInfo } from "./types";
 import { SIZES } from "./panels/FramePanel";
 
 type Box = { x: number; y: number; w: number; h: number };
 
 // the bar that follows the picked element on the canvas
-export function ElementBar({ box, info, onParent, onComment, onAsk, onEditText, onCopy, onClose }: { box: Box; info: PickInfo; onParent(): void; onComment(): void; onAsk(): void; onEditText(): void; onCopy(): void; onClose(): void }) {
+export function ElementBar({ box, info, onParent, onComment, onAsk, onEditText, onCopy, onMask, onClose }: { box: Box; info: PickInfo; onParent(): void; onComment(): void; onAsk(): void; onEditText(): void; onCopy(): void; onMask(): void; onClose(): void }) {
   const above = box.y > 44;
   const name = info.components[0] ?? info.tag;
   return (
@@ -23,6 +23,9 @@ export function ElementBar({ box, info, onParent, onComment, onAsk, onEditText, 
           <Type size={13} />
         </button>
       )}
+      <button title="Mask this in every frame (privacy)" onClick={onMask}>
+        <EyeOff size={13} />
+      </button>
       <button title="Copy as file:line pointers for an agent (ctrl shift C)" onClick={onCopy}>
         <ClipboardCopy size={13} />
       </button>
@@ -127,6 +130,7 @@ export function FrameMenu({ menu, frame, pages, live, onClose, act }: { menu: Me
       {live ? item("Sleep", "sleep") : item("Wake", "wake", undefined, false, "enter")}
       {item("Fit to screen", "fit", undefined, false, "shift 1")}
       {item("Duplicate", "duplicate", undefined, false, "ctrl D")}
+      {item("Size variants", "variants")}
       {item("Capture", "capture", undefined, !live)}
       {item("Re-apply view", "navigate", undefined, !live)}
       {item("Devtools", "devtools", undefined, !live)}

@@ -27,7 +27,8 @@ The library stays read only. The source does not: the Inspect tool writes css an
 - I, Inspect: click an element in a live frame. The panel shows its component, jsx file:line and matched rules. Edits go to the rule picked under Rule, in place. Labels with a dotted underline scrub. Drag the handles on the element to set width and height. Double click text to edit it, the jsx literal is rewritten when it is in exactly one place
 - C, Comment: click anything to pin a comment, or switch the box to Ask agent. A prompt is copied with the element's file:line, rule and a crop, and stays open for agents over mcp
 - ctrl shift C copies the picked element as file:line pointers
-- right click a frame for sizes, pages, capture and devtools. The label drags in every tool
+- right click a frame for sizes, size variants (one frame per common window size it does not have yet, in a row under the page), pages, capture and devtools. The label drags in every tool
+- Mask in the top bar blurs avatars and anything marked with the eye on a picked element, in frames and captures. The list is under Design with nothing picked, it lives in `local/mask.json`
 
 Frames close to focus go live by themselves, at most 6. The rest show their last capture, taken at full size. The journal tab lists every write with undo, and checkpoints keep whole sets of files. Nothing is committed or stashed.
 
