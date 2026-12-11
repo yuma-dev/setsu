@@ -179,7 +179,9 @@ failure reads `ENOENT: no such file or directory, open 'D:\<path>'`, which keeps
 the part that explains the bug and discards the part that describes you. The
 result is then truncated. Renderer errors do not send a message at all, only the
 error type and the top three stack frames, because a JavaScript error message
-routinely embeds the name of the file that failed.
+routinely embeds the name of the file that failed. A stack frame keeps only the
+name and line of Setsu's own code file, `at updatePreview (video-player.js:1301:30)`;
+the install folder in front of it, which contains your Windows user name, is cut.
 
 ## The honest caveat: log tails
 
@@ -207,7 +209,7 @@ rather than attached to everything. A tail is attached only:
 - to events at `fatal` severity, which means a crash or a startup failure that
   makes the app unusable. Note this includes `unclean_shutdown`, raised on the
   next launch after any unclean exit, so tails are not as rare as "a crash"
-  might suggest, and
+  might suggest. Its tail is the end of the log of the session that died, and
 - to specific event codes the server explicitly promotes while a particular bug
   is being chased (see below).
 
