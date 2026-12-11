@@ -21,6 +21,23 @@ export interface Frame {
   capturedAt?: number;
 }
 
+export interface FakeClip {
+  file: string;
+  source: string;
+  name: string;
+  date: string;
+  favorite: boolean;
+  at: number;
+}
+
+export interface LibClip {
+  file: string;
+  name: string;
+  createdAt: number;
+  fake: boolean;
+  favorite: boolean;
+}
+
 export interface Page {
   id: string;
   title: string;
@@ -137,6 +154,8 @@ export interface StudioApi {
   navigate(frameId: string): Promise<void>;
   devtools(frameId: string): Promise<void>;
   resetScenario(name: string): Promise<void>;
+  data(scenario: string, op: "list" | "clips" | "add" | "remove" | "generate", args?: Record<string, unknown>): Promise<unknown>;
+  pathOf(file: File): string;
   addScenario(name: string): Promise<string>;
   openLog(name: string): Promise<void>;
   reply(id: number, ok: boolean, value: unknown): Promise<void>;

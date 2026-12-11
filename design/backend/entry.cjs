@@ -113,6 +113,21 @@ function errorOut(error) {
   return { message: error.message, code: error.code, stack: error.stack };
 }
 
+// loaded on first use, after main.js, so library-fs comes from the same module cache
+let data = null;
+function fakeData() {
+  if (data) return data;
+  data = require('./fake-data.cjs').makeData({
+    cow,
+    overlayDir: path.join(scenarioDir, 'overlay'),
+    getSettings: async () => {
+      const handler = await shim.ipcMain.waitForHandler('get-settings', 5000);
+      return handler ? handler({}) : null;
+    },
+  });
+  return data;
+}
+
 process.on('message', async (msg) => {
   if (!msg || typeof msg !== 'object') return;
   if (msg.t === 'invoke') {
@@ -152,6 +167,14 @@ process.on('message', async (msg) => {
       listener(msg.details, (result) => post({ t: 'reply', id: msg.id, ok: true, value: result || {} }));
     } catch (error) {
       post({ t: 'reply', id: msg.id, ok: true, value: {} });
+    }
+  } else if (msg.t === 'data') {
+    try {
+      const fn = fakeData()[msg.op];
+      if (typeof fn !== 'function') throw new Error(`unknown data op ${msg.op}`);
+      post({ t: 'reply', id: msg.id, ok: true, value: await fn(msg.args || {}) });
+    } catch (error) {
+      post({ t: 'reply', id: msg.id, ok: false, error: errorOut(error) });
     }
   } else if (msg.t === 'state') {
     post({ t: 'state', id: msg.id, changes: cow.changes(), blocked: guards.blocked() });

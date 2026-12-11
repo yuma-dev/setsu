@@ -95,6 +95,15 @@ class Backend extends EventEmitter {
     });
   }
 
+  async data(op, args) {
+    await this.ready;
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.post({ t: 'data', id, op, args });
+    });
+  }
+
   emitToMain(sender, channel, args) {
     this.ready.then(() => this.post({ t: 'emit', sender, channel, args }));
   }

@@ -1773,3 +1773,94 @@ button.accent:disabled {
   color: var(--text-2);
   word-break: break-all;
 }
+
+/* fake data */
+
+.clip-pick {
+  display: flex;
+  flex-direction: column;
+  max-height: 190px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-2);
+}
+
+.insp .clip-pick button {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 4px 8px;
+  text-align: left;
+}
+
+.insp .clip-pick button.on {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.clip-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.clip-age {
+  color: var(--text-3);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.drop-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px;
+  border: 1px dashed var(--border-hover);
+  border-radius: 6px;
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+.drop-hint.over {
+  border-color: var(--accent-2);
+  color: var(--text);
+  background: var(--accent-soft);
+}
+
+.insp label.check {
+  display: flex;
+  gap: 6px;
+}
+
+.insp label.check input {
+  width: auto;
+}
+
+.fake-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+}
+
+.fake-row .fav {
+  color: var(--warn);
+}
+
+.drop-banner {
+  position: absolute;
+  left: 50%;
+  top: 14px;
+  transform: translateX(-50%);
+  padding: 7px 14px;
+  border-radius: 8px;
+  background: var(--float);
+  border: 1px solid rgba(168, 85, 247, 0.45);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  pointer-events: none;
+  z-index: 40;
+}

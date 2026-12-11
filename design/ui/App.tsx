@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { EyeOff, FileText, History, MessageSquarePlus, MousePointer2, Palette, Plus, Pointer, RotateCcw, ScanSearch, SlidersHorizontal, MessageSquare } from "lucide-react";
+import { Database, EyeOff, FileText, History, MessageSquarePlus, MousePointer2, Palette, Plus, Pointer, RotateCcw, ScanSearch, SlidersHorizontal, MessageSquare } from "lucide-react";
 import FrameView, { zoomFactorFor } from "./FrameView";
 import FramePanel from "./panels/FramePanel";
 import ElementPanel from "./panels/ElementPanel";
 import TokensPanel from "./panels/TokensPanel";
 import CommentsPanel from "./panels/CommentsPanel";
 import JournalPanel from "./panels/JournalPanel";
+import DataPanel from "./panels/DataPanel";
 import { Composer, ElementBar, FrameMenu, Pin, ZoomBar, type MenuState } from "./Overlays";
 import { defaultTarget, repoRel, sameTarget } from "./css";
 import type { Comment, CssTarget, Doc, Frame, Journal, Mask, Mode, PickInfo, PickMsg, Token } from "./types";
@@ -38,7 +39,7 @@ interface Camera {
 
 type LiveReason = "focus" | "woken" | "capture";
 type Rect = { x: number; y: number; w: number; h: number };
-type Tab = "design" | "comments" | "tokens" | "journal";
+type Tab = "design" | "comments" | "tokens" | "journal" | "data";
 type Undo = { label: string; run(): Promise<unknown> };
 
 const store = {
@@ -108,6 +109,9 @@ export default function App() {
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [focusComment, setFocusComment] = useState<string | null>(null);
   const [mask, setMask] = useState<Mask>({ on: false, selectors: [] });
+  const [dataScenario, setDataScenario] = useState<string | null>(null);
+  const [dataRev, setDataRev] = useState(0);
+  const [fileDrag, setFileDrag] = useState(false);
   const updateMask = useCallback((next: Mask) => void window.studio.mask(next).then(setMask), []);
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const undoStack = useRef<Undo[]>([]);
@@ -726,6 +730,56 @@ export default function App() {
     wake(f.id);
   };
 
+  // a video dropped on a frame becomes a fake clip in that frame's scenario. while files are
+  // dragged every frame gets its shield, or the webview would take the drop itself
+  useEffect(() => {
+    const enter = (e: DragEvent) => {
+      if (e.dataTransfer?.types.includes("Files")) setFileDrag(true);
+    };
+    const leave = (e: DragEvent) => {
+      if (!e.relatedTarget) setFileDrag(false);
+    };
+    const end = () => setFileDrag(false);
+    window.addEventListener("dragenter", enter);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("drop", end);
+    window.addEventListener("dragend", end);
+    return () => {
+      window.removeEventListener("dragenter", enter);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("drop", end);
+      window.removeEventListener("dragend", end);
+    };
+  }, []);
+
+  const onCanvasDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setFileDrag(false);
+    const files = [...e.dataTransfer.files];
+    if (!files.length) return;
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const hit = [...frames].reverse().find((f) => {
+      const r = screenRect(f);
+      return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+    });
+    const scenario = hit?.scenario ?? primary?.scenario ?? "live";
+    void (async () => {
+      for (const file of files) {
+        try {
+          const made = (await window.studio.data(scenario, "add", { source: window.studio.pathOf(file), date: new Date().toISOString() })) as { name: string };
+          say(`added "${made.name}" to ${scenario}${hit ? `, frames of ${scenario} reload` : ""}`);
+        } catch (err) {
+          say(String((err as Error).message).replace(/^Error invoking remote method '[^']+': (Error: )?/, ""));
+        }
+      }
+      setDataScenario(scenario);
+      setDataRev((n) => n + 1);
+      setTab("data");
+    })();
+  };
+
   // background: pan, or a marquee in Select
   const onCanvasDown = (e: React.PointerEvent) => {
     const t = e.target as HTMLElement;
@@ -1086,7 +1140,7 @@ export default function App() {
         <div className="rail-foot">Read only. Anything done in a frame stays in its scenario, the real library is never written. Style and text edits go to the source.</div>
       </nav>
 
-      <main ref={canvasRef} className={`canvas${spaceDown ? " is-panning" : ""}`} style={{ backgroundPosition: `${cam.x}px ${cam.y}px`, backgroundSize: `${24 * Math.max(0.5, Math.min(2, cam.z * 2))}px ${24 * Math.max(0.5, Math.min(2, cam.z * 2))}px` }} onWheel={onWheel} onPointerDown={onCanvasDown}>
+      <main ref={canvasRef} className={`canvas${spaceDown ? " is-panning" : ""}`} style={{ backgroundPosition: `${cam.x}px ${cam.y}px`, backgroundSize: `${24 * Math.max(0.5, Math.min(2, cam.z * 2))}px ${24 * Math.max(0.5, Math.min(2, cam.z * 2))}px` }} onWheel={onWheel} onPointerDown={onCanvasDown} onDragOver={(e) => e.preventDefault()} onDrop={onCanvasDrop}>
         <div className="world">
           {frames.map((f) => {
             const r = screenRect(f);
@@ -1107,7 +1161,7 @@ export default function App() {
                 partition={partitions[partKey(f)] ?? null}
                 rendererUrl={doc.rendererUrl ?? "http://127.0.0.1:5173"}
                 selected={selIds.includes(f.id)}
-                shield={tool === "select" || spaceDown || Boolean(draft)}
+                shield={tool === "select" || spaceDown || Boolean(draft) || fileDrag}
                 busy={Boolean(draft?.[f.id])}
                 onLabelDown={(e) => startMove(e, f)}
                 onShieldDown={(e) => onShieldDown(e, f)}
@@ -1178,6 +1232,7 @@ export default function App() {
         )}
         {page?.later && !frames.length && <div className="page-later">{page.later}</div>}
         {spaceDown && <div className="pan-shield" />}
+        {fileDrag && <div className="drop-banner">Drop a video on a frame to add it as a fake clip to its scenario</div>}
         {menu && menuFrame && <FrameMenu menu={menu} frame={menuFrame} pages={doc.pages} live={live.has(menuFrame.id)} onClose={() => setMenu(null)} act={(a, arg) => frameAct(menuFrame, a, arg)} />}
         <ZoomBar zoom={cam.z} onZoom={(f) => zoomAt(f, viewport.w / 2, viewport.h / 2)} onFit={() => fit()} onReset={actualSize} />
         {note && (
@@ -1197,6 +1252,9 @@ export default function App() {
           </button>
           <button className={tab === "tokens" ? "on" : ""} onClick={() => setTab("tokens")} title="Tokens">
             <Palette size={13} />
+          </button>
+          <button className={tab === "data" ? "on" : ""} onClick={() => setTab("data")} title="Fake data for a scenario">
+            <Database size={13} />
           </button>
           <button className={tab === "journal" ? "on" : ""} onClick={() => setTab("journal")} title="Edit journal and checkpoints">
             <History size={13} /> {journal.entries.filter((e) => !e.undone).length || ""}
@@ -1280,6 +1338,7 @@ export default function App() {
           {tab === "comments" && <CommentsPanel comments={comments} frames={doc.frames} focusId={focusComment} onGo={goToComment} />}
           {tab === "tokens" && <TokensPanel tokens={tokens} onCommitted={() => refreshPick()} onNote={say} />}
           {tab === "journal" && <JournalPanel journal={journal} onNote={say} />}
+          {tab === "data" && <DataPanel scenario={dataScenario ?? primary?.scenario ?? "live"} scenarios={doc.scenarios} onScenario={setDataScenario} onNote={say} rev={dataRev} />}
         </div>
       </aside>
     </div>

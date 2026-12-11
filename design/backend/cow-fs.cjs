@@ -73,12 +73,13 @@ function hasUpper(abs) {
   return uppers.has(key(abs)) && orig.existsSync(upperOf(abs));
 }
 
-// where a read of `abs` goes: the overlay copy, a redirect target, nowhere, or the real file
+// where a read of `abs` goes: a redirect target, the overlay copy, nowhere, or the real file.
+// a redirect comes first because it keeps an empty placeholder in files/ so readdir lists it
 function readTarget(abs) {
   if (isScratch(abs)) return abs;
-  if (hasUpper(abs)) return upperOf(abs);
   const r = redirects.get(key(abs));
   if (r) return r;
+  if (hasUpper(abs)) return upperOf(abs);
   // a deleted dir that got new files only shows what the overlay has
   if (isGone(abs)) return orig.existsSync(upperOf(abs)) ? upperOf(abs) : missingOf(abs);
   return abs;
@@ -98,10 +99,30 @@ function noteUpper(abs) {
   }
 }
 
+function dropRedirect(abs) {
+  if (!redirects.delete(key(abs))) return false;
+  try {
+    orig.unlinkSync(upperOf(abs));
+  } catch (_) {}
+  return true;
+}
+
 function markGone(abs) {
   gone.add(key(abs));
-  redirects.delete(key(abs));
+  dropRedirect(abs);
   saveIndex();
+}
+
+// `abs` reads as `src` from now on, without copying it
+function alias(abs, src) {
+  const up = upperOf(abs);
+  orig.mkdirSync(path.dirname(up), { recursive: true });
+  orig.writeFileSync(up, '');
+  noteUpper(abs);
+  redirects.set(key(abs), src);
+  gone.delete(key(abs));
+  saveIndex();
+  record('alias', `${abs} -> ${src}`);
 }
 
 // where a write to `abs` goes. copyUp keeps the current content (append, r+, touch)
@@ -110,7 +131,13 @@ function writeTarget(abs, copyUp) {
   const up = upperOf(abs);
   if (!exists(path.dirname(abs))) return missingOf(abs);
   orig.mkdirSync(path.dirname(up), { recursive: true });
-  if (copyUp && !orig.existsSync(up)) {
+  const redirected = redirects.get(key(abs));
+  if (redirected) {
+    // the write owns the path from here, the placeholder becomes the real overlay copy
+    redirects.delete(key(abs));
+    saveIndex();
+    if (copyUp && orig.existsSync(redirected) && orig.statSync(redirected).isFile()) orig.copyFileSync(redirected, up);
+  } else if (copyUp && !orig.existsSync(up)) {
     const src = readTarget(abs);
     if (src !== up && orig.existsSync(src) && orig.statSync(src).isFile()) orig.copyFileSync(src, up);
   }
@@ -242,10 +269,7 @@ const ops = {
       const st = orig.statSync(src);
       if (st.isFile() && (st.size <= COPY_LIMIT || isScratch(absB))) orig.copyFileSync(src, dst);
       else if (st.isDirectory()) orig.cpSync(src, dst, { recursive: true });
-      else {
-        redirects.set(key(absB), src);
-        saveIndex();
-      }
+      else alias(absB, src);
     }
     if (!isScratch(absA)) markGone(absA);
     if (!isScratch(absB)) gone.delete(key(absB));
@@ -402,6 +426,7 @@ function install(opts) {
 
 module.exports = {
   install,
+  alias: (p, src) => alias(path.resolve(p), src),
   resolveRead,
   resolveWrite,
   isScratch: (p) => isScratch(path.resolve(p)),

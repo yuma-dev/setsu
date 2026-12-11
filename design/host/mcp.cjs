@@ -188,6 +188,29 @@ function build(h) {
     },
   );
 
+  server.registerTool(
+    'fake_clips',
+    {
+      title: 'Fake clips',
+      description:
+        "Fake clips in a scenario, for states the real library doesn't have. A fake clip points at a real video (nothing is copied) with its own name, date and favorite, and keeps the source's game and tags. op list: fake clips so far. clips: recent clips with their file names, to use as source. add: one clip. generate: count random ones dated over the last spanHours, longNames for name overflow. remove: one fake by file. Frames of the scenario reload after a change.",
+      inputSchema: {
+        scenario: z.string().optional().describe('default "live"'),
+        op: z.enum(['list', 'clips', 'add', 'generate', 'remove']),
+        source: z.string().optional().describe('add: clip file name from op clips, or an absolute .mp4/.mov/.avi path'),
+        name: z.string().optional().describe('add: shown name'),
+        date: z.string().optional().describe('add: ISO date, default now'),
+        favorite: z.boolean().optional(),
+        count: z.number().optional().describe('generate, default 6'),
+        spanHours: z.number().optional().describe('generate, default 3'),
+        longNames: z.boolean().optional(),
+        file: z.string().optional().describe('remove: the fake clip file'),
+        limit: z.number().optional().describe('clips, default 300'),
+      },
+    },
+    async ({ scenario, op, ...args }) => text(await h.scenarioData(scenario || 'live', op, args)),
+  );
+
   // what the user points at: the element picked in the studio, comments and requests on elements
 
   const elementBrief = (info) =>

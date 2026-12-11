@@ -1,7 +1,7 @@
 'use strict';
 // the studio ui's only way to the host. guests never get this, they run setsu's own preload.js
 
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const listen = (channel) => (cb) => {
   const fn = (_e, payload) => cb(payload);
@@ -21,6 +21,9 @@ contextBridge.exposeInMainWorld('studio', {
   navigate: (frameId) => ipcRenderer.invoke('studio:navigate', frameId),
   devtools: (frameId) => ipcRenderer.invoke('studio:devtools', frameId),
   resetScenario: (name) => ipcRenderer.invoke('studio:reset-scenario', name),
+  data: (scenario, op, args) => ipcRenderer.invoke('studio:data', scenario, op, args),
+  // File.path is gone since electron 32
+  pathOf: (file) => webUtils.getPathForFile(file),
   addScenario: (name) => ipcRenderer.invoke('studio:add-scenario', name),
   openLog: (name) => ipcRenderer.invoke('studio:open-log', name),
   reply: (id, ok, value) => ipcRenderer.invoke('studio:reply', id, ok, value),

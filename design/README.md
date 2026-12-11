@@ -15,6 +15,7 @@ Each scenario runs Setsu's unchanged `main.js` in a hidden Electron process (`ba
 - `cow-fs.cjs` wraps `fs`. Reads fall through to the real files, writes go to `local/scenarios/<name>/overlay`. Deletes and renames are recorded there too
 - `guards.cjs` lets ffmpeg, ffprobe and a few read-only tools run with their paths sent through the overlay. Anything else (the recorder, `reg add`, taskkill) gets a fake child. Network: GET and HEAD go out, everything else fails. Named pipes never connect, so the running recorder and Discord are never touched
 - `electron-shim.cjs` gives main.js fake windows. The renderers are webviews in the studio, their IPC goes to the backend of their scenario
+- frames load clips, thumbnails and audio as `file://`. The host answers those per scenario through the same overlay (redirect, overlay copy, deleted, real), ranges included, so a thumbnail made inside a scenario shows and seeking works
 
 `node design/check-untouched.mjs snap` before and `diff` after shows whether anything under the real profile or library changed.
 
@@ -29,6 +30,8 @@ The library stays read only. The source does not: the Inspect tool writes css an
 - ctrl shift C copies the picked element as file:line pointers
 - right click a frame for sizes, size variants (one frame per common window size it does not have yet, in a row under the page), pages, capture and devtools. The label drags in every tool
 - Mask in the top bar blurs avatars and anything marked with the eye on a picked element, in frames and captures. The list is under Design with nothing picked, it lives in `local/mask.json`
+
+The data tab (database icon) adds fake clips to a scenario: pick a real clip as source and give it a name, date and favorite, generate a batch (fresh session, busy month, name overflow), or drop a video on a frame. A fake clip is an alias to the real video with its own sidecars, it keeps the source's game and tags, and goes away with a reset.
 
 Frames close to focus go live by themselves, at most 6. The rest show their last capture, taken at full size. The journal tab lists every write with undo, and checkpoints keep whole sets of files. Nothing is committed or stashed.
 
@@ -63,6 +66,6 @@ claude mcp add --transport http setsu-studio http://127.0.0.1:47830/mcp
 - frames: list_pages, list_frames, capture_frame, capture_studio, evaluate_in_frame, navigate_frame, create_frame, update_frame, remove_frame, reload_frame
 - what the user points at: get_selection (the picked element with source, rules and a crop), list_requests, get_request, reply_request, resolve_request
 - writes: set_css, list_tokens, journal, undo_edit. They land in the same journal as edits made by hand
-- scenarios: scenario_state, reset_scenario. evaluate_in_studio runs js in the studio window itself
+- scenarios: scenario_state, reset_scenario, fake_clips (list, clips, add, generate, remove). evaluate_in_studio runs js in the studio window itself
 
 `local/` holds overlays, captures, comments, the journal and logs, with real clip names in them, and is gitignored.

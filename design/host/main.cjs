@@ -6,7 +6,8 @@ const path = require('path');
 const fs = require('fs');
 const { app, BrowserWindow, ipcMain, protocol, session, net, shell, clipboard } = require('electron');
 const { spawn } = require('child_process');
-const { pathToFileURL } = require('url');
+const { pathToFileURL, fileURLToPath } = require('url');
+const { Readable } = require('stream');
 const { Backend } = require('./backend.cjs');
 const catalog = require('./catalog.cjs');
 const source = require('./source.cjs');
@@ -214,9 +215,82 @@ function preparePartition(name, frameId) {
   if (!scenarioSessions.has(name)) scenarioSessions.set(name, new Set());
   scenarioSessions.get(name).add(ses);
   installHooks(ses, name);
+  ses.protocol.handle('file', (req) => serveFile(name, req));
   partitions.set(key, part);
   backendFor(name);
   return part;
+}
+
+// the app loads clips, thumbnails and audio as file:// urls. in a frame those go through the
+// scenario's overlay the way the backend's fs does, or a thumbnail made for a fake clip would 404.
+// ranges are answered here since video seeking needs them
+
+const overlayIndex = new Map(); // scenario -> { mtimeMs, redirects, gone }
+function overlayIndexOf(name) {
+  const p = path.join(scenarioDir(name), 'overlay', 'index.json');
+  let st;
+  try {
+    st = fs.statSync(p);
+  } catch (_) {
+    return { redirects: new Map(), gone: new Set() };
+  }
+  const cached = overlayIndex.get(name);
+  if (cached && cached.mtimeMs === st.mtimeMs) return cached;
+  const data = readJson(p, {});
+  const v = { mtimeMs: st.mtimeMs, redirects: new Map(Object.entries(data.redirects || {})), gone: new Set(data.gone || []) };
+  overlayIndex.set(name, v);
+  return v;
+}
+
+// same order as cow-fs readTarget: redirect, overlay copy, deleted, real file
+function overlayTarget(name, abs) {
+  const idx = overlayIndexOf(name);
+  const k = abs.toLowerCase();
+  const r = idx.redirects.get(k);
+  if (r) return r;
+  const parsed = path.parse(abs);
+  const up = path.join(scenarioDir(name), 'overlay', 'files', parsed.root.replace(/[:\\/]+/g, '') || 'root', abs.slice(parsed.root.length));
+  if (fs.existsSync(up)) return up;
+  for (let p = k; ; ) {
+    if (idx.gone.has(p)) return null;
+    const d = path.dirname(p);
+    if (d === p) break;
+    p = d;
+  }
+  return abs;
+}
+
+const MIME = {
+  '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.avi': 'video/x-msvideo', '.webm': 'video/webm', '.mkv': 'video/x-matroska',
+  '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.opus': 'audio/ogg', '.flac': 'audio/flac',
+  '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
+  '.json': 'application/json', '.txt': 'text/plain', '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript',
+};
+
+function serveFile(name, req) {
+  let abs;
+  try {
+    abs = fileURLToPath(req.url.replace(/[?#].*$/, ''));
+  } catch (_) {
+    return new Response('bad file url', { status: 400 });
+  }
+  const file = overlayTarget(name, abs);
+  let st;
+  try {
+    st = file && fs.statSync(file);
+  } catch (_) {}
+  if (!st || !st.isFile()) return new Response('not found', { status: 404 });
+  const headers = { 'content-type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'accept-ranges': 'bytes', 'cache-control': 'no-cache' };
+  const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get('range') || '');
+  if (m && st.size > 0) {
+    let start = m[1] ? Number(m[1]) : Math.max(0, st.size - Number(m[2]));
+    let end = m[1] && m[2] ? Math.min(Number(m[2]), st.size - 1) : st.size - 1;
+    if (start >= st.size || start > end) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${st.size}` } });
+    const body = Readable.toWeb(fs.createReadStream(file, { start, end }));
+    return new Response(body, { status: 206, headers: { ...headers, 'content-length': String(end - start + 1), 'content-range': `bytes ${start}-${end}/${st.size}` } });
+  }
+  if (req.method === 'HEAD') return new Response(null, { status: 200, headers: { ...headers, 'content-length': String(st.size) } });
+  return new Response(Readable.toWeb(fs.createReadStream(file)), { status: 200, headers: { ...headers, 'content-length': String(st.size) } });
 }
 
 // '<all_urls>' or 'https://host/path*' style patterns, enough for what main.js registers
@@ -250,6 +324,16 @@ async function restartScenario(name, wipe) {
   if (wipe) fs.rmSync(path.join(scenarioDir(name), 'overlay'), { recursive: true, force: true });
   backendFor(name);
   for (const g of guests.values()) if (g.scenario === name && !g.wc.isDestroyed()) g.wc.reloadIgnoringCache();
+}
+
+// fake data ops run inside the scenario's backend, where the overlay fs is. frames reload after a
+// change since the app only rescans on its own file watcher, which never sees the overlay
+const DATA_WRITES = new Set(['add', 'remove', 'generate']);
+async function scenarioData(name, op, args) {
+  if (!doc.scenarios.includes(name)) throw new Error(`no scenario ${name}`);
+  const value = await backendFor(name).data(op, args);
+  if (DATA_WRITES.has(op)) for (const g of guests.values()) if (g.scenario === name && !g.wc.isDestroyed()) g.wc.reload();
+  return value;
 }
 
 // ipc routing. invoke channels come from the backends as main.js registers them; sends are caught
@@ -532,6 +616,7 @@ ipcMain.handle('studio:add-scenario', fromUi((name) => {
   pushDoc();
   return clean;
 }));
+ipcMain.handle('studio:data', fromUi((name, op, args) => scenarioData(name, op, args)));
 ipcMain.handle('studio:tool', fromUi((next) => setTool(next)));
 ipcMain.handle('studio:mask', fromUi((next) => (next ? setMask(next) : mask)));
 ipcMain.handle('studio:pick-cmd', fromUi((frameId, cmd, arg) => pickCmd(frameId, cmd, arg)));
@@ -672,6 +757,7 @@ app.whenReady().then(() => {
     askUi,
     applyView,
     restartScenario,
+    scenarioData,
     backendState: async (name) => {
       const b = backends.get(name);
       const s = b ? await b.state() : { changes: [], blocked: [] };
