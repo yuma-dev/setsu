@@ -27,10 +27,8 @@ const DOC_PATH = path.join(LOCAL, 'canvas.json');
 const CHANNELS_PATH = path.join(LOCAL, 'channels.json');
 // the app plays its boot sound on every load; a wall of frames booting at once is noise
 const BOOT_MUTE_MS = 5000;
-// how long a frame waits for main.js's own reveal before the host sends one, and how long the
-// reveal takes to settle before the frame counts as ready
-const REVEAL_WAIT_MS = 4000;
-const REVEAL_SETTLE_MS = 900;
+// how long the unanimated reveal takes to settle before the frame counts as ready
+const REVEAL_SETTLE_MS = 300;
 
 app.setPath('userData', path.join(LOCAL, 'host'));
 protocol.registerSchemesAsPrivileged([{ scheme: 'studio', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
@@ -42,9 +40,6 @@ const sessions = new Map(); // session storagePath -> scenario
 const scenarioSessions = new Map(); // scenario -> Set of sessions
 const partitions = new Map(); // scenario:frame -> partition name
 const routed = new Set();
-// main.js reveals its one window once per process; frames that boot after that get the reveal from us
-const revealed = new Set();
-const launchStamp = Date.now().toString(36);
 const blockedRequests = [];
 // the canvas tool, mirrored into every frame's picker
 let tool = 'use';
@@ -163,10 +158,8 @@ function backendFor(name) {
   b = new Backend({ name, dir: scenarioDir(name), realProfile: REAL_PROFILE, logDir: path.join(LOCAL, 'logs') });
   b.on('channels', (list) => routeChannels(list));
   b.on('send', (to, channel, args) => {
-    if (channel === 'boot-reveal') {
-      revealed.add(name);
-      for (const g of guests.values()) if (g.scenario === name && (to === '*' || to === g.wc.id)) reveal(g, true);
-    }
+    // frames reveal themselves on renderer-ready, main's later reveal (with its splash logo) is dropped
+    if (channel === 'boot-reveal') return;
     for (const g of guests.values()) {
       if (g.scenario !== name || g.wc.isDestroyed()) continue;
       if (to === '*' || to === g.wc.id) g.wc.send(channel, ...args);
@@ -190,10 +183,13 @@ function backendFor(name) {
 function preparePartition(name, frameId) {
   const key = `${name}:${frameId}`;
   if (partitions.has(key)) return partitions.get(key);
-  const part = `studio-${name}-${String(frameId).replace(/[^a-z0-9-]/gi, '')}-${launchStamp}`;
+  // one partition per frame that lives across launches, so the http cache (vite deps, thumbnails)
+  // stays warm. storage is taken fresh from the real profile once per launch, before the session opens
+  const part = partitionName(name, frameId);
   const dir = path.join(app.getPath('userData'), 'Partitions', part);
   for (const sub of ['Local Storage', 'IndexedDB']) {
     const src = path.join(REAL_PROFILE, sub);
+    fs.rmSync(path.join(dir, sub), { recursive: true, force: true });
     if (fs.existsSync(src)) {
       try {
         fs.cpSync(src, path.join(dir, sub), { recursive: true });
@@ -319,7 +315,6 @@ function installHooks(ses, name) {
 async function restartScenario(name, wipe) {
   const b = backends.get(name);
   backends.delete(name);
-  revealed.delete(name);
   if (b) await b.stop();
   if (wipe) fs.rmSync(path.join(scenarioDir(name), 'overlay'), { recursive: true, force: true });
   backendFor(name);
@@ -360,7 +355,7 @@ function routeChannels(list) {
 function attachGuest(wc) {
   const scenario = sessions.get(wc.session.storagePath);
   if (!scenario) return;
-  const g = { wc, scenario, frameId: null, readyAt: 0, loadedAt: 0 };
+  const g = { wc, scenario, frameId: null, readyAt: 0, loadedAt: 0, startedAt: Date.now() };
   guests.set(wc.id, g);
   const id = wc.id;
   wc.setAudioMuted(true);
@@ -372,13 +367,16 @@ function attachGuest(wc) {
   });
   wc.on('dom-ready', () => injectPicker(g));
   wc.on('ipc-message', (_e, channel, ...args) => {
-    if (channel === 'renderer-ready') awaitReveal(g);
+    // the renderer holds its first paint behind 'boot-reveal'. main.js sends one per process and
+    // waits on window opacity for it, a frame gets its own right away
+    if (channel === 'renderer-ready') reveal(g);
     backendFor(g.scenario).emitToMain(id, channel, args);
   });
   wc.on('ipc-message-sync', (e) => {
     e.returnValue = null;
   });
   wc.on('did-start-loading', () => {
+    g.startedAt = Date.now();
     g.readyAt = 0;
     g.revealAt = 0;
     g.loadId = (g.loadId || 0) + 1;
@@ -400,20 +398,10 @@ function attachGuest(wc) {
   });
 }
 
-// the renderer holds its first paint behind 'boot-reveal'. main.js sends it once per process, to
-// whichever frames are up by then; any frame after that, or one main.js is slow for, gets it here
-function awaitReveal(g) {
-  if (revealed.has(g.scenario)) return reveal(g);
-  const load = g.loadId;
-  setTimeout(() => {
-    if (g.loadId === load && !g.revealAt && !g.wc.isDestroyed()) reveal(g);
-  }, REVEAL_WAIT_MS);
-}
-
-function reveal(g, fromMain = false) {
+function reveal(g) {
   if (g.revealAt) return;
   g.revealAt = Date.now();
-  if (!fromMain && !g.wc.isDestroyed()) g.wc.send('boot-reveal', { animate: false, logo: null });
+  if (!g.wc.isDestroyed()) g.wc.send('boot-reveal', { animate: false, logo: null });
   setTimeout(() => onRendererReady(g), REVEAL_SETTLE_MS);
 }
 
@@ -424,15 +412,27 @@ async function onRendererReady(g) {
     if (!g.wc.isDestroyed()) g.wc.setAudioMuted(false);
   }, Math.max(0, BOOT_MUTE_MS - (Date.now() - g.loadedAt)));
   const f = g.frameId && frameById(g.frameId);
-  if (f) await applyView(g, f.view).catch((error) => console.warn(`studio: navigate ${f.id}: ${error.message}`));
-  if (win && !win.isDestroyed()) win.webContents.send('studio:frame-ready', { frameId: g.frameId });
+  if (f) await applyView(g, f.view, { booted: bootedOn(g, f.view) }).catch((error) => console.warn(`studio: navigate ${f.id}: ${error.message}`));
+  const ms = Date.now() - g.startedAt;
+  console.log(`studio: ${g.frameId} ready in ${ms} ms`);
+  if (win && !win.isDestroyed()) win.webContents.send('studio:frame-ready', { frameId: g.frameId, ms });
 }
 
-async function applyView(g, view) {
+// a guest started from ?nav= on this view needs no navigate. a reload keeps the url, so it can be stale
+function bootedOn(g, view) {
+  let nav = null;
+  try {
+    nav = JSON.parse(new URL(g.wc.getURL()).searchParams.get('nav') || 'null');
+  } catch (_) {}
+  const want = view.route || 'library';
+  if (!nav) return want === 'library';
+  return nav.view === want && (nav.section || null) === (view.section || null) && (nav.userId || null) === (view.userId || null);
+}
+
+async function applyView(g, view, { booted = false } = {}) {
   if (!view) return;
   const { route, section, userId, clip, run } = view;
-  if (route && route !== 'library') g.wc.send('cliplib-navigate', { view: route, section, userId });
-  else if (route === 'library') g.wc.send('cliplib-navigate', { view: 'library' });
+  if (!booted) g.wc.send('cliplib-navigate', { view: route || 'library', section, userId });
   if (typeof clip === 'number' || typeof clip === 'string') {
     const pick = JSON.stringify(clip);
     await g.wc.executeJavaScript(`(async () => {
@@ -675,11 +675,15 @@ function startWatching() {
   comments.onChange((list) => toUi('studio:comments', list));
 }
 
+const partitionName = (scenario, frameId) => `frame-${scenario}-${String(frameId).replace(/[^a-z0-9-]/gi, '')}`.toLowerCase();
+
+// partitions of frames and scenarios that are gone, and the per launch ones from before
 function cleanOldPartitions() {
   const dir = path.join(app.getPath('userData'), 'Partitions');
   if (!fs.existsSync(dir)) return;
+  const keep = new Set(doc.frames.map((f) => partitionName(f.scenario, f.id)));
   for (const name of fs.readdirSync(dir)) {
-    if (name.startsWith('studio-') && !name.endsWith(launchStamp)) fs.rmSync(path.join(dir, name), { recursive: true, force: true });
+    if (name.startsWith('studio-') || (name.startsWith('frame-') && !keep.has(name))) fs.rmSync(path.join(dir, name), { recursive: true, force: true });
   }
 }
 
@@ -702,7 +706,7 @@ function createWindow() {
   });
   win.webContents.on('will-attach-webview', (event, prefs, params) => {
     const part = String(params.partition || '');
-    if (!String(params.src || '').startsWith(RENDERER_URL) || !part.startsWith('persist:studio-')) {
+    if (!String(params.src || '').startsWith(RENDERER_URL) || !part.startsWith('persist:frame-')) {
       event.preventDefault();
       return;
     }

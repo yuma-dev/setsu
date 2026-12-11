@@ -33,7 +33,7 @@ The library stays read only. The source does not: the Inspect tool writes css an
 
 The data tab (database icon) adds fake clips to a scenario: pick a real clip as source and give it a name, date and favorite, generate a batch (fresh session, busy month, name overflow), or drop a video on a frame. A fake clip is an alias to the real video with its own sidecars, it keeps the source's game and tags, and goes away with a reset.
 
-Frames close to focus go live by themselves, at most 6. The rest show their last capture, taken at full size. The journal tab lists every write with undo, and checkpoints keep whole sets of files. Nothing is committed or stashed.
+Frames close to focus go live by themselves and stay live when you zoom or pan away, at most 6, the one seen longest ago sleeps first. Two boot at a time, nearest the center first, and each starts on its own view (`?nav=`) instead of the library. The rest show their last capture, taken at full size. Captures of sleeping frames are only refreshed once the camera and the source have been still for a few seconds. The journal tab lists every write with undo, and checkpoints keep whole sets of files. Nothing is committed or stashed.
 
 ## Keeping up with the app
 
@@ -47,7 +47,7 @@ Most of it is automatic (`host/watch.cjs`):
 
 What needs a hand when the app changes:
 
-- a new route or view: add it to the `cliplib-navigate` handler in `src/renderer/App.tsx`, then a frame in `host/catalog.cjs` (`view.route`). An overlay or modal can use `view.run` instead, a line of js run after load, like the onboarding frames
+- a new route or view: add it to the `cliplib-navigate` handler and `START_ROUTES` in `src/renderer/App.tsx`, then a frame in `host/catalog.cjs` (`view.route`). An overlay or modal can use `view.run` instead, a line of js run after load, like the onboarding frames
 - main.js spawning a new tool: if it only reads, add it to the allowlist in `backend/guards.cjs`, otherwise it gets a fake child that exits 0
 - a new electron api in main.js: add it to `backend/electron-shim.cjs` when the lenient default (a no-op) is wrong
 - a new localStorage key the first paint depends on: nothing, partitions copy the real Local Storage on every launch

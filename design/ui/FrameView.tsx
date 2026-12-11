@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { Frame } from "./types";
 
 // chromium's zoom factor range; below it the rest of the scale is css (blurry, but the frame is tiny)
@@ -16,6 +16,8 @@ interface Props {
   /** render 1:1 for a full size capture */
   full: boolean;
   live: boolean;
+  /** live but waiting for another frame to finish booting */
+  queued: boolean;
   ready: boolean;
   stale: boolean;
   partition: string | null;
@@ -33,12 +35,19 @@ interface Props {
 
 // a frame sits in screen space at its on-screen size. the guest's own zoom factor follows the canvas,
 // so its css layout stays frame.w x frame.h while chromium rasters at real screen pixels
-function FrameView({ frame, rect, zoom, settledZoom, full, live, ready, stale, partition, rendererUrl, selected, shield, busy, onLabelDown, onShieldDown, onContextMenu, onWake }: Props) {
+function FrameView({ frame, rect, zoom, settledZoom, full, live, queued, ready, stale, partition, rendererUrl, selected, shield, busy, onLabelDown, onShieldDown, onContextMenu, onWake }: Props) {
   const ref = useRef<HTMLElement | null>(null);
   const [attached, setAttached] = useState(false);
   const zf = full ? 1 : zoomFactorFor(settledZoom);
   // zoom factor the guest boots with, so its first layout is already at frame size
   const [bootZf] = useState(zf);
+  // the app starts on the frame's view from ?nav=, so it never mounts the library first. fixed per
+  // boot: a later view change is sent as cliplib-navigate, a new src would reload the guest
+  const src = useMemo(() => {
+    const { route, section, userId } = frame.view;
+    if (!route || route === "library") return rendererUrl;
+    return `${rendererUrl}${rendererUrl.includes("?") ? "&" : "?"}nav=${encodeURIComponent(JSON.stringify({ view: route, section, userId }))}`;
+  }, [live, partition, rendererUrl]);
 
   useEffect(() => {
     const el = ref.current as (HTMLElement & { getWebContentsId(): number }) | null;
@@ -60,7 +69,7 @@ function FrameView({ frame, rect, zoom, settledZoom, full, live, ready, stale, p
   }, [live, attached, zf, frame.id]);
 
   const capture = frame.capturedAt ? `studio://capture/${encodeURIComponent(frame.id)}.png?v=${frame.capturedAt}` : null;
-  const state = live ? (ready ? "live" : "booting") : capture ? (stale ? "stale" : "snapshot") : "asleep";
+  const state = live ? (ready ? "live" : "booting") : queued ? "booting" : capture ? (stale ? "stale" : "snapshot") : "asleep";
   // any css scale on the webview makes chromium raster at that scale, so a full capture shows it
   // unscaled, clipped by the frame, under the previous capture for the moment it takes
   const k = full ? 1 : zoom / zf;
@@ -87,13 +96,13 @@ function FrameView({ frame, rect, zoom, settledZoom, full, live, ready, stale, p
             <small>asleep, click to wake</small>
           </div>
         )}
-        {live && !ready && <div className="frame-booting" />}
+        {((live && !ready) || queued) && <div className="frame-booting" />}
         {live && partition && (
           <webview
             key={partition}
             ref={ref as React.Ref<HTMLWebViewElement>}
             className="frame-webview"
-            src={rendererUrl}
+            src={src}
             partition={`persist:${partition}`}
             webpreferences={`contextIsolation=no, backgroundThrottling=no, zoomFactor=${bootZf}`}
             // electron reads these as strings; react's types want booleans

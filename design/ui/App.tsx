@@ -18,6 +18,12 @@ const MAX_LIVE = 6;
 const FOCUS_SHARE = 0.42;
 // after the app says it is ready, wait this long before an automatic capture
 const CAPTURE_SETTLE_MS = 2500;
+// guests loading at the same time; more only split vite and the cpu between them
+const BOOT_PARALLEL = 2;
+// no background capture until the camera and the source have been still this long
+const IDLE_BEFORE_CAPTURE_MS = 8000;
+// live frames get a fresh capture this long after a source edit, once hmr has landed
+const RECAPTURE_LIVE_MS = 3000;
 const ZOOM_MIN = 0.05;
 const ZOOM_MAX = 3;
 // guests re-raster when the zoom settles; mid-gesture they get css scaled
@@ -117,6 +123,8 @@ export default function App() {
   const undoStack = useRef<Undo[]>([]);
   const liveRef = useRef(live);
   liveRef.current = live;
+  const readyRef = useRef(ready);
+  readyRef.current = ready;
   const docRef = useRef(doc);
   docRef.current = doc;
   const pickedRef = useRef(picked);
@@ -249,11 +257,14 @@ export default function App() {
     [ready, captureFrame],
   );
 
-  // live near focus: frames that fill a good part of the view wake by themselves, woken frames stay
-  // while visible, the rest sleep to their last capture
+  // live frames: ones that fill a good part of the view wake by themselves and then stay, also
+  // when zoomed or panned away, so coming back costs nothing. past MAX_LIVE the one seen longest
+  // ago sleeps to its capture, off screen ones first
+  const seenAt = useRef(new Map<string, number>());
   useEffect(() => {
     if (draft) return;
     const t = window.setTimeout(() => {
+      const now = Date.now();
       const focusMin = Math.min(viewport.w * FOCUS_SHARE, 1100);
       const cx = viewport.w / 2;
       const cy = viewport.h / 2;
@@ -265,34 +276,85 @@ export default function App() {
           return Math.hypot(ra.x + ra.w / 2 - cx, ra.y + ra.h / 2 - cy) - Math.hypot(rb.x + rb.w / 2 - cx, rb.y + rb.h / 2 - cy);
         })
         .map((f) => f.id);
+      for (const f of frames) if (isVisible(f) && liveRef.current.has(f.id)) seenAt.current.set(f.id, now);
+      for (const id of focus) seenAt.current.set(id, now);
+
       const cur = liveRef.current;
       const onPage = new Set(frames.map((f) => f.id));
       const keep = new Map<string, LiveReason>();
-      for (const [id, why] of cur) {
-        const f = frames.find((x) => x.id === id);
-        if (why === "woken" && f && isVisible(f)) keep.set(id, why);
-        if (why === "capture" && onPage.has(id)) keep.set(id, why);
+      // focus first, nearest to the center first: boot order follows this map's order
+      for (const id of focus) keep.set(id, cur.get(id) === "woken" ? "woken" : "focus");
+      for (const [id, why] of cur) if (onPage.has(id) && !keep.has(id)) keep.set(id, why);
+      if (keep.size > MAX_LIVE) {
+        const byId = new Map(frames.map((f) => [f.id, f]));
+        const inFocus = new Set(focus);
+        const victims = [...keep.keys()]
+          .filter((id) => !inFocus.has(id) && keep.get(id) !== "capture")
+          .sort((a, b) => {
+            const va = Number(isVisible(byId.get(a)!));
+            const vb = Number(isVisible(byId.get(b)!));
+            return va - vb || (seenAt.current.get(a) ?? 0) - (seenAt.current.get(b) ?? 0);
+          });
+        for (const id of victims) {
+          if (keep.size <= MAX_LIVE) break;
+          keep.delete(id);
+        }
       }
-      for (const id of focus) if (keep.size < MAX_LIVE && !keep.has(id)) keep.set(id, "focus");
       const leaving = [...cur.keys()].filter((id) => !keep.has(id));
       const changed = leaving.length > 0 || [...keep.keys()].some((id) => !cur.has(id));
       if (!changed) return;
       if (leaving.length) void sleep(leaving);
       setLive((now) => {
-        const next = new Map(now);
-        for (const [id, why] of keep) next.set(id, why);
+        const next = new Map<string, LiveReason>();
+        for (const [id, why] of keep) next.set(id, now.get(id) === "woken" ? "woken" : why);
+        for (const id of leaving) if (now.has(id)) next.set(id, now.get(id)!);
         return next;
       });
     }, 250);
     return () => window.clearTimeout(t);
   }, [frames, cam, viewport, isVisible, screenRect, sleep, draft]);
 
-  // background captures: visible frames with no capture (or one older than the last source edit)
-  // get woken one at a time, captured, and put back to sleep
+  // at most BOOT_PARALLEL guests load at once, in the live map's order, so the frame in focus is
+  // up first instead of six of them sharing vite and the cpu. a slot is kept until that guest is
+  // ready, a pan that reorders focus would otherwise unmount it halfway
+  const bootingRef = useRef(new Set<string>());
+  const booting = useMemo(() => {
+    const next = new Set([...bootingRef.current].filter((id) => live.has(id) && !ready.has(id)));
+    for (const id of live.keys()) {
+      if (next.size >= BOOT_PARALLEL) break;
+      if (!ready.has(id)) next.add(id);
+    }
+    bootingRef.current = next;
+    return next;
+  }, [live, ready]);
+
+  // the studio is busy while the camera moves or the source was just saved; background
+  // captures wait for a quiet moment
+  const busyAt = useRef(0);
+  useEffect(() => {
+    busyAt.current = Date.now();
+  }, [cam, sourceAt]);
+
+  // after a source edit, frames that are live already have it over hmr: capture them in place
+  // rather than booting sleeping ones to refresh their snapshot
+  useEffect(() => {
+    if (!sourceAt) return;
+    const t = window.setTimeout(async () => {
+      for (const id of [...liveRef.current.keys()]) {
+        if (readyRef.current.has(id) && liveRef.current.get(id) !== "capture") await captureFrame(id);
+      }
+    }, RECAPTURE_LIVE_MS);
+    return () => window.clearTimeout(t);
+  }, [sourceAt, captureFrame]);
+
+  // background captures: visible frames with no capture, or one older than the last source edit,
+  // get woken one at a time, captured, and put back to sleep. only when nothing else is going on
   useEffect(() => {
     const t = window.setInterval(() => {
+      if (Date.now() - busyAt.current < IDLE_BEFORE_CAPTURE_MS) return;
       const cur = liveRef.current;
       if (cur.size >= MAX_LIVE || [...cur.values()].includes("capture")) return;
+      if ([...cur.keys()].some((id) => !readyRef.current.has(id))) return;
       const next = frames.find((f) => isVisible(f) && !cur.has(f.id) && (!f.capturedAt || f.capturedAt < sourceAt));
       if (!next) return;
       setLive((now) => new Map(now).set(next.id, "capture"));
@@ -1155,7 +1217,8 @@ export default function App() {
                 zoom={cam.z}
                 settledZoom={settledZoom}
                 full={full.has(f.id)}
-                live={live.has(f.id)}
+                live={live.has(f.id) && (ready.has(f.id) || booting.has(f.id))}
+                queued={live.has(f.id) && !ready.has(f.id) && !booting.has(f.id)}
                 ready={ready.has(f.id)}
                 stale={Boolean(f.capturedAt && f.capturedAt < sourceAt)}
                 partition={partitions[partKey(f)] ?? null}
