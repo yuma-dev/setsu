@@ -68,7 +68,8 @@ function preview(from: number, to: number) {
   if (!v) return;
   cancelAnimationFrame(previewStop);
   v.currentTime = Math.max(0, from);
-  void v.play();
+  // a second pick pauses this one first, which rejects its play() with AbortError
+  v.play().catch(() => {});
   const watch = () => {
     if (v.paused) return;
     if (v.currentTime >= to) {
