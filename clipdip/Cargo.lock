@@ -3713,7 +3713,7 @@ dependencies = [
 
 [[package]]
 name = "setsu-media"
-version = "3.9.0"
+version = "3.10.0"
 dependencies = [
  "anyhow",
  "clipdip-media",
