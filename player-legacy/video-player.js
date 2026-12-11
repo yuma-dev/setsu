@@ -693,7 +693,11 @@ function togglePlayPause() {
       if (Math.abs(elements.videoPlayer.currentTime - elements.videoPlayer.duration) < 0.1) {
         elements.videoPlayer.currentTime = state.trimStartTime;
       }
-      elements.videoPlayer.play();
+      // a pause or clip switch before play settles rejects it with AbortError, the expected
+      // outcome of a quick double toggle; uncaught it was the AbortError js_unhandled_rejection
+      elements.videoPlayer.play().catch((e) => {
+        if (e?.name !== 'AbortError') logger.warn('videoPlayer.play() rejected:', e);
+      });
     } else {
       elements.videoPlayer.pause();
     }
@@ -1290,7 +1294,10 @@ function updatePreview(e, options = {}) {
   const rect = elements.progressBarContainer.getBoundingClientRect();
   const position = (e.clientX - rect.left) / rect.width;
   const time = elements.videoPlayer.duration * position;
-  
+  // the timeline's trailing 90 ms seek can land after the clip closed or before its metadata, duration
+  // is NaN then and assigning it to currentTime throws a TypeError
+  if (!Number.isFinite(time)) return;
+
   if (!options.skipPosition) {
     const cursorXRelative = e.clientX - rect.left;
     const previewWidth = elements.previewElement.offsetWidth;
