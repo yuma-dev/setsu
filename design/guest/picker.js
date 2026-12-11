@@ -16,6 +16,8 @@
   let previewProps = null;
   // leave() presses outside on purpose, the swallow below must let it through
   let dismissing = false;
+  // state steps from the host send real clicks that are meant for the app
+  let passing = false;
 
   const root = document.createElement('div');
   root.setAttribute('data-studio', '');
@@ -283,7 +285,7 @@
   }
 
   const swallow = (e) => {
-    if (!active() || editing || dismissing) return;
+    if (!active() || editing || dismissing || passing) return;
     if (isOurs(e.target) && e.target.dataset && e.target.dataset.dir) return;
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -303,7 +305,7 @@
   }, true);
   for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'contextmenu', 'auxclick']) window.addEventListener(type, swallow, true);
   window.addEventListener('click', (e) => {
-    if (!active() || editing) return;
+    if (!active() || editing || passing) return;
     if (isOurs(e.target)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -325,6 +327,39 @@
       e.stopImmediatePropagation();
     }
   }, true);
+  // a studio zoom (canvas zoom, 1:1 captures) changes the element size and the zoom factor in two
+  // steps, so the page sees a passing resize and its scrollers get clamped. the app closes menus and
+  // popovers on resize and scroll, which would wipe a frame's state on every capture
+  let held = null;
+  const hush = (e) => {
+    if (held) e.stopImmediatePropagation();
+  };
+  window.addEventListener('resize', hush, true);
+  window.addEventListener('scroll', hush, true);
+  function hold(ms) {
+    if (!held) {
+      const scrolls = [];
+      for (const el of document.querySelectorAll('body *')) {
+        if ((el.scrollTop > 0 || el.scrollLeft > 0) && !isOurs(el)) scrolls.push({ el, top: el.scrollTop, left: el.scrollLeft });
+      }
+      held = { w: innerWidth, h: innerHeight, scrolls, timer: 0 };
+    }
+    clearTimeout(held.timer);
+    held.timer = setTimeout(() => {
+      const h = held;
+      for (const s of h.scrolls) {
+        if (s.el.isConnected && (s.el.scrollTop !== s.top || s.el.scrollLeft !== s.left)) s.el.scrollTo(s.left, s.top);
+      }
+      // the scroll events from that land a frame later, still hushed
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (held !== h) return;
+        held = null;
+        if (innerWidth !== h.w || innerHeight !== h.h) window.dispatchEvent(new Event('resize'));
+        redraw();
+        reportRect();
+      }));
+    }, ms);
+  }
   window.addEventListener('scroll', () => {
     redraw();
     reportRect();
@@ -491,6 +526,10 @@
       const el = document.querySelector(path);
       return el ? rectOf(el) : null;
     },
+    passthrough(on) {
+      passing = Boolean(on);
+    },
+    hold,
     // a pooled copy leaving its frame: popovers get an outside press so they close (Escape would
     // navigate back in settings), and the scroll positions are handed to the host for that frame
     leave() {

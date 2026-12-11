@@ -1,14 +1,25 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Database, Film, RotateCcw, Sparkles, Star, Trash2, Upload } from "lucide-react";
-import type { FakeClip, LibClip } from "../types";
+import { Database, Film, FlaskConical, Plus, RotateCcw, Sparkles, Star, Trash2, Upload } from "lucide-react";
+import type { Catalog, FakeClip, LibClip, Traits } from "../types";
 import { timeAgo } from "../fields";
 
 // datetime-local wants local time without a zone
 const localInput = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60e3).toISOString().slice(0, 16);
 
+// one click scenarios for the states people check most
+const PRESETS: { name: string; label: string; traits: (c: Catalog) => Traits }[] = [
+  { name: "empty", label: "Empty library", traits: () => ({ library: "empty" }) },
+  { name: "few", label: "Six clips", traits: () => ({ library: "few" }) },
+  { name: "signed-out", label: "Signed out", traits: () => ({ account: "out" }) },
+  { name: "offline", label: "Offline", traits: () => ({ network: "offline" }) },
+  { name: "experiments", label: "Experiments on", traits: (c) => ({ experiments: c.experiments.map((e) => e.id) }) },
+];
+
 interface Props {
   scenario: string;
   scenarios: string[];
+  traits: Record<string, Traits>;
+  catalog: Catalog;
   onScenario(name: string): void;
   onNote(t: string): void;
   // bumped when the canvas added a dropped video
@@ -16,7 +27,27 @@ interface Props {
 }
 
 // fake clips for a scenario: one by hand, a batch from the generator, or a video dropped in
-export default function DataPanel({ scenario, scenarios, onScenario, onNote, rev }: Props) {
+export default function DataPanel({ scenario, scenarios, traits, catalog, onScenario, onNote, rev }: Props) {
+  const [restarting, setRestarting] = useState(false);
+  const mine = traits[scenario] ?? {};
+  const setTrait = async (next: Traits) => {
+    setRestarting(true);
+    try {
+      await window.studio.setTraits(scenario, next);
+      onNote(`${scenario} restarted with the new start, its frames reload`);
+    } catch (e) {
+      onNote(String((e as Error).message));
+    } finally {
+      setRestarting(false);
+    }
+  };
+  const addPreset = async (p: (typeof PRESETS)[number]) => {
+    let name = p.name;
+    for (let i = 2; scenarios.includes(name); i++) name = `${p.name}-${i}`;
+    const made = await window.studio.addScenario(name, p.traits(catalog));
+    onScenario(made);
+    onNote(`scenario ${made}: ${p.label.toLowerCase()}. Pick it on a frame, or use Make variants`);
+  };
   const [fakes, setFakes] = useState<FakeClip[]>([]);
   const [clips, setClips] = useState<LibClip[]>([]);
   const [busy, setBusy] = useState(false);
@@ -70,7 +101,67 @@ export default function DataPanel({ scenario, scenarios, onScenario, onNote, rev
             </option>
           ))}
         </select>
-        <p className="hint">Fake clips point at real videos, nothing is copied. They only exist in this scenario and go away with a reset.</p>
+        <p className="hint">Frames in one scenario share one running copy of main.js and its fake changes. Nothing reaches the real library.</p>
+      </section>
+
+      <section>
+        <h4>Starts from</h4>
+        {(Object.keys(catalog.traits) as (keyof Catalog["traits"])[]).map((k) => {
+          const def = catalog.traits[k];
+          const cur = (mine[k] as string | undefined) ?? def.options[0].id;
+          return (
+            <div key={k} className="trait">
+              <span className="trait-label">{def.label}</span>
+              <div className="seg small">
+                {def.options.map((o) => (
+                  <button key={o.id} className={cur === o.id ? "on" : ""} disabled={restarting} onClick={() => cur !== o.id && void setTrait({ ...mine, [k]: o.id })}>
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        })}
+        {catalog.experiments.length > 0 && (
+          <div className="trait">
+            <span className="trait-label">
+              <FlaskConical size={11} /> Experiments
+            </span>
+            <div className="chips">
+              <button className={`chip${!mine.experiments ? " on" : ""}`} disabled={restarting} onClick={() => mine.experiments && void setTrait({ ...mine, experiments: undefined })} title="whatever the real profile has turned on">
+                As in the app
+              </button>
+              {catalog.experiments.map((e) => {
+                const onNow = mine.experiments?.includes(e.id) ?? false;
+                return (
+                  <button
+                    key={e.id}
+                    className={`chip${onNow ? " on" : ""}`}
+                    disabled={restarting}
+                    title={`${e.stage}, ${onNow ? "forced on" : "click to force on"}`}
+                    onClick={() => void setTrait({ ...mine, experiments: onNow ? (mine.experiments ?? []).filter((x) => x !== e.id) : [...(mine.experiments ?? []), e.id] })}
+                  >
+                    {e.title}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+        <p className="hint">{restarting ? "restarting the backend..." : "A change restarts this scenario's main.js and reloads its frames. Empty and six clips hide real clips, fakes stay."}</p>
+      </section>
+
+      <section>
+        <h4>
+          <Plus size={12} /> New scenario
+        </h4>
+        <div className="chips">
+          {PRESETS.map((p) => (
+            <button key={p.name} className="chip" onClick={() => void addPreset(p)}>
+              {p.label}
+            </button>
+          ))}
+        </div>
       </section>
 
       <section>

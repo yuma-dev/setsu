@@ -131,7 +131,7 @@ export function FrameMenu({ menu, frame, pages, live, onClose, act }: { menu: Me
       {live ? item("Sleep", "sleep") : item("Wake", "wake", undefined, false, "enter")}
       {item("Fit to screen", "fit", undefined, false, "shift 1")}
       {item("Duplicate", "duplicate", undefined, false, "ctrl D")}
-      {item("Size variants", "variants")}
+      {item("Make variants...", "variants")}
       {item("Capture", "capture", undefined, !live)}
       {item("Re-apply view", "navigate", undefined, !live)}
       {item("Devtools", "devtools", undefined, !live)}

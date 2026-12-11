@@ -87,6 +87,9 @@ function GuestView({ slotKey, partition, bootView, frame, rect, docked, zoom, se
           setVeil(pic);
         }
       }
+      // the element resize below is the first half of the change, the guest hushes resize from here
+      await window.studio.hold(frameId).catch(() => {});
+      if (mine !== seq.current) return;
       zfRef.current = target;
       setZf(target);
       await window.studio.setZoom(frameId, target).catch(() => {});

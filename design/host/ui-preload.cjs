@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('studio', {
   removeFrame: (id) => ipcRenderer.invoke('studio:remove-frame', id),
   partition: (scenario, frameId) => ipcRenderer.invoke('studio:partition', scenario, frameId),
   setZoom: (frameId, factor) => ipcRenderer.invoke('studio:zoom', frameId, factor),
+  hold: (frameId) => ipcRenderer.invoke('studio:hold', frameId),
   frameAttached: (frameId, wcId) => ipcRenderer.invoke('studio:frame-attached', frameId, wcId),
   assign: (wcId, frameId) => ipcRenderer.invoke('studio:assign', wcId, frameId),
   release: (wcId) => ipcRenderer.invoke('studio:release', wcId),
@@ -28,7 +29,8 @@ contextBridge.exposeInMainWorld('studio', {
   data: (scenario, op, args) => ipcRenderer.invoke('studio:data', scenario, op, args),
   // File.path is gone since electron 32
   pathOf: (file) => webUtils.getPathForFile(file),
-  addScenario: (name) => ipcRenderer.invoke('studio:add-scenario', name),
+  addScenario: (name, traits) => ipcRenderer.invoke('studio:add-scenario', name, traits),
+  setTraits: (name, traits) => ipcRenderer.invoke('studio:set-traits', name, traits),
   openLog: (name) => ipcRenderer.invoke('studio:open-log', name),
   reply: (id, ok, value) => ipcRenderer.invoke('studio:reply', id, ok, value),
   setTool: (tool) => ipcRenderer.invoke('studio:tool', tool),

@@ -29,8 +29,8 @@ const CHANNELS_PATH = path.join(LOCAL, 'channels.json');
 const BOOT_MUTE_MS = 5000;
 // how long the unanimated reveal takes to settle before the frame counts as ready
 const REVEAL_SETTLE_MS = 300;
-// longest wait for a switched view to paint before it counts as ready
-const SETTLE_CAP_MS = 600;
+// longest wait for a switched view's on-screen images before it counts as ready
+const SETTLE_CAP_MS = 350;
 const RAF_CAP_MS = 80;
 
 app.setPath('userData', path.join(LOCAL, 'host'));
@@ -88,8 +88,38 @@ const saved = readJson(DOC_PATH, { frames: {}, added: [], removed: [], scenarios
 const doc = {
   pages: catalog.PAGES,
   scenarios: saved.scenarios && saved.scenarios.length ? saved.scenarios : ['live'],
+  traits: saved.traits || {},
   frames: [],
+  catalog: null,
 };
+
+function buildCatalog() {
+  doc.catalog = { views: catalog.views(), states: catalog.STATES.map(({ id, group, label, routes }) => ({ id, group, label, routes: routes || null })), traits: catalog.TRAITS, experiments: catalog.experiments() };
+}
+buildCatalog();
+
+// a scenario's traits as the backend reads them (backend/entry.cjs applyTraits)
+function traitsFor(name) {
+  const t = doc.traits[name] || {};
+  return {
+    library: t.library || 'real',
+    signedOut: t.account === 'out',
+    offline: t.network === 'offline',
+    ...(Array.isArray(t.experiments) ? { experiments: t.experiments } : {}),
+  };
+}
+
+function setTraits(name, next) {
+  if (!doc.scenarios.includes(name)) throw new Error(`no scenario ${name}`);
+  const clean = {};
+  for (const [k, def] of Object.entries(catalog.TRAITS)) if (next[k] && def.options.some((o) => o.id === next[k])) clean[k] = next[k];
+  if (Array.isArray(next.experiments)) clean.experiments = next.experiments.map(String);
+  doc.traits[name] = clean;
+  saved.traits = doc.traits;
+  saveDoc();
+  pushDoc();
+  return restartScenario(name, false).then(() => clean);
+}
 
 function buildFrames() {
   const removed = new Set(saved.removed || []);
@@ -163,7 +193,7 @@ const scenarioDir = (name) => path.join(LOCAL, 'scenarios', name);
 function backendFor(name) {
   let b = backends.get(name);
   if (b) return b;
-  b = new Backend({ name, dir: scenarioDir(name), realProfile: REAL_PROFILE, logDir: path.join(LOCAL, 'logs') });
+  b = new Backend({ name, dir: scenarioDir(name), realProfile: REAL_PROFILE, logDir: path.join(LOCAL, 'logs'), traits: traitsFor(name) });
   b.on('channels', (list) => routeChannels(list));
   b.on('send', (to, channel, args) => {
     // frames reveal themselves on renderer-ready, main's later reveal (with its splash logo) is dropped
@@ -210,7 +240,8 @@ function preparePartition(name, frameId) {
   sessions.set(ses.storagePath, name);
   ses.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, (d, cb) => {
     const local = d.url.startsWith(RENDERER_URL) || d.url.startsWith(RENDERER_URL.replace('http', 'ws'));
-    if (local || /^(GET|HEAD|OPTIONS)$/.test(d.method) || !/^(https?|wss?):/.test(d.url)) return cb({});
+    const offline = doc.traits[name] && doc.traits[name].network === 'offline';
+    if (local || !/^(https?|wss?):/.test(d.url) || (!offline && /^(GET|HEAD|OPTIONS)$/.test(d.method))) return cb({});
     blockedRequests.push({ scenario: name, method: d.method, url: d.url, t: Date.now() });
     if (blockedRequests.length > 200) blockedRequests.shift();
     cb({ cancel: true });
@@ -390,6 +421,7 @@ function attachGuest(wc) {
     e.returnValue = null;
   });
   wc.on('did-start-loading', () => {
+    g.pointer = null;
     g.startedAt = Date.now();
     g.readyAt = 0;
     g.revealAt = 0;
@@ -441,7 +473,7 @@ function urlFor(view) {
 }
 
 // views that leave state behind when switched away from: an open player, an onboarding overlay
-const leavesState = (view) => Boolean(view && ((typeof view.clip === 'number' || typeof view.clip === 'string') || (typeof view.run === 'string' && view.run.trim())));
+const leavesState = (view) => Boolean(view && ((typeof view.clip === 'number' || typeof view.clip === 'string') || (typeof view.run === 'string' && view.run.trim()) || (Array.isArray(view.states) && view.states.length)));
 
 // a running guest takes over another frame of its scenario. switching the view is a few ms where
 // a boot is seconds; after a view with a player or an overlay it reloads on the new one instead
@@ -489,7 +521,12 @@ function settled(g) {
     .executeJavaScript(
       `Promise.race([new Promise((r) => setTimeout(r, ${SETTLE_CAP_MS})), (async () => {
         await Promise.race([new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), new Promise((r) => setTimeout(r, ${RAF_CAP_MS}))]);
-        const imgs = [...document.images].filter((i) => !i.complete && i.getBoundingClientRect().top < innerHeight);
+        // only images on screen: a lazy one scrolled past or hidden never loads and would hold the cap
+        const imgs = [...document.images].filter((i) => {
+          if (i.complete) return false;
+          const r = i.getBoundingClientRect();
+          return r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
+        });
         await Promise.all(imgs.map((i) => new Promise((r) => { i.onload = i.onerror = r; })));
       })()])`,
       true,
@@ -519,7 +556,7 @@ async function applyView(g, view, { booted = false } = {}) {
       for (let i = 0; i < 50 && !window.legacyPlayer; i++) await new Promise((r) => setTimeout(r, 100));
       const list = (await window.clips.getClips()).slice().sort((a, b) => b.createdAt - a.createdAt);
       const pick = ${pick};
-      const c = typeof pick === 'number' ? list[pick] : list.find((x) => x.originalName === pick);
+      const c = typeof pick === 'number' ? list[pick < 0 ? list.length + pick : pick] : list.find((x) => x.originalName === pick);
       if (c && window.legacyPlayer) await window.legacyPlayer.openClip(c.originalName, c.customName);
       return c ? c.originalName : null;
     })()`, true);
@@ -529,6 +566,106 @@ async function applyView(g, view, { booted = false } = {}) {
     await new Promise((r) => setTimeout(r, 600));
     await g.wc.executeJavaScript(`(async () => { ${run} })()`, true).catch((error) => console.warn(`studio: run in ${g.frameId}: ${error.message}`));
   }
+  const states = (Array.isArray(view.states) ? view.states : []).map((id) => catalog.STATES.find((x) => x.id === id)).filter(Boolean);
+  if (states.length) {
+    // a cold library is still streaming cards in, and a selection made mid-stream gets dropped.
+    // wait until the element count holds for 400 ms, 5 s at most
+    await g.wc.executeJavaScript(`(async () => {
+      let n = -1, since = performance.now();
+      const end = since + 5000;
+      while (performance.now() < end) {
+        const now = document.getElementsByTagName('*').length;
+        if (now !== n) { n = now; since = performance.now(); }
+        else if (performance.now() - since > 400) return;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    })()`, true).catch(() => {});
+    for (const st of states) await runSteps(g, st.steps).catch((error) => console.warn(`studio: state ${st.id} in ${g.frameId}: ${error.message}`));
+  }
+}
+
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// the centre of the index-th match in css px, waiting up to 5 s for it to mount. a card scrolled
+// into view swaps its placeholder thumbnail a moment later, and a press on the node being swapped
+// out never reaches the app, so the same node has to be under the point twice 80 ms apart
+function pointOf(g, sel, index = 0) {
+  return g.wc.executeJavaScript(
+    `(async () => {
+      let last = null;
+      for (let i = 0; i < 50; i++) {
+        const el = document.querySelectorAll(${JSON.stringify(sel)})[${Number(index) || 0}];
+        if (el) {
+          el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          const r = el.getBoundingClientRect();
+          if (r.width && r.height) {
+            const p = { x: r.left + r.width / 2, y: r.top + Math.min(r.height / 2, 40) };
+            const hit = document.elementFromPoint(p.x, p.y);
+            const ok = hit && (hit === el || el.contains(hit));
+            if (ok && last && last.hit === hit && last.x === p.x && last.y === p.y) return p;
+            last = ok ? { hit, x: p.x, y: p.y } : null;
+          }
+        }
+        await new Promise((r) => setTimeout(r, last ? 80 : 100));
+      }
+      return last;
+    })()`,
+    true,
+  );
+}
+
+// input events are in the guest's window coordinates, css px times its zoom factor
+function moveTo(g, p) {
+  g.pointer = p;
+  const zf = g.wc.getZoomFactor();
+  g.wc.sendInputEvent({ type: 'mouseMove', x: Math.round(p.x * zf), y: Math.round(p.y * zf) });
+}
+
+async function runSteps(g, steps) {
+  // the picker swallows clicks in Inspect and Comment, these are the app's own
+  await g.wc.executeJavaScript('window.__studio && window.__studio.passthrough(true)').catch(() => {});
+  try {
+    for (const st of steps || []) {
+      if (g.wc.isDestroyed()) return;
+      if (st.wait) await pause(st.wait);
+      else if (st.send) g.wc.send(st.send[0], ...st.send.slice(1));
+      else if (st.eval) await g.wc.executeJavaScript(`(async () => { ${st.eval} })()`, true);
+      else if (st.move === 'away') moveTo(g, { x: 2, y: 2 });
+      else if (st.key) {
+        g.wc.focus();
+        g.wc.sendInputEvent({ type: 'keyDown', keyCode: st.key, modifiers: st.mods || [] });
+        g.wc.sendInputEvent({ type: 'keyUp', keyCode: st.key, modifiers: st.mods || [] });
+        await pause(60);
+      } else if (st.type) {
+        g.wc.focus();
+        for (const ch of st.type) {
+          g.wc.sendInputEvent({ type: 'keyDown', keyCode: ch });
+          g.wc.sendInputEvent({ type: 'char', keyCode: ch });
+          g.wc.sendInputEvent({ type: 'keyUp', keyCode: ch });
+        }
+      } else {
+        const sel = st.hover || st.click || st.rightClick;
+        const p = await pointOf(g, sel, st.index);
+        if (!p) {
+          console.warn(`studio: state step found no ${sel} in ${g.frameId}`);
+          continue;
+        }
+        moveTo(g, p);
+        await pause(40);
+        if (st.click || st.rightClick) {
+          const zf = g.wc.getZoomFactor();
+          const ev = { x: Math.round(p.x * zf), y: Math.round(p.y * zf), button: st.rightClick ? 'right' : 'left', clickCount: 1, modifiers: st.mods || [] };
+          g.wc.sendInputEvent({ ...ev, type: 'mouseDown' });
+          g.wc.sendInputEvent({ ...ev, type: 'mouseUp' });
+          // windows raises contextmenu from the os message, a synthetic right button up doesn't
+          if (st.rightClick) g.wc.sendInputEvent({ ...ev, type: 'contextMenu' });
+          await pause(120);
+        } else await pause(250);
+      }
+    }
+  } finally {
+    await g.wc.executeJavaScript('window.__studio && window.__studio.passthrough(false)').catch(() => {});
+  }
 }
 
 // a frame is shown by one guest at most. a reload re-reports its frame on dom-ready, and a stale
@@ -536,6 +673,16 @@ async function applyView(g, view, { booted = false } = {}) {
 function bindFrame(g, frameId) {
   for (const o of guests.values()) if (o !== g && o.frameId === frameId) o.frameId = null;
   g.frameId = frameId;
+}
+
+// a frame's view changed: states and players don't stack, so those reload on the new view
+async function reapply(g, f) {
+  if (leavesState(g.view) || leavesState(f.view)) {
+    g.view = null;
+    g.wc.loadURL(urlFor(f.view));
+    return;
+  }
+  await applyView(g, f.view);
 }
 
 function guestForFrame(frameId) {
@@ -671,9 +818,19 @@ ipcMain.handle('studio:update-frame', fromUi((id, patch) => updateFrame(id, patc
 ipcMain.handle('studio:add-frame', fromUi((def) => addFrame(def)));
 ipcMain.handle('studio:remove-frame', fromUi((id) => removeFrame(id)));
 ipcMain.handle('studio:partition', fromUi((scenario, frameId) => preparePartition(scenario, frameId)));
-ipcMain.handle('studio:zoom', fromUi((frameId, factor) => {
+const HOLD_MS = 500;
+const holdGuest = (g) => g.wc.executeJavaScript(`window.__studio && window.__studio.hold(${HOLD_MS})`).catch(() => {});
+ipcMain.handle('studio:hold', fromUi(async (frameId) => {
   const g = guestForFrame(frameId);
-  if (g) g.wc.setZoomFactor(Math.min(5, Math.max(0.25, Number(factor) || 1)));
+  if (g) await holdGuest(g);
+}));
+ipcMain.handle('studio:zoom', fromUi(async (frameId, factor) => {
+  const g = guestForFrame(frameId);
+  if (!g) return;
+  await holdGuest(g);
+  g.wc.setZoomFactor(Math.min(5, Math.max(0.25, Number(factor) || 1)));
+  // a hover state keeps its spot in css px, the window coordinates under it just changed
+  if (g.pointer) setTimeout(() => !g.wc.isDestroyed() && g.pointer && moveTo(g, g.pointer), 30);
 }));
 ipcMain.handle('studio:frame-attached', fromUi((frameId, wcId) => {
   const g = guests.get(wcId);
@@ -710,22 +867,27 @@ ipcMain.handle('studio:capture', fromUi(async (frameId) => {
 ipcMain.handle('studio:navigate', fromUi(async (frameId) => {
   const g = guestForFrame(frameId);
   const f = frameById(frameId);
-  if (g && f) await applyView(g, f.view);
+  if (g && f) await reapply(g, f);
 }));
 ipcMain.handle('studio:devtools', fromUi((frameId) => {
   const g = guestForFrame(frameId);
   if (g) g.wc.openDevTools({ mode: 'detach' });
 }));
 ipcMain.handle('studio:reset-scenario', fromUi((name) => restartScenario(name, true)));
-ipcMain.handle('studio:add-scenario', fromUi((name) => {
+ipcMain.handle('studio:add-scenario', fromUi((name, traits) => {
   const clean = String(name).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '');
   if (!clean) throw new Error('scenario needs a name');
   if (!doc.scenarios.includes(clean)) doc.scenarios.push(clean);
   saved.scenarios = doc.scenarios;
+  if (traits) {
+    doc.traits[clean] = traits;
+    saved.traits = doc.traits;
+  }
   saveDoc();
   pushDoc();
   return clean;
 }));
+ipcMain.handle('studio:set-traits', fromUi((name, traits) => setTraits(name, traits)));
 ipcMain.handle('studio:data', fromUi((name, op, args) => scenarioData(name, op, args)));
 ipcMain.handle('studio:tool', fromUi((next) => setTool(next)));
 ipcMain.handle('studio:mask', fromUi((next) => (next ? setMask(next) : mask)));
@@ -791,6 +953,7 @@ function startWatching() {
     onRenderer: () => toUi('studio:source-changed', { at: Date.now() }),
     onCatalog: () => {
       buildFrames();
+      buildCatalog();
       pushDoc();
       toUi('studio:note', { text: 'settings sections changed, frames rebuilt' });
     },
@@ -895,8 +1058,12 @@ app.whenReady().then(() => {
     },
     askUi,
     applyView,
+    reapply,
+    runSteps,
     restartScenario,
     scenarioData,
+    setTraits,
+    catalog,
     backendState: async (name) => {
       const b = backends.get(name);
       const s = b ? await b.state() : { changes: [], blocked: [] };

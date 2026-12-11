@@ -6,6 +6,45 @@ export interface View {
   clip?: number | string;
   /** js run in the frame once the view is up, e.g. "__showOnboarding()" */
   run?: string;
+  /** state ids from the catalog, run in order once the view is up */
+  states?: string[];
+}
+
+export interface ViewEntry {
+  id: string;
+  group: string;
+  label: string;
+  blurb: string;
+  view: View;
+}
+
+export interface StateEntry {
+  id: string;
+  group: "Interaction" | "App";
+  label: string;
+  /** routes it makes sense on, null for any. "library" means the grid, not the player */
+  routes: View["route"][] | null;
+}
+
+export interface TraitDef {
+  label: string;
+  options: { id: string; label: string }[];
+}
+
+/** what a scenario starts from; missing keys are the first option */
+export interface Traits {
+  library?: string;
+  account?: string;
+  network?: string;
+  /** forced on, an empty list is all off, missing is what the real profile has */
+  experiments?: string[];
+}
+
+export interface Catalog {
+  views: ViewEntry[];
+  states: StateEntry[];
+  traits: Record<"library" | "account" | "network", TraitDef>;
+  experiments: { id: string; title: string; stage: string }[];
 }
 
 export interface Frame {
@@ -48,6 +87,8 @@ export interface Doc {
   pages: Page[];
   frames: Frame[];
   scenarios: string[];
+  traits: Record<string, Traits>;
+  catalog: Catalog;
   rendererUrl?: string;
   preload?: string;
 }
@@ -149,6 +190,7 @@ export interface StudioApi {
   removeFrame(id: string): Promise<void>;
   partition(scenario: string, frameId: string): Promise<string>;
   setZoom(frameId: string, factor: number): Promise<void>;
+  hold(frameId: string): Promise<void>;
   frameAttached(frameId: string, wcId: number): Promise<boolean>;
   /** a running guest takes over a frame; switched false means it reloads or is still booting */
   assign(wcId: number, frameId: string): Promise<{ switched: boolean }>;
@@ -164,7 +206,8 @@ export interface StudioApi {
   resetScenario(name: string): Promise<void>;
   data(scenario: string, op: "list" | "clips" | "add" | "remove" | "generate", args?: Record<string, unknown>): Promise<unknown>;
   pathOf(file: File): string;
-  addScenario(name: string): Promise<string>;
+  addScenario(name: string, traits?: Traits): Promise<string>;
+  setTraits(name: string, traits: Traits): Promise<Traits>;
   openLog(name: string): Promise<void>;
   reply(id: number, ok: boolean, value: unknown): Promise<void>;
   onDoc(cb: (doc: Doc) => void): () => void;

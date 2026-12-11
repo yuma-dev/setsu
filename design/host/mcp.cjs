@@ -45,7 +45,10 @@ const VIEW = {
   userId: z.string().optional().describe('profile user id for route "profile"'),
   clip: z.union([z.number(), z.string()]).optional().describe('open the player on this clip: index in newest-first order, or an originalName'),
   run: z.string().optional().describe('JS run in the frame once the view is up, e.g. "__showOnboarding()". Saved with the frame'),
+  states: z.array(z.string()).optional().describe('state ids from list_views, run in order after the view is up (hover, context menu, update available...)'),
 };
+
+const viewOf = ({ route, section, userId, clip, run, states }) => ({ route, ...(section ? { section } : {}), ...(userId ? { userId } : {}), ...(clip !== undefined ? { clip } : {}), ...(run ? { run } : {}), ...(states && states.length ? { states } : {}) });
 
 function build(h) {
   const server = new McpServer(
@@ -100,11 +103,11 @@ function build(h) {
   server.registerTool(
     'navigate_frame',
     { title: 'Navigate frame', description: 'Point a frame at a view. Saved with the frame, so it comes back there after reloads.', inputSchema: { frame: z.string(), ...VIEW } },
-    async ({ frame, route, section, userId, clip, run }) => {
-      const view = { route, ...(section ? { section } : {}), ...(userId ? { userId } : {}), ...(clip !== undefined ? { clip } : {}), ...(run ? { run } : {}) };
+    async ({ frame, ...v }) => {
+      const view = viewOf(v);
       h.updateFrame(frame, { view });
       const g = h.guestForFrame(frame);
-      if (g && g.readyAt) await h.applyView(g, view);
+      if (g && g.readyAt) await h.reapply(g, h.frameById(frame));
       return text(frameSummary(h, h.frameById(frame)));
     },
   );
@@ -123,8 +126,8 @@ function build(h) {
         scenario: z.string().optional().describe('default "live"'),
       },
     },
-    async ({ page, title, route, section, userId, clip, run, width, height, scenario }) => {
-      const view = { route, ...(section ? { section } : {}), ...(userId ? { userId } : {}), ...(clip !== undefined ? { clip } : {}), ...(run ? { run } : {}) };
+    async ({ page, title, width, height, scenario, ...v }) => {
+      const view = viewOf(v);
       const f = h.addFrame({ page, title, view, w: width || 1600, h: height || 900, scenario: scenario || 'live' });
       return text(frameSummary(h, f));
     },
@@ -168,6 +171,66 @@ function build(h) {
     g.wc.reloadIgnoringCache();
     return text(`reloading ${frame}`);
   });
+
+  const STEP = z
+    .object({
+      hover: z.string().optional().describe('css selector to move the mouse over'),
+      click: z.string().optional().describe('css selector to click'),
+      rightClick: z.string().optional().describe('css selector to right click'),
+      index: z.number().optional().describe('which match of the selector, default 0'),
+      mods: z.array(z.enum(['shift', 'control', 'alt', 'meta'])).optional(),
+      key: z.string().optional().describe('a key like F2, Enter, Escape, Delete, ArrowDown'),
+      type: z.string().optional().describe('text typed into the focused element'),
+      send: z.array(z.any()).optional().describe('[channel, ...args] sent to the renderer as if from main'),
+      eval: z.string().optional().describe('js run in the frame, awaited'),
+      wait: z.number().optional().describe('ms'),
+      move: z.literal('away').optional().describe('mouse to the top left corner'),
+    })
+    .describe('one step: exactly one of hover, click, rightClick, key, type, send, eval, wait, move');
+
+  server.registerTool(
+    'interact',
+    {
+      title: 'Interact',
+      description: 'Real mouse and keyboard input in a live frame, in order: hover, click, right click (with modifiers), keys, typing, plus ipc sends and js. Unlike evaluate_in_frame clicks, :hover and the app\'s own handlers behave as with a real mouse. Not saved with the frame; for that put a state on it with navigate_frame.',
+      inputSchema: { frame: z.string(), steps: z.array(STEP) },
+    },
+    async ({ frame, steps }) => {
+      const g = await ensureLive(h, frame);
+      await h.runSteps(g, steps);
+      return text(`ran ${steps.length} step${steps.length === 1 ? '' : 's'} in ${frame}`);
+    },
+  );
+
+  server.registerTool(
+    'list_views',
+    {
+      title: 'List views',
+      description: 'Every screen a frame can show (route, settings section, player, overlays) and the states a frame can be put in on top (interaction like hover or context menu, app events like update available). Pass a view to create_frame or navigate_frame, states as their states list.',
+      inputSchema: {},
+    },
+    async () => text({ views: h.doc.catalog.views, states: h.doc.catalog.states }),
+  );
+
+  server.registerTool(
+    'scenario_traits',
+    {
+      title: 'Scenario traits',
+      description: "Read or set what a scenario starts from: library real/few/empty, account in/out, network online/offline, experiments forced on (ids, empty list for all off). Setting restarts the scenario's backend and reloads its frames. Nothing is written to the real library.",
+      inputSchema: {
+        scenario: z.string().describe('scenario name, created when missing'),
+        library: z.enum(['real', 'few', 'empty']).optional(),
+        account: z.enum(['in', 'out']).optional(),
+        network: z.enum(['online', 'offline']).optional(),
+        experiments: z.array(z.string()).optional(),
+      },
+    },
+    async ({ scenario, ...t }) => {
+      if (!Object.keys(t).length) return text({ scenario, traits: h.doc.traits[scenario] || {}, options: h.doc.catalog.traits, experiments: h.doc.catalog.experiments });
+      h.addScenario(scenario);
+      return text({ scenario, traits: await h.setTraits(scenario, { ...(h.doc.traits[scenario] || {}), ...t }) });
+    },
+  );
 
   server.registerTool(
     'scenario_state',

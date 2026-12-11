@@ -147,6 +147,16 @@ function methodOf(options) {
 }
 
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+// the offline trait: reads fail too, the way they do with the cable out
+let offline = false;
+const passes = (method, host) => (!offline || /^(127\.0\.0\.1|localhost|\[::1\])(:|$)/.test(host || '')) && READ_METHODS.has(method);
+const hostOf = (input) => {
+  try {
+    return new URL(typeof input === 'string' ? input : input && (input.url || input.href)).host;
+  } catch (_) {
+    return '';
+  }
+};
 
 function failedRequest(what) {
   const req = new EventEmitter();
@@ -164,7 +174,8 @@ function wrapRequest(mod, label) {
   mod.request = function (a, b, c) {
     const options = typeof a === 'string' || a instanceof URL ? (typeof b === 'object' && b ? b : {}) : a || {};
     const method = methodOf(options);
-    if (options.socketPath || !READ_METHODS.has(method)) {
+    const host = typeof a === 'string' || a instanceof URL ? hostOf(a) : options.hostname || options.host || '';
+    if (options.socketPath || !passes(method, host)) {
       const what = `${label} ${method} ${typeof a === 'string' ? a : a instanceof URL ? a.href : `${options.hostname || options.host || ''}${options.path || ''}`}`;
       note('net', what);
       return failedRequest(what);
@@ -176,7 +187,7 @@ function wrapRequest(mod, label) {
 function guardFetch(fetchFn, label) {
   return async function (input, init) {
     const method = String((init && init.method) || (input && typeof input === 'object' && input.method) || 'GET').toUpperCase();
-    if (!READ_METHODS.has(method)) {
+    if (!passes(method, hostOf(input))) {
       const url = typeof input === 'string' ? input : input && (input.url || input.href);
       note('net', `${label} ${method} ${url}`);
       throw Object.assign(new TypeError(`blocked by the design studio: ${method} ${url}`), { code: 'ESTUDIOBLOCKED' });
@@ -213,4 +224,4 @@ function install(opts) {
   installNetwork();
 }
 
-module.exports = { install, guardFetch, READ_METHODS, note, blocked: () => blocked.slice() };
+module.exports = { install, guardFetch, READ_METHODS, note, blocked: () => blocked.slice(), setOffline: (on) => (offline = Boolean(on)) };

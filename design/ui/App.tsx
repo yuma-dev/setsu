@@ -13,6 +13,10 @@ import { Composer, ElementBar, FrameMenu, Pin, ZoomBar, type MenuState } from ".
 import { defaultTarget, repoRel, sameTarget } from "./css";
 import type { Comment, CssTarget, Doc, Frame, Journal, Mask, Mode, PickInfo, PickMsg, Token } from "./types";
 import { SIZES } from "./panels/FramePanel";
+import ViewPicker from "./ViewPicker";
+import Variants from "./Variants";
+import AxisBar, { matches, type Filters } from "./AxisBar";
+import { autoTitle, stateLabel, traitWords } from "./catalog";
 
 // a frame goes live by itself once it fills this much of the canvas width
 const FOCUS_SHARE = 0.42;
@@ -112,6 +116,11 @@ export default function App() {
   const [dataScenario, setDataScenario] = useState<string | null>(null);
   const [dataRev, setDataRev] = useState(0);
   const [fileDrag, setFileDrag] = useState(false);
+  // the add frame picker, and the size a new frame gets
+  const [adding, setAdding] = useState(false);
+  const [newSize, setNewSize] = useState(() => store.get("studio.newSize", { w: 1600, h: 900 }));
+  const [variantsOf, setVariantsOf] = useState<Frame | null>(null);
+  const [filtersByPage, setFiltersByPage] = useState<Record<string, Filters>>(() => store.get("studio.filters", {}));
   const updateMask = useCallback((next: Mask) => void window.studio.mask(next).then(setMask), []);
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const undoStack = useRef<Undo[]>([]);
@@ -156,6 +165,11 @@ export default function App() {
 
   const page = doc?.pages.find((p) => p.id === pageId) ?? doc?.pages[0];
   const frames = useMemo(() => (doc ? doc.frames.filter((f) => f.page === page?.id) : []), [doc, page]);
+  const filters = filtersByPage[pageId] ?? {};
+  // frames the filter bar leaves out: dimmed, never woken by focus
+  const dimmed = useMemo(() => new Set(frames.filter((f) => !matches(f, filters)).map((f) => f.id)), [frames, filters]);
+  useEffect(() => store.set("studio.filters", filtersByPage), [filtersByPage]);
+  useEffect(() => store.set("studio.newSize", newSize), [newSize]);
   const framesRef = useRef(frames);
   framesRef.current = frames;
   const cam = cameras[pageId] ?? { x: 80, y: 80, z: 0.3 };
@@ -227,7 +241,7 @@ export default function App() {
       const cx = viewport.w / 2;
       const cy = viewport.h / 2;
       const focus = frames
-        .filter((f) => isVisible(f) && screenRect(f).w >= focusMin)
+        .filter((f) => !dimmed.has(f.id) && isVisible(f) && screenRect(f).w >= focusMin)
         .sort((a, b) => {
           const ra = screenRect(a);
           const rb = screenRect(b);
@@ -237,7 +251,7 @@ export default function App() {
       poolWant(focus, new Set(frames.filter(isVisible).map((f) => f.id)));
     }, 120);
     return () => window.clearTimeout(t);
-  }, [frames, cam, viewport, isVisible, screenRect, draft, poolWant]);
+  }, [frames, cam, viewport, isVisible, screenRect, draft, poolWant, dimmed]);
 
   useEffect(() => window.studio.onSourceChanged(({ at }) => setSourceAt(at)), []);
   // a guest with focus eats the key, the host forwards it
@@ -805,7 +819,8 @@ export default function App() {
         setSelIds(frames.map((f) => f.id));
       } else if (ctrl) {
         return;
-      } else if (k === "v") setTool("select");
+      } else if (k === "a" && !e.shiftKey) setAdding(true);
+      else if (k === "v") setTool("select");
       else if (k === "p") setTool("use");
       else if (k === "i") setTool("inspect");
       else if (k === "c") setTool("comment");
@@ -823,7 +838,9 @@ export default function App() {
         const dy = k === "arrowup" ? -step : k === "arrowdown" ? step : 0;
         void moveFrames(sel.map((f) => ({ id: f.id, from: { x: f.x, y: f.y }, to: { x: f.x + dx, y: f.y + dy } })), "nudge");
       } else if (k === "escape") {
-        if (menu) setMenu(null);
+        if (adding) setAdding(false);
+        else if (variantsOf) setVariantsOf(null);
+        else if (menu) setMenu(null);
         else if (composer) setComposer(null);
         else if (picked) clearPick();
         else setSelIds([]);
@@ -838,7 +855,7 @@ export default function App() {
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
     };
-  }, [fit, frames, sel, primary, picked, composer, menu, tool, viewport, undo, duplicate, remove, moveFrames, wake, zoomAt, actualSize, clearPick, copyTrail]);
+  }, [fit, frames, sel, primary, picked, composer, menu, tool, viewport, undo, duplicate, remove, moveFrames, wake, zoomAt, actualSize, clearPick, copyTrail, adding, variantsOf]);
 
   const frameAct = (f: Frame, a: string, arg?: unknown) => {
     if (a === "wake") wake(f.id);
@@ -850,29 +867,42 @@ export default function App() {
     else if (a === "devtools") void window.studio.devtools(f.id);
     else if (a === "remove") void remove(sel.some((s) => s.id === f.id) ? sel : [f]);
     else if (a === "page") placeOnPage(sel.some((s) => s.id === f.id) ? sel.map((s) => s.id) : [f.id], String(arg));
-    else if (a === "variants") {
-      // one frame per common window size this view does not have yet, in a free row under the page
-      const key = JSON.stringify(f.view) + f.scenario;
-      const have = frames.filter((o) => JSON.stringify(o.view) + o.scenario === key);
-      const sizes = SIZES.filter((s) => s.w < s.h === f.w < f.h && !have.some((o) => o.w === s.w && o.h === s.h)).slice(0, 5);
-      if (!sizes.length) return say(`"${f.title}" already has every common size`);
-      void (async () => {
-        let x = f.x;
-        const y = Math.max(...frames.map((o) => o.y + o.h)) + 160;
-        const made: Frame[] = [];
-        for (const s of sizes) {
-          const { id: _id, capturedAt: _c, ...def } = f;
-          made.push(await window.studio.addFrame({ ...def, title: `${f.title}, ${s.label.toLowerCase()}`, w: s.w, h: s.h, x, y }));
-          x += s.w + 160;
-        }
-        setSelIds(made.map((m) => m.id));
-        pushUndo({ label: "size variants", run: () => Promise.all(made.map((m) => window.studio.removeFrame(m.id))) });
-        say(`${made.length} size variants of "${f.title}"`);
-      })();
-    } else if (a === "size") {
+    else if (a === "variants") setVariantsOf(f);
+    else if (a === "size") {
       const s = arg as { w: number; h: number };
       void moveFrames([{ id: f.id, from: { w: f.w, h: f.h }, to: { w: s.w, h: s.h } }], "resize");
     }
+  };
+
+  // frames from the variants builder go in a block under what the page has
+  const makeVariants = async (defs: Omit<Frame, "id">[]) => {
+    const pageFrames = docRef.current?.frames.filter((f) => f.page === pageId) ?? [];
+    const y0 = pageFrames.length ? Math.max(...pageFrames.map((f) => f.y + f.h)) + 240 : 0;
+    const x0 = pageFrames.length ? Math.min(...pageFrames.map((f) => f.x)) : 0;
+    const made: Frame[] = [];
+    for (const d of defs) made.push(await window.studio.addFrame({ ...d, page: pageId, x: x0 + d.x, y: y0 + d.y }));
+    setVariantsOf(null);
+    setSelIds(made.map((m) => m.id));
+    pushUndo({ label: "variants", run: () => Promise.all(made.map((m) => window.studio.removeFrame(m.id))) });
+    setCam(camFor(made));
+    say(`${made.length} variant${made.length === 1 ? "" : "s"}, captures fill in as free copies get to them`);
+  };
+
+  const addFromPicker = async (view: Frame["view"]) => {
+    if (!doc) return;
+    const def = { page: pageId, view, scenario: primary?.scenario ?? "live", w: newSize.w, h: newSize.h };
+    const f = await window.studio.addFrame({ ...def, title: autoTitle(def, doc.catalog) });
+    setAdding(false);
+    setSelIds([f.id]);
+    pushUndo({ label: "add frame", run: () => window.studio.removeFrame(f.id) });
+    goToFrame(f);
+  };
+
+  const setFilters = (next: Filters) => {
+    setFiltersByPage((all) => ({ ...all, [pageId]: next }));
+    const hit = frames.filter((f) => matches(f, next));
+    if (hit.length && hit.length < frames.length) setCam(camFor(hit));
+    else if (!Object.keys(next).length) setCam(camFor(frames));
   };
 
   const sendComment = async (kind: Comment["kind"], text: string) => {
@@ -996,17 +1026,8 @@ export default function App() {
           )}
         </div>
         <div className="topbar-actions">
-          <button
-            className="icon"
-            title="Add a frame to this page"
-            onClick={() =>
-              void window.studio.addFrame({ page: pageId, title: "New frame", view: { route: "library" } }).then((f) => {
-                setSelIds([f.id]);
-                pushUndo({ label: "add frame", run: () => window.studio.removeFrame(f.id) });
-              })
-            }
-          >
-            <Plus size={14} />
+          <button className={`add-frame${adding ? " on" : ""}`} title="Add a frame to this page (A)" onClick={() => setAdding(!adding)}>
+            <Plus size={14} /> Frame
           </button>
         </div>
       </header>
@@ -1042,8 +1063,18 @@ export default function App() {
         </div>
         <div className="rail-label">Scenarios</div>
         {doc.scenarios.map((s) => (
-          <div key={s} className="rail-scenario">
-            <span className="rail-name">{s}</span>
+          <div key={s} className={`rail-scenario${tab === "data" && (dataScenario ?? primary?.scenario ?? "live") === s ? " on" : ""}`}>
+            <button
+              className="rail-scenario-name"
+              title="Edit what this scenario starts from and its fake clips"
+              onClick={() => {
+                setDataScenario(s);
+                setTab("data");
+              }}
+            >
+              <span className="rail-name">{s}</span>
+              <small>{traitWords(doc.traits[s], doc.catalog).join(", ") || "real"}</small>
+            </button>
             <button className="icon small" title="Backend log" onClick={() => void window.studio.openLog(s)}>
               <FileText size={12} />
             </button>
@@ -1072,6 +1103,8 @@ export default function App() {
                 ready={ready.has(f.id)}
                 stale={Boolean(f.capturedAt && f.capturedAt < sourceAt)}
                 selected={selIds.includes(f.id)}
+                dimmed={dimmed.has(f.id)}
+                tags={[...(f.view.states ?? []).map((id) => stateLabel(id, doc.catalog))]}
                 shield={tool === "select" || spaceDown || wheeling || Boolean(draft) || fileDrag}
                 busy={Boolean(draft?.[f.id])}
                 onLabelDown={(e) => startMove(e, f)}
@@ -1168,6 +1201,25 @@ export default function App() {
         )}
         {page?.later && !frames.length && <div className="page-later">{page.later}</div>}
         {(spaceDown || wheeling) && <div className="pan-shield" />}
+        <AxisBar frames={frames} catalog={doc.catalog} filters={filters} onFilters={setFilters} />
+        {adding && (
+          <ViewPicker
+            catalog={doc.catalog}
+            title={`Add a frame to ${page?.title ?? "this page"}`}
+            onClose={() => setAdding(false)}
+            onPick={(e) => void addFromPicker(e.view)}
+            footer={
+              <div className="chips">
+                {SIZES.map((sz) => (
+                  <button key={sz.label} className={`chip${sz.w === newSize.w && sz.h === newSize.h ? " on" : ""}`} title={`${sz.w} x ${sz.h}`} onClick={() => setNewSize({ w: sz.w, h: sz.h })}>
+                    {sz.label}
+                  </button>
+                ))}
+              </div>
+            }
+          />
+        )}
+        {variantsOf && <Variants frame={variantsOf} frames={frames} catalog={doc.catalog} scenarios={doc.scenarios} traits={doc.traits} onMake={(d) => void makeVariants(d)} onClose={() => setVariantsOf(null)} />}
         {fileDrag && <div className="drop-banner">Drop a video on a frame to add it as a fake clip to its scenario</div>}
         {menu && menuFrame && <FrameMenu menu={menu} frame={menuFrame} pages={doc.pages} live={live.has(menuFrame.id)} onClose={() => setMenu(null)} act={(a, arg) => frameAct(menuFrame, a, arg)} />}
         <ZoomBar zoom={cam.z} onZoom={(f) => zoomAt(f, viewport.w / 2, viewport.h / 2)} onFit={() => fit()} onReset={actualSize} />
@@ -1189,7 +1241,7 @@ export default function App() {
           <button className={tab === "tokens" ? "on" : ""} onClick={() => setTab("tokens")} title="Tokens">
             <Palette size={13} />
           </button>
-          <button className={tab === "data" ? "on" : ""} onClick={() => setTab("data")} title="Fake data for a scenario">
+          <button className={tab === "data" ? "on" : ""} onClick={() => setTab("data")} title="Scenario: what it starts from, fake clips">
             <Database size={13} />
           </button>
           <button className={tab === "journal" ? "on" : ""} onClick={() => setTab("journal")} title="Edit journal and checkpoints">
@@ -1227,6 +1279,13 @@ export default function App() {
                 frame={primary}
                 pages={doc.pages}
                 scenarios={doc.scenarios}
+                traits={doc.traits}
+                catalog={doc.catalog}
+                onVariants={() => setVariantsOf(primary)}
+                onScenario={(name) => {
+                  setDataScenario(name);
+                  setTab("data");
+                }}
                 live={live.has(primary.id)}
                 count={sel.length}
                 onWake={() => wake(primary.id)}
@@ -1280,7 +1339,7 @@ export default function App() {
           {tab === "comments" && <CommentsPanel comments={comments} frames={doc.frames} focusId={focusComment} onGo={goToComment} />}
           {tab === "tokens" && <TokensPanel tokens={tokens} onCommitted={() => refreshPick()} onNote={say} />}
           {tab === "journal" && <JournalPanel journal={journal} onNote={say} />}
-          {tab === "data" && <DataPanel scenario={dataScenario ?? primary?.scenario ?? "live"} scenarios={doc.scenarios} onScenario={setDataScenario} onNote={say} rev={dataRev} />}
+          {tab === "data" && <DataPanel scenario={dataScenario ?? primary?.scenario ?? "live"} scenarios={doc.scenarios} traits={doc.traits} catalog={doc.catalog} onScenario={setDataScenario} onNote={say} rev={dataRev} />}
         </div>
       </aside>
     </div>

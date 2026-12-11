@@ -69,6 +69,11 @@ function isGone(abs) {
   }
 }
 
+// scenario traits (empty library, signed out) hide real files for the life of the backend. unlike a
+// delete nothing is recorded, so turning the trait off brings them back. a write still lands
+let hiddenFn = null;
+const isHidden = (abs) => Boolean(hiddenFn && hiddenFn(abs));
+
 function hasUpper(abs) {
   return uppers.has(key(abs)) && orig.existsSync(upperOf(abs));
 }
@@ -81,7 +86,7 @@ function readTarget(abs) {
   if (r) return r;
   if (hasUpper(abs)) return upperOf(abs);
   // a deleted dir that got new files only shows what the overlay has
-  if (isGone(abs)) return orig.existsSync(upperOf(abs)) ? upperOf(abs) : missingOf(abs);
+  if (isGone(abs) || isHidden(abs)) return orig.existsSync(upperOf(abs)) ? upperOf(abs) : missingOf(abs);
   return abs;
 }
 
@@ -194,7 +199,7 @@ const ops = {
     if (r) return orig.readdirSync(r, opts);
     const up = upperOf(abs);
     const haveUpper = orig.existsSync(up);
-    const haveReal = !isGone(abs) && orig.existsSync(abs);
+    const haveReal = !isGone(abs) && !isHidden(abs) && orig.existsSync(abs);
     if (!haveUpper && !haveReal) return orig.readdirSync(missingOf(abs), opts);
     if (opts && opts.recursive) return orig.readdirSync(haveUpper && !haveReal ? up : abs, opts);
     const byName = new Map();
@@ -202,7 +207,7 @@ const ops = {
     if (haveReal) {
       for (const e of orig.readdirSync(abs, opts)) {
         const child = path.join(abs, nameOf(e));
-        if (!isGone(child) || hasUpper(child)) byName.set(nameOf(e).toLowerCase(), e);
+        if (!(isGone(child) || isHidden(child)) || hasUpper(child)) byName.set(nameOf(e).toLowerCase(), e);
       }
     }
     if (haveUpper) for (const e of orig.readdirSync(up, opts)) byName.set(nameOf(e).toLowerCase(), e);
@@ -427,6 +432,10 @@ function install(opts) {
 module.exports = {
   install,
   alias: (p, src) => alias(path.resolve(p), src),
+  /** @param {(abs: string) => boolean} fn real paths to treat as missing, fakes and overlay files stay */
+  hide: (fn) => {
+    hiddenFn = (abs) => !redirects.has(key(abs)) && fn(abs);
+  },
   resolveRead,
   resolveWrite,
   isScratch: (p) => isScratch(path.resolve(p)),

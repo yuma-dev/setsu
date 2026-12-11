@@ -188,5 +188,47 @@ process.on('uncaughtException', (error) => console.error('studio backend uncaugh
 process.on('unhandledRejection', (error) => console.error('studio backend unhandled:', error));
 process.on('disconnect', () => process.exit(0));
 
+// scenario traits from the host, fixed for this process: a change restarts the backend
+function applyTraits(t) {
+  const hide = [];
+  if (t.signedOut) {
+    // main/cliplib-auth-store.js keeps the token here; without it the app is signed out
+    const auth = path.join(realProfile, 'cliplib-auth.json').toLowerCase();
+    hide.push((k) => k === auth);
+  }
+  if (t.library === 'empty' || t.library === 'few') {
+    let loc = null;
+    try {
+      loc = JSON.parse(cow.orig.readFileSync(path.join(realProfile, 'settings.json'), 'utf8')).clipLocation;
+    } catch (_) {}
+    if (loc) {
+      const { VIDEO_EXTENSIONS } = require(path.join(REPO, 'main', 'library-fs.js'));
+      const dir = path.resolve(loc).toLowerCase();
+      const keep = new Set();
+      if (t.library === 'few') {
+        const vids = [];
+        for (const name of cow.orig.readdirSync(loc)) {
+          if (!VIDEO_EXTENSIONS.has(path.extname(name).toLowerCase())) continue;
+          try {
+            vids.push({ k: path.join(dir, name.toLowerCase()), at: cow.orig.statSync(path.join(loc, name)).mtimeMs });
+          } catch (_) {}
+        }
+        vids.sort((a, b) => b.at - a.at);
+        for (const v of vids.slice(0, Math.max(1, Number(t.few) || 6))) keep.add(v.k);
+      }
+      hide.push((k) => path.dirname(k) === dir && VIDEO_EXTENSIONS.has(path.extname(k)) && !keep.has(k));
+    } else console.warn('studio backend: no clipLocation in the real settings, library trait skipped');
+  }
+  if (hide.length) cow.hide((abs) => hide.some((h) => h(abs.toLowerCase())));
+  if (t.offline) guards.setOffline(true);
+  // main/experiments.js: a set env forces exactly that set, an unknown id forces none
+  if (Array.isArray(t.experiments)) process.env.SETSU_EXPERIMENTS = t.experiments.length ? t.experiments.join(',') : 'none';
+}
+try {
+  applyTraits(JSON.parse(process.env.STUDIO_TRAITS || '{}'));
+} catch (error) {
+  console.error(`studio backend: traits not applied: ${error.message}`);
+}
+
 process.chdir(REPO);
 require(path.join(REPO, 'main.js'));

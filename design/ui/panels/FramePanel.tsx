@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
-import { ArrowLeftRight, Camera, Code2, Copy, Maximize, Moon, RefreshCw, Sun, Trash2 } from "lucide-react";
-import type { Frame, Page, View } from "../types";
+import { ArrowLeftRight, Camera, ChevronRight, Code2, Copy, Grid3x3, Maximize, Moon, RefreshCw, Sun, Trash2 } from "lucide-react";
+import type { Catalog, Frame, Page, Traits, View } from "../types";
+import ViewPicker from "../ViewPicker";
+import { autoTitle, entryFor, statesFor, traitWords, viewLabel } from "../catalog";
 
 export const ROUTES: View["route"][] = ["library", "feed", "playtime", "settings", "profile"];
 
@@ -20,6 +22,8 @@ interface Props {
   frame: Frame;
   pages: Page[];
   scenarios: string[];
+  traits: Record<string, Traits>;
+  catalog: Catalog;
   live: boolean;
   count: number;
   onWake(): void;
@@ -28,17 +32,33 @@ interface Props {
   onRemove(): void;
   onDuplicate(): void;
   onCapture(): void;
+  onVariants(): void;
+  onScenario(name: string): void;
 }
 
-export default function FramePanel({ frame, pages, scenarios, live, count, onWake, onSleep, onFit, onRemove, onDuplicate, onCapture }: Props) {
+export default function FramePanel({ frame, pages, scenarios, traits, catalog, live, count, onWake, onSleep, onFit, onRemove, onDuplicate, onCapture, onVariants, onScenario }: Props) {
   const [title, setTitle] = useState(frame.title);
-  const [newScenario, setNewScenario] = useState("");
+  const [picker, setPicker] = useState<{ x: number; y: number } | null>(null);
   useEffect(() => setTitle(frame.title), [frame.title]);
   const patch = (p: Partial<Frame>) => void window.studio.updateFrame(frame.id, p);
-  const setView = (v: Partial<View>) => {
-    const view = { ...frame.view, ...v };
-    void window.studio.updateFrame(frame.id, { view }).then(() => window.studio.navigate(frame.id));
+
+  // a title that was made from the view follows it; a hand written one stays
+  const titled = (next: Frame) => {
+    const was = [autoTitle(frame, catalog), autoTitle(frame, catalog, true), viewLabel(frame.view, catalog)];
+    return was.includes(frame.title) ? autoTitle(next, catalog) : frame.title;
   };
+  const setView = (v: Partial<View>) => {
+    const view: View = { ...frame.view, ...v };
+    for (const k of Object.keys(view) as (keyof View)[]) if (view[k] === undefined) delete view[k];
+    if (view.states && !view.states.length) delete view.states;
+    void window.studio.updateFrame(frame.id, { view, title: titled({ ...frame, view }) }).then(() => window.studio.navigate(frame.id));
+  };
+
+  const entry = entryFor(frame.view, catalog);
+  const states = statesFor(frame.view, catalog);
+  const on = frame.view.states ?? [];
+  const toggleState = (id: string) => setView({ states: on.includes(id) ? on.filter((x) => x !== id) : [...on, id] });
+  const words = traitWords(traits[frame.scenario], catalog);
 
   return (
     <div className="insp">
@@ -71,7 +91,46 @@ export default function FramePanel({ frame, pages, scenarios, live, count, onWak
       </section>
 
       <section>
-        <h4>Size</h4>
+        <h4>Shows</h4>
+        <button className="view-btn" onClick={(e) => setPicker(picker ? null : { x: (e.currentTarget as HTMLElement).getBoundingClientRect().left - 410, y: (e.currentTarget as HTMLElement).getBoundingClientRect().top })}>
+          <span className="view-btn-group">{entry ? (entry.group !== entry.label ? entry.group : entry.blurb) : frame.view.route}</span>
+          <span className="view-btn-label">{entry?.label ?? viewLabel(frame.view, catalog)}</span>
+          <ChevronRight size={13} />
+        </button>
+        {picker && (
+          <ViewPicker
+            catalog={catalog}
+            title="Show in this frame"
+            current={frame.view}
+            at={picker}
+            onClose={() => setPicker(null)}
+            onPick={(e) => {
+              setPicker(null);
+              // states that still make sense on the new screen stay
+              const keep = on.filter((id) => statesFor(e.view, catalog).some((s) => s.id === id));
+              setView({ route: e.view.route, section: e.view.section, userId: e.view.userId, clip: e.view.clip, run: e.view.run, states: keep });
+            }}
+          />
+        )}
+        {(["Interaction", "App"] as const).map((g) => {
+          const list = states.filter((s) => s.group === g);
+          if (!list.length) return null;
+          return (
+            <div key={g} className="chips labelled">
+              <span className="chips-label">{g === "App" ? "App events" : "Interaction"}</span>
+              {list.map((s) => (
+                <button key={s.id} className={`chip${on.includes(s.id) ? " on" : ""}`} onClick={() => toggleState(s.id)}>
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          );
+        })}
+        <p className="hint">States run after the view is up, in the order picked, with real mouse and keys. Hover states hold until the pointer moves over the frame.</p>
+      </section>
+
+      <section>
+        <h4>Window size</h4>
         <div className="row2">
           <label>
             W
@@ -96,80 +155,76 @@ export default function FramePanel({ frame, pages, scenarios, live, count, onWak
       </section>
 
       <section>
-        <h4>View</h4>
-        <label>
-          Route
-          <select value={frame.view.route} onChange={(e) => setView({ route: e.target.value as View["route"] })}>
-            {ROUTES.map((r) => (
-              <option key={r}>{r}</option>
-            ))}
-          </select>
-        </label>
-        {frame.view.route === "settings" && (
-          <label>
-            Section
-            <input key={frame.view.section} defaultValue={frame.view.section ?? ""} onBlur={(e) => setView({ section: e.target.value || undefined })} />
-          </label>
-        )}
-        {frame.view.route === "profile" && (
-          <label>
-            User id
-            <input key={frame.view.userId} defaultValue={frame.view.userId ?? ""} onBlur={(e) => setView({ userId: e.target.value || undefined })} />
-          </label>
-        )}
-        <label>
-          Player clip
-          <input
-            key={String(frame.view.clip)}
-            placeholder="none, or 0 for the newest"
-            defaultValue={frame.view.clip === undefined ? "" : String(frame.view.clip)}
-            onBlur={(e) => {
-              const v = e.target.value.trim();
-              setView({ clip: v === "" ? undefined : /^\d+$/.test(v) ? Number(v) : v });
-            }}
-          />
-        </label>
-        <label>
-          Run
-          <input key={frame.view.run} className="mono" placeholder="js after load, e.g. __showOnboarding()" defaultValue={frame.view.run ?? ""} onBlur={(e) => setView({ run: e.target.value.trim() || undefined })} />
-        </label>
+        <h4>Scenario</h4>
+        <div className="chips">
+          {scenarios.map((sc) => (
+            <button key={sc} className={`chip${sc === frame.scenario ? " on" : ""}`} onClick={() => sc !== frame.scenario && patch({ scenario: sc })}>
+              {sc}
+            </button>
+          ))}
+        </div>
+        <button className="link" onClick={() => onScenario(frame.scenario)}>
+          {words.length ? words.join(", ") : "real library, signed in, online"}, edit {frame.scenario}
+        </button>
       </section>
 
       <section>
-        <h4>Page and scenario</h4>
-        <label>
-          Page
-          <select value={frame.page} onChange={(e) => patch({ page: e.target.value })}>
-            {pages.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.title}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Scenario
-          <select value={frame.scenario} onChange={(e) => patch({ scenario: e.target.value })}>
-            {scenarios.map((s) => (
-              <option key={s}>{s}</option>
-            ))}
-          </select>
-        </label>
-        <div className="row-add">
-          <input placeholder="new scenario" value={newScenario} onChange={(e) => setNewScenario(e.target.value)} />
-          <button
-            onClick={() => {
-              if (!newScenario.trim()) return;
-              void window.studio.addScenario(newScenario).then((name) => {
-                setNewScenario("");
-                patch({ scenario: name });
-              });
-            }}
-          >
-            Add
-          </button>
-        </div>
-        <p className="hint">Frames in one scenario share their fake changes. A new scenario starts from the real library.</p>
+        <button className="wide" onClick={onVariants}>
+          <Grid3x3 size={13} /> Make variants
+          <span className="hint">sizes x states x scenarios</span>
+        </button>
+      </section>
+
+      <section>
+        <details className="advanced">
+          <summary>Advanced</summary>
+          <label>
+            Route
+            <select value={frame.view.route} onChange={(e) => setView({ route: e.target.value as View["route"] })}>
+              {ROUTES.map((r) => (
+                <option key={r}>{r}</option>
+              ))}
+            </select>
+          </label>
+          {frame.view.route === "settings" && (
+            <label>
+              Section
+              <input key={frame.view.section} defaultValue={frame.view.section ?? ""} onBlur={(e) => setView({ section: e.target.value || undefined })} />
+            </label>
+          )}
+          {frame.view.route === "profile" && (
+            <label>
+              User id
+              <input key={frame.view.userId} defaultValue={frame.view.userId ?? ""} onBlur={(e) => setView({ userId: e.target.value || undefined })} />
+            </label>
+          )}
+          <label>
+            Player clip
+            <input
+              key={String(frame.view.clip)}
+              placeholder="0 newest, -1 oldest, or a file name"
+              defaultValue={frame.view.clip === undefined ? "" : String(frame.view.clip)}
+              onBlur={(e) => {
+                const v = e.target.value.trim();
+                setView({ clip: v === "" ? undefined : /^-?\d+$/.test(v) ? Number(v) : v });
+              }}
+            />
+          </label>
+          <label>
+            Run
+            <input key={frame.view.run} className="mono" placeholder="js after load, e.g. __showOnboarding()" defaultValue={frame.view.run ?? ""} onBlur={(e) => setView({ run: e.target.value.trim() || undefined })} />
+          </label>
+          <label>
+            Page
+            <select value={frame.page} onChange={(e) => patch({ page: e.target.value })}>
+              {pages.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.title}
+                </option>
+              ))}
+            </select>
+          </label>
+        </details>
       </section>
 
       <section className="actions">

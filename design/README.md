@@ -29,9 +29,14 @@ The library stays read only. The source does not: the Inspect tool writes css an
 - C, Comment: click anything to pin a comment, or switch the box to Ask agent. A prompt is copied with the element's file:line, rule and a crop, and stays open for agents over mcp
 - ctrl shift C copies the picked element as file:line pointers
 - right click a frame for sizes, size variants (one frame per common window size it does not have yet, in a row under the page), pages, capture and devtools. The label drags in every tool
+- + Frame (A) in the top bar opens a search of every screen the studio knows (library, player, feed, playtime, overlays, each settings section) and adds one at the size picked under the list
 - Mask in the top bar blurs avatars and anything marked with the eye on a picked element, in frames and captures. The list is under Design with nothing picked, it lives in `local/mask.json`
 
-The data tab (database icon) adds fake clips to a scenario: pick a real clip as source and give it a name, date and favorite, generate a batch (fresh session, busy month, name overflow), or drop a video on a frame. A fake clip is an alias to the real video with its own sidecars, it keeps the source's game and tags, and goes away with a reset.
+A selected frame's panel says what it shows: the screen (Shows opens the same search), states on top of it, window size and scenario. Route, section, clip and run are under Advanced. States are things the app is doing on that screen: hovering a clip, one or three selected, the context menu, renaming, a player card, searching, no results, and app events like an update, an analysis or an export at 42%. They run after the view is up with real mouse and keyboard input (`STATES` in `host/catalog.cjs`), so a capture shows a real open menu. A zoom or capture doesn't close them, the guest hushes the resize and scroll a zoom causes. Make variants builds the sizes x states x scenarios grid of a frame under the page, skipping ones already there. The filter bar over the canvas narrows a page by screen, size, state or scenario once the page has more than one of those, the rest dims.
+
+A scenario starts from a few switches in the data tab, Starts from: the real library, the six newest clips or none (real clips are hidden in the overlay, fakes stay), signed in or out (the auth file is hidden), online or offline (outside requests fail in main.js and in the frames), and experiments as in the app or forced on (`SETSU_EXPERIMENTS`). A change restarts that scenario's main.js. New scenario has presets for each.
+
+The data tab (database icon) also adds fake clips to a scenario: pick a real clip as source and give it a name, date and favorite, generate a batch (fresh session, busy month, name overflow), or drop a video on a frame. A fake clip is an alias to the real video with its own sidecars, it keeps the source's game and tags, and goes away with a reset.
 
 Space pans in every tool, also while a frame has focus (outside Use the app doesn't get the key). A wheel gesture that starts on the canvas stays with the canvas until it pauses, frames passing under the pointer don't take it.
 
@@ -45,14 +50,15 @@ A copy leaving a frame presses outside once, so popovers close, and keeps that f
 run.mjs               picks ports, starts both vites and the host
 host/main.cjs         window, guests, scenarios, file:// per scenario, captures, ipc for the ui
 host/backend.cjs      one hidden process per scenario running main.js
-host/catalog.cjs      pages, their frames, auto layout
+host/catalog.cjs      pages, their frames, auto layout, the screens, states and scenario traits
 host/source.cjs       css and jsx text writeback, journal, checkpoints
 host/comments.cjs     comments and agent requests
 host/watch.cjs        app source watcher
 host/mcp.cjs          mcp server
 backend/              cow-fs, guards, electron shim, fake clips, all loaded before main.js
 guest/picker.js       injected into every frame: hover and select boxes, inspector info, resize handles
-ui/                   the studio itself (App.tsx), pool.ts and GuestView.tsx for the running copies, panels/
+ui/                   the studio itself (App.tsx), pool.ts and GuestView.tsx for the running copies, panels/,
+                      ViewPicker, Variants and AxisBar for picking screens, making variants and filtering
 check-untouched.mjs   hashes of the real profile and library
 ```
 
@@ -70,7 +76,9 @@ Most of it is automatic (`host/watch.cjs`):
 
 What needs a hand when the app changes:
 
-- a new route or view: add it to the `cliplib-navigate` handler and `START_ROUTES` in `src/renderer/App.tsx`, then a frame in `host/catalog.cjs` (`view.route`). An overlay or modal can use `view.run` instead, a line of js run after load, like the onboarding frames
+- a new route or view: add it to the `cliplib-navigate` handler and `START_ROUTES` in `src/renderer/App.tsx`, then an entry in `views()` in `host/catalog.cjs` so the screen search has it, and a frame there if a page should start with one. An overlay or modal can use `view.run` instead, a line of js run after load, like the onboarding frames
+- a state worth seeing (a new menu, toast, dialog): a line in `STATES` in `host/catalog.cjs`, steps of hover, click, rightClick, key, type, send (an ipc message as if from main), eval and wait
+- a new experiment in `main/experiments.js` shows up in the scenario switches by itself
 - main.js spawning a new tool: if it only reads, add it to the allowlist in `backend/guards.cjs`, otherwise it gets a fake child that exits 0
 - a new electron api in main.js: add it to `backend/electron-shim.cjs` when the lenient default (a no-op) is wrong
 - a new localStorage key the first paint depends on: nothing, partitions copy the real Local Storage on every launch
@@ -86,10 +94,11 @@ The studio runs an MCP server on `http://127.0.0.1:47830/mcp`:
 claude mcp add --transport http setsu-studio http://127.0.0.1:47830/mcp
 ```
 
-- frames: list_pages, list_frames, capture_frame, capture_studio, evaluate_in_frame, navigate_frame, create_frame, update_frame, remove_frame, reload_frame
+- frames: list_pages, list_frames, capture_frame, capture_studio, evaluate_in_frame, navigate_frame (with states), create_frame, update_frame, remove_frame, reload_frame
+- list_views: every screen and state by id. interact: real hover, clicks, keys and typing in a live frame, not saved with it
 - what the user points at: get_selection (the picked element with source, rules and a crop), list_requests, get_request, reply_request, resolve_request
 - writes: set_css, list_tokens, journal, undo_edit. They land in the same journal as edits made by hand
-- scenarios: scenario_state, reset_scenario, fake_clips (list, clips, add, generate, remove). evaluate_in_studio runs js in the studio window itself
+- scenarios: scenario_state, scenario_traits (what it starts from), reset_scenario, fake_clips (list, clips, add, generate, remove). evaluate_in_studio runs js in the studio window itself
 - studio_metrics: memory and cpu per running copy (with its frame), per backend and for the studio window
 
 `local/` holds overlays, captures, comments, the journal and logs, with real clip names in them, and is gitignored.

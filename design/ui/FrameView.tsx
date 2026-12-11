@@ -18,6 +18,10 @@ interface Props {
   full: boolean;
   stale: boolean;
   selected: boolean;
+  /** left out by the filter bar */
+  dimmed: boolean;
+  /** short words for the label: the states it runs */
+  tags: string[];
   /** a cover over the guest so the canvas gets the pointer instead of the app */
   shield: boolean;
   /** a frame being dragged or resized */
@@ -30,18 +34,24 @@ interface Props {
 
 // a frame sits in screen space at its on-screen size and shows its capture. the live app on top of
 // it, when there is one, comes from the guest pool (pool.ts, GuestView.tsx)
-function FrameView({ frame, rect, live, ready, full, stale, selected, shield, busy, onLabelDown, onShieldDown, onContextMenu, onWake }: Props) {
+function FrameView({ frame, rect, live, ready, full, stale, selected, dimmed, tags, shield, busy, onLabelDown, onShieldDown, onContextMenu, onWake }: Props) {
   const capture = frame.capturedAt ? `studio://capture/${encodeURIComponent(frame.id)}.png?v=${frame.capturedAt}` : null;
   const state = live ? (ready ? "live" : "booting") : capture ? (stale ? "stale" : "snapshot") : "asleep";
   const route = frame.view.route === "settings" && frame.view.section ? `settings/${frame.view.section}` : frame.view.route;
   const small = rect.w < 220;
 
   return (
-    <div className={`frame${selected ? " is-selected" : ""}${busy ? " is-busy" : ""} is-${state}`} style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h }} data-frame={frame.id} onContextMenu={onContextMenu}>
+    <div className={`frame${selected ? " is-selected" : ""}${busy ? " is-busy" : ""}${dimmed ? " is-dimmed" : ""} is-${state}`} style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h }} data-frame={frame.id} onContextMenu={onContextMenu}>
       <div className="frame-label" onPointerDown={onLabelDown} onDoubleClick={onWake} title={`${frame.title}, ${route}, ${frame.w} x ${frame.h}. drag to move, double click to wake`}>
         <span className={`frame-dot is-${state}`} />
         <span className="frame-title">{frame.title}</span>
         {!small && frame.scenario !== "live" && <span className="frame-scenario">{frame.scenario}</span>}
+        {!small &&
+          tags.map((t) => (
+            <span key={t} className="frame-tag">
+              {t}
+            </span>
+          ))}
         {!small && (
           <span className="frame-size">
             {frame.w} x {frame.h}

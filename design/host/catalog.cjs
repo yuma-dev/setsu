@@ -25,9 +25,71 @@ const RECAP = "for (let i = 0; i < 100 && !document.querySelector('.rail-recap')
 
 function settingsSections() {
   const src = fs.readFileSync(path.join(REPO, 'src', 'renderer', 'settings', 'nav.ts'), 'utf8');
+  // NAV_GROUPS: a group's label sits right before its items
+  const groups = [...src.matchAll(/label:\s*"([^"]+)",\s*items:/g)].map((m) => ({ at: m.index, label: m[1] }));
   const out = [];
-  for (const m of src.matchAll(/\{\s*id:\s*"([a-z-]+)",\s*label:\s*"([^"]+)"/g)) out.push({ id: m[1], label: m[2] });
+  for (const m of src.matchAll(/\{\s*id:\s*"([a-z-]+)",\s*label:\s*"([^"]+)"(?:[^}]*?blurb:\s*"([^"]*)")?/g)) {
+    const group = groups.filter((g) => g.at < m.index).pop();
+    out.push({ id: m[1], label: m[2], blurb: m[3] || '', group: group ? group.label : 'Developer' });
+  }
   return out;
+}
+
+// every screen a frame can show, for the view picker. a frame's view matches an entry when route,
+// section, clip and run are the same
+function views() {
+  const out = [
+    { id: 'library', group: 'Library', label: 'Library', blurb: 'The clip grid', view: { route: 'library' } },
+    { id: 'player', group: 'Library', label: 'Player, newest clip', blurb: 'The player open on the newest clip', view: { route: 'library', clip: 0 } },
+    { id: 'player-oldest', group: 'Library', label: 'Player, oldest clip', blurb: 'An old clip, older sidecars', view: { route: 'library', clip: -1 } },
+    { id: 'feed', group: 'Social', label: 'Feed', blurb: 'Clips from people you follow', view: { route: 'feed' } },
+    { id: 'playtime', group: 'Playtime', label: 'Playtime', blurb: 'Hours per game and who you played with', view: { route: 'playtime' } },
+    { id: 'recap', group: 'Overlays', label: 'Year recap', blurb: 'Opened from the rail pill', view: { route: 'library', run: RECAP } },
+    { id: 'onboarding-wizard', group: 'Overlays', label: 'First run wizard', blurb: 'OnboardingGate', view: { route: 'library', run: '__showOnboarding()' } },
+    { id: 'onboarding-rebrand', group: 'Overlays', label: 'Rebrand intro', blurb: 'RebrandGate', view: { route: 'library', run: '__showRebrand()' } },
+    { id: 'onboarding-analysis', group: 'Overlays', label: 'Analysis intro', blurb: 'AnalysisIntro', view: { route: 'library', run: '__showAnalysisIntro()' } },
+  ];
+  for (const sct of settingsSections()) out.push({ id: `settings-${sct.id}`, group: `Settings, ${sct.group}`, label: sct.label, blurb: sct.blurb, view: { route: 'settings', section: sct.id } });
+  return out;
+}
+
+// states a frame can be put in once its view is up, combined freely. input steps are real input
+// events (sendInputEvent), so :hover and the app's own handlers act as with a mouse. a plain click on
+// a card opens the player, selection is ctrl and shift click like in the app
+const CARD = '.clip-item';
+const STATES = [
+  { id: 'hover-clip', group: 'Interaction', label: 'Hovering a clip', routes: ['library'], steps: [{ hover: `${CARD} .clip-item-media-container` }, { wait: 500 }] },
+  { id: 'clip-selected', group: 'Interaction', label: 'A clip selected', routes: ['library'], steps: [{ click: CARD, mods: ['control'] }, { move: 'away' }] },
+  { id: 'clips-selected', group: 'Interaction', label: 'Three clips selected', routes: ['library'], steps: [{ click: CARD, mods: ['control'] }, { click: CARD, index: 2, mods: ['shift'] }, { move: 'away' }] },
+  { id: 'context-menu', group: 'Interaction', label: 'Context menu', routes: ['library'], steps: [{ rightClick: CARD }, { wait: 250 }] },
+  { id: 'renaming', group: 'Interaction', label: 'Renaming a clip', routes: ['library'], steps: [{ click: CARD, mods: ['control'] }, { key: 'F2' }, { wait: 200 }] },
+  { id: 'user-card', group: 'Interaction', label: 'Player card on hover', routes: ['library'], steps: [{ hover: `${CARD} .clip-participants .user-popover-anchor` }, { wait: 700 }] },
+  { id: 'searching', group: 'Interaction', label: 'Searching', routes: ['library'], steps: [{ click: 'input.r-search-input' }, { type: 'league' }, { wait: 500 }] },
+  { id: 'no-results', group: 'Interaction', label: 'Search, no results', routes: ['library'], steps: [{ click: 'input.r-search-input' }, { type: 'zqxvj' }, { wait: 500 }] },
+  { id: 'update-available', group: 'App', label: 'Update available', steps: [{ send: ['show-update-notification', { latestVersion: '99.0.0', changelog: '' }] }] },
+  { id: 'update-downloading', group: 'App', label: 'Update downloading', steps: [{ send: ['show-update-notification', { latestVersion: '99.0.0', changelog: '' }] }, { send: ['download-progress', 46] }] },
+  { id: 'update-error', group: 'App', label: 'Update failed', steps: [{ send: ['show-update-notification', { latestVersion: '99.0.0', changelog: '' }] }, { send: ['update-download-error', { message: 'network error', manualUpdateUrl: 'https://github.com' }] }] },
+  { id: 'analysis-running', group: 'App', label: 'Analysis running', steps: [{ send: ['analysis-progress', { running: true, paused: false, pending: 140, total: 320, done: 180, etaSeconds: 95 }] }] },
+  // vite serves the source, so a dynamic import gets the module instance the app already runs
+  { id: 'export-running', group: 'App', label: 'Export at 42%', steps: [{ eval: "const m = await import('/player/exportToast.ts'); m.showExportProgress(42, 100, false);" }] },
+];
+
+// what a scenario starts from. a change restarts its backend
+const TRAITS = {
+  library: { label: 'Library', options: [{ id: 'real', label: 'Real' }, { id: 'few', label: 'Six newest' }, { id: 'empty', label: 'Empty' }] },
+  account: { label: 'Account', options: [{ id: 'in', label: 'Signed in' }, { id: 'out', label: 'Signed out' }] },
+  network: { label: 'Network', options: [{ id: 'online', label: 'Online' }, { id: 'offline', label: 'Offline' }] },
+};
+
+// main/experiments.js has no electron in it, plain node can read the registry
+function experiments() {
+  try {
+    const mod = require(path.join(REPO, 'main', 'experiments.js'));
+    const list = mod.REGISTRY || (typeof mod.list === 'function' ? mod.list() : []);
+    return list.map((e) => ({ id: e.id, title: e.title, stage: e.stage }));
+  } catch (_) {
+    return [];
+  }
 }
 
 const W = 1600;
@@ -97,4 +159,4 @@ function layout(frames) {
   return frames;
 }
 
-module.exports = { PAGES, defaultFrames, layout, settingsSections };
+module.exports = { PAGES, defaultFrames, layout, settingsSections, views, STATES, TRAITS, experiments };

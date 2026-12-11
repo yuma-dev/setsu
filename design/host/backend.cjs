@@ -9,9 +9,10 @@ const { EventEmitter } = require('events');
 const ENTRY = path.resolve(__dirname, '..', 'backend', 'entry.cjs');
 
 class Backend extends EventEmitter {
-  constructor({ name, dir, realProfile, logDir }) {
+  constructor({ name, dir, realProfile, logDir, traits }) {
     super();
     this.name = name;
+    this.traits = traits || {};
     this.dir = dir;
     this.realProfile = realProfile;
     this.logDir = logDir;
@@ -41,6 +42,7 @@ class Backend extends EventEmitter {
       // the worker thread and setsu-media read files outside the overlay, in-process reads see it
       CLIPLIB_LIBRARY_WORKER: '0',
       CLIPLIB_MEDIA_HELPER: '0',
+      STUDIO_TRAITS: JSON.stringify(this.traits),
     };
     delete env.ELECTRON_RUN_AS_NODE;
     delete env.CLIPLIB_PROFILE_DIR;
