@@ -17,6 +17,7 @@ const PAGES = [
   { id: 'onboarding', title: 'Onboarding' },
   { id: 'mockups', title: 'Mockups', later: 'list mockup folders in design/local/sources.json, see the readme' },
   { id: 'promos', title: 'Promos', later: 'list render folders in design/local/sources.json, see the readme' },
+  { id: 'brand', title: 'Brand', later: 'list logo, presence art and badge folders in design/local/sources.json' },
   { id: 'release-notes', title: 'Release notes', later: 'add the setsu-messages clone to design/local/sources.json with notes: true' },
 ];
 

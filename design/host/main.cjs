@@ -991,12 +991,19 @@ const FILE_SETTLE_MS = 1500;
 const FILE_PARALLEL = 3;
 let fileRunning = 0;
 const fileWaiting = [];
+const STILL_MAX = 1600;
 function captureFile(f) {
   const run = async () => {
     const abs = files.resolve(sources, f.file.url);
     if (!abs) throw new Error(`${f.file.url} is outside the folders in local/sources.json`);
-    if (f.file.kind === 'image') return nativeImage.createFromPath(abs).toPNG();
-    const w = new BrowserWindow({ show: false, width: f.w, height: f.h, useContentSize: true, webPreferences: { offscreen: true, backgroundThrottling: false } });
+    // stills stand in for the file on the canvas, so a 3492 px master or a 10 MB animated webp is
+    // only decoded once the frame is clicked. nativeImage does png and jpeg, the rest goes through a page
+    if (f.file.kind === 'image' && /\.(png|jpe?g)$/i.test(abs)) {
+      const img = nativeImage.createFromPath(abs);
+      return (img.getSize().width > STILL_MAX ? img.resize({ width: STILL_MAX, quality: 'good' }) : img).toPNG();
+    }
+    const k = f.file.kind === 'html' ? 1 : Math.min(1, STILL_MAX / f.w);
+    const w = new BrowserWindow({ show: false, width: Math.round(f.w * k), height: Math.round(f.h * k), useContentSize: true, webPreferences: { offscreen: true, backgroundThrottling: false } });
     try {
       w.webContents.setAudioMuted(true);
       w.webContents.setFrameRate(30);
@@ -1004,6 +1011,10 @@ function captureFile(f) {
         const page = `<body style="margin:0;background:#000"><video id=v src="${f.file.url}" muted preload=auto style="width:100vw;height:100vh;object-fit:contain"></video></body>`;
         await w.loadURL(`data:text/html,${encodeURIComponent(page)}`);
         await w.webContents.executeJavaScript(`new Promise((r) => { const v = document.getElementById('v'); const go = () => { v.currentTime = Math.min(0.5, (v.duration || 1) / 2); v.addEventListener('seeked', () => requestAnimationFrame(() => requestAnimationFrame(r)), { once: true }); }; if (v.readyState >= 1) go(); else v.addEventListener('loadedmetadata', go, { once: true }); setTimeout(r, 5000); })`);
+      } else if (f.file.kind === 'image') {
+        const page = `<body style="margin:0;background:transparent"><img id=i src="${f.file.url}" style="width:100vw;height:100vh;object-fit:contain"></body>`;
+        await w.loadURL(`data:text/html,${encodeURIComponent(page)}`);
+        await w.webContents.executeJavaScript(`document.getElementById('i').decode().catch(() => {}).then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))`);
       } else {
         await w.loadURL(f.file.url);
         await new Promise((r) => setTimeout(r, FILE_SETTLE_MS));

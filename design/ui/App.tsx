@@ -286,7 +286,7 @@ export default function App() {
   const fileStale = useMemo(
     () =>
       (doc?.frames ?? [])
-        .filter((f) => f.file && f.file.kind !== "image" && (!f.capturedAt || f.capturedAt < (f.changedAt ?? 0)))
+        .filter((f) => f.file && (!f.capturedAt || f.capturedAt < (f.changedAt ?? 0)))
         .sort((a, b) => Number(a.page !== pageId) - Number(b.page !== pageId))
         .map((f) => f.id),
     [doc, pageId],

@@ -40,7 +40,9 @@ interface Props {
 // it, when there is one, comes from the guest pool (pool.ts, GuestView.tsx)
 function FrameView({ frame, rect, live, still, ready, full, stale, selected, dimmed, tags, shield, busy, onLabelDown, onShieldDown, onContextMenu, onWake, sound }: Props) {
   const file = frame.file;
-  const capture = file?.kind === "image" ? file.url : still ?? (frame.capturedAt ? `studio://capture/${encodeURIComponent(frame.id)}.png?v=${frame.capturedAt}` : null);
+  // an image is its own file only while active, a gif or webp then plays
+  const shot = still ?? (frame.capturedAt ? `studio://capture/${encodeURIComponent(frame.id)}.png?v=${frame.capturedAt}` : null);
+  const capture = file?.kind === "image" && live ? file.url : shot;
   const state = live ? (ready ? "live" : "booting") : capture ? (stale ? "stale" : "snapshot") : "asleep";
   const route = file ? file.path : frame.view.route === "settings" && frame.view.section ? `settings/${frame.view.section}` : frame.view.route;
   const small = rect.w < 220;
