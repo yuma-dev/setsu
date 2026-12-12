@@ -1109,7 +1109,7 @@ export default function App() {
   const drafted = draft ? Object.entries(draft)[0] : null;
 
   return (
-    <div className={`studio tool-${tool}`}>
+    <div className={`studio tool-${tool}${motionFrame ? " is-motion" : ""}`}>
       <header className="topbar">
         <div className="brand">
           <span className="brand-mark" />
@@ -1362,10 +1362,7 @@ export default function App() {
             sound={sound}
             onClose={() => setMotionId(null)}
             onNote={say}
-            onAsk={(c) => {
-              setAgentContext(c);
-              setTab("agent");
-            }}
+            agent={(c, clear) => <AgentPanel frame={motionFrame} context={c} onClearContext={clear} threadId={agentThread} onThread={setAgentThread} onNote={say} />}
           />
         )}
       </main>

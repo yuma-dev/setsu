@@ -78,7 +78,7 @@ function makeAgent({ t3, repo, capturesDir, frameById, comments }) {
     const f = !c && frameId ? frameById(frameId) : null;
     if (f) parts.push('', ...frameLines(f));
     if (extra) parts.push('', String(extra));
-    if (f && f.file) parts.push(`The file is ${f.file.path} in the folder the studio lists as ${f.file.source}. Keep the animation on a paused gsap timeline (window.__timelines, or gsap calls the page runs) so the studio's motion editor can play it and move its tweens.`);
+    if (f && f.file) parts.push(`The file is ${f.file.path} in the folder the studio lists as ${f.file.source}. Keep the animation on a paused gsap timeline (window.__timelines, or gsap calls the page runs) so the studio's motion editor can play it and move its tweens. Write it the way ${path.join(__dirname, '..', 'motion-authoring.md').replace(/\\/g, '/')} describes, so it stays easy to edit by hand.`);
     const dirs = skills ? skillDirs() : [];
     if (dirs.length) parts.push('', `Use the hyperframes skills for this: read ${path.join(SKILLS_DIR, dirs.includes('hyperframes') ? 'hyperframes' : dirs[0], 'SKILL.md').replace(/\\/g, '/')} first, the others next to it (${dirs.filter((d) => d !== 'hyperframes').join(', ')}) when the task needs them.`);
     const still = path.join(capturesDir, `${(c ? c.frameId : frameId) || ''}.png`);

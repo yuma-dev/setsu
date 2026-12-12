@@ -135,10 +135,13 @@ function title(rel) {
   return parts.slice(-2).join(', ');
 }
 
-// one frame per matching file, in include order then by name
+// one frame per matching file, in include order then by name. a folder with one html page and
+// videos is a composition and its renders, the videos ride along on the page's frame and show in
+// the motion editor next to it
 function framesFor(sources) {
   const frames = [];
   for (const s of sources) {
+    const own = [];
     const seen = new Set();
     const skip = (s.exclude || []).map(toRe);
     for (const glob of s.include || ['*.html']) {
@@ -151,7 +154,7 @@ function framesFor(sources) {
         let [w, h] = s.size || [1600, 900];
         if (kind === 'image') [w, h] = imageSize(abs) || [w, h];
         else if (kind === 'video' && !/\.webm$/i.test(rel)) [w, h] = videoSize(abs) || [w, h];
-        frames.push({
+        own.push({
           id: `file-${s.id}-${slug(rel)}`,
           page: s.page,
           title: [s.label, ...(title(rel) || (kind === 'html' ? 'page' : '')).split(', ').filter((p) => p.toLowerCase() !== String(s.label).toLowerCase())].filter(Boolean).join(', ') || rel,
@@ -163,8 +166,81 @@ function framesFor(sources) {
         });
       }
     }
+    const pages = own.filter((f) => f.file.kind === 'html');
+    if (pages.length === 1 && own.some((f) => f.file.kind === 'video')) {
+      pages[0].file.renders = own.filter((f) => f.file.kind === 'video').map((f) => ({ path: f.file.path, url: f.file.url, title: title(f.file.path) || f.file.path }));
+      frames.push(...own.filter((f) => f.file.kind !== 'video'));
+    } else frames.push(...own);
   }
   return frames;
+}
+
+// sound files a composition can use: its own folder first, then sound folders next to it (audio,
+// sfx, sounds, music in the folder above, or a source's "sounds": [dirs]). a pick from outside gets
+// copied into the composition's assets, the render only reaches its own folder
+const SOUND = /\.(mp3|wav|ogg|m4a|aac|flac|opus)$/i;
+const LIBRARY_DIRS = new Set(['audio', 'sfx', 'sounds', 'music']);
+const listed = new Set();
+function soundsIn(dir, max) {
+  const out = [];
+  const walk = (d, depth) => {
+    if (depth > 5 || out.length >= max) return;
+    let list = [];
+    try {
+      list = fs.readdirSync(d, { withFileTypes: true });
+    } catch (_) {
+      return;
+    }
+    for (const e of list) {
+      if (SKIP.has(e.name) || e.name.startsWith('.')) continue;
+      const abs = path.join(d, e.name);
+      if (e.isDirectory()) walk(abs, depth + 1);
+      else if (SOUND.test(e.name) && out.length < max) out.push(abs);
+    }
+  };
+  walk(dir, 0);
+  return out;
+}
+function sounds(sources, url) {
+  const u = new URL(url);
+  const s = sources.find((x) => x.id === u.host);
+  if (!s) return [];
+  const root = path.resolve(s.dir);
+  const up = path.dirname(root);
+  const libs = (s.sounds || []).map((d) => path.resolve(root, d));
+  try {
+    for (const e of fs.readdirSync(up, { withFileTypes: true })) if (e.isDirectory() && LIBRARY_DIRS.has(e.name.toLowerCase())) libs.push(path.join(up, e.name));
+  } catch (_) {}
+  const out = [];
+  for (const abs of soundsIn(root, 800)) out.push({ abs, path: path.relative(root, abs).split(path.sep).join('/'), library: false });
+  for (const lib of libs) for (const abs of soundsIn(lib, 800)) out.push({ abs, path: `${path.basename(lib)}/${path.relative(lib, abs).split(path.sep).join('/')}`, library: true });
+  for (const x of out) {
+    listed.add(x.abs);
+    x.url = `studio://sound/${encodeURIComponent(x.abs)}`;
+    x.size = fs.statSync(x.abs).size;
+  }
+  return out;
+}
+const soundFile = (abs) => (listed.has(abs) ? abs : null);
+
+// the src a page uses for a listed sound, copied into its assets/sfx or assets/music when it lives
+// outside the composition folder
+function useSound(sources, pageUrl, abs) {
+  if (!listed.has(abs)) throw new Error('that sound is not in the list');
+  const page = resolve(sources, pageUrl);
+  if (!page) throw new Error(`${pageUrl} is not in a folder from local/sources.json`);
+  const s = sources.find((x) => x.id === new URL(pageUrl).host);
+  const root = path.resolve(s.dir);
+  let file = abs;
+  if (!abs.startsWith(root + path.sep)) {
+    const kind = /[\\/]music[\\/]/i.test(abs) ? 'music' : 'sfx';
+    const dir = path.join(path.dirname(page), 'assets', kind);
+    fs.mkdirSync(dir, { recursive: true });
+    file = path.join(dir, path.basename(abs));
+    if (!fs.existsSync(file)) fs.copyFileSync(abs, file);
+    listed.add(file);
+  }
+  return { src: path.relative(path.dirname(page), file).split(path.sep).join('/') };
 }
 
 // the file behind a studio-file url, only inside a listed folder
@@ -178,4 +254,4 @@ function resolve(sources, url) {
   return abs;
 }
 
-module.exports = { readSources, framesFor, resolve, KINDS };
+module.exports = { readSources, framesFor, resolve, sounds, soundFile, useSound, KINDS };

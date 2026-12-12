@@ -308,6 +308,7 @@ function noteFrames() {
   return out;
 }
 
+const HTML_POSTER_FROM = 1797079163416;
 function buildFrames() {
   const removed = new Set(saved.removed || []);
   const frames = [...catalog.defaultFrames(), ...noteFrames(), ...files.framesFor(sources), ...(saved.added || [])].filter((f) => !removed.has(f.id));
@@ -317,8 +318,9 @@ function buildFrames() {
     // the file and the note text come from disk, a saved copy of them would be old
     if (fresh.file) f.file = fresh.file;
     if (f.note) f.view = { ...(f.view || {}), run: fresh.view.run };
-    // an edited mockup or draft makes the capture old
-    const at = (f.file && f.file.mtime) || f.feedAt || 0;
+    // an edited mockup or draft makes the capture old. page stills before HTML_POSTER_FROM were
+    // taken at the first frame, which is empty for most compositions
+    const at = Math.max((f.file && f.file.mtime) || f.feedAt || 0, f.file && f.file.kind === 'html' ? HTML_POSTER_FROM : 0);
     if (at > (f.changedAt || 0)) f.changedAt = at;
   }
   doc.frames = catalog.layout(frames);
@@ -1020,8 +1022,11 @@ function captureFile(f) {
         await w.loadURL(`data:text/html,${encodeURIComponent(page)}`);
         await w.webContents.executeJavaScript(`document.getElementById('i').decode().catch(() => {}).then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))`);
       } else {
-        await w.loadURL(f.file.url);
+        // through the motion runtime, a composition is held at 40% (or its data-poster time) instead
+        // of its first frame, which is usually empty
+        await w.loadURL(`${f.file.url}?motion=1&player=1`);
         await new Promise((r) => setTimeout(r, FILE_SETTLE_MS));
+        await w.webContents.executeJavaScript(`new Promise((r) => { let n = 0; const go = () => { const m = window.__studioMotion; if (m && m.ready) { m.poster(); setTimeout(r, 400); } else if (n++ < 30) setTimeout(go, 100); else r(); }; go(); })`);
       }
       return (await w.webContents.capturePage()).toPNG();
     } finally {
@@ -1174,6 +1179,10 @@ ipcMain.handle('studio:motion', fromUi((op, args) => {
   if (op === 'tween') return motion.editTween(args.site, args.change);
   if (op === 'clip') return motion.editClip(args.url, args.clip, args.change);
   if (op === 'remove') return motion.removeTween(args.site);
+  if (op === 'addClip') return motion.addClip(args.url, args.attrs);
+  if (op === 'removeClip') return motion.removeClip(args.url, args.clip);
+  if (op === 'sounds') return files.sounds(sources, args.url).map(({ abs, ...s }) => ({ ...s, id: abs }));
+  if (op === 'useSound') return files.useSound(sources, args.url, args.id);
   if (op === 'add') return motion.addTween(args);
   if (op === 'css') return motion.editCss(args.url, args.name, args.change);
   if (op === 'source') return motion.source(args.site);
@@ -1393,6 +1402,11 @@ app.whenReady().then(() => {
   protocol.handle('studio', (req) => {
     const u = new URL(req.url);
     const dirs = { capture: CAPTURES, comment: path.join(LOCAL, 'comments') };
+    // sounds the motion editor listed, some live next to a composition rather than in a source
+    if (u.host === 'sound') {
+      const abs = files.soundFile(decodeURIComponent(u.pathname.slice(1)));
+      return abs ? sendFile(abs, req) : new Response('not found', { status: 404 });
+    }
     if (!dirs[u.host]) return new Response('not found', { status: 404 });
     const file = path.join(dirs[u.host], path.basename(decodeURIComponent(u.pathname)));
     return net.fetch(pathToFileURL(file).href);

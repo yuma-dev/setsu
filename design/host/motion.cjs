@@ -341,25 +341,28 @@ function makeMotion({ resolve }) {
   }
 
   // clips by id, else by their place among elements with data-start in document order
-  const CLIP_ATTRS = { start: 'data-start', duration: 'data-duration', track: 'data-track-index', volume: 'data-volume', mediaStart: 'data-media-start' };
-  function editClip(url, clip, change) {
-    const f = load(url);
+  const CLIP_ATTRS = { start: 'data-start', duration: 'data-duration', track: 'data-track-index', volume: 'data-volume', mediaStart: 'data-media-start', rate: 'data-playback-rate' };
+  const TEXT_ATTRS = { src: 'src', name: 'data-name' };
+  const escAttr = (v) => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  function findClip(f, clip) {
     const re = /<([a-zA-Z][\w-]*)\b[^>]*?\bdata-start\s*=\s*(["'])[^"']*\2[^>]*>/g;
-    let hit = null;
     let i = 0;
     for (let m; (m = re.exec(f.text)); i++) {
       const idm = /\bid\s*=\s*(["'])([^"']+)\1/.exec(m[0]);
-      if ((clip.id && idm && idm[2] === clip.id) || (!clip.id && i === clip.i)) {
-        hit = { start: m.index, end: m.index + m[0].length, tag: m[0] };
-        break;
-      }
+      if ((clip.id && idm && idm[2] === clip.id) || (!clip.id && i === clip.i)) return { start: m.index, end: m.index + m[0].length, tag: m[0], name: m[1].toLowerCase() };
     }
-    if (!hit) throw new Error(`no element ${clip.id ? '#' + clip.id : clip.i} with data-start in ${f.abs}`);
+    throw new Error(`no element ${clip.id ? '#' + clip.id : clip.i} with data-start in ${f.abs}`);
+  }
+  function editClip(url, clip, change) {
+    const f = load(url);
+    const hit = findClip(f, clip);
     let tag = hit.tag;
     const setAttr = (name, v) => {
-      const a = new RegExp(`(\\b${name}\\s*=\\s*)(["'])[^"']*\\2`);
-      tag = a.test(tag) ? tag.replace(a, `$1$2${fmt(v)}$2`) : tag.replace(/\s*\/?>$/, (end) => ` ${name}="${fmt(v)}"${end}`);
+      const text = typeof v === 'number' ? fmt(v) : escAttr(v);
+      const a = new RegExp(`(\\s${name}\\s*=\\s*)(["'])[^"']*\\2`);
+      tag = a.test(tag) ? tag.replace(a, (_, pre, q) => `${pre}${q}${text}${q}`) : tag.replace(/\s*\/?>$/, (end) => ` ${name}="${text}"${end}`);
     };
+    for (const [k, attr] of Object.entries(TEXT_ATTRS)) if (typeof change[k] === 'string') setAttr(attr, change[k]);
     for (const [k, attr] of Object.entries(CLIP_ATTRS)) {
       if (change[k] === undefined) continue;
       let v = Number(change[k]);
@@ -367,9 +370,58 @@ function makeMotion({ resolve }) {
       if (k === 'duration') v = Math.max(0.01, v);
       if (k === 'track') v = Math.max(0, Math.round(v));
       if (k === 'volume') v = Math.max(0, Math.min(1, v));
+      if (k === 'rate') v = Math.max(0.1, Math.min(5, v));
       setAttr(attr, v);
     }
     save(f.abs, f.text, f.text.slice(0, hit.start) + tag + f.text.slice(hit.end));
+    return { file: f.abs };
+  }
+
+  // a new audio clip goes after the last one (or first thing in the composition root), on its own line
+  function addClip(url, attrs) {
+    const f = load(url);
+    const used = new Set([...f.text.matchAll(/\bid\s*=\s*["']([^"']+)["']/g)].map((m) => m[1]));
+    let id = attrs.id || 'sfx';
+    if (used.has(id) || !attrs.id) {
+      const base = id.replace(/\d+$/, '');
+      let n = 0;
+      while (used.has(`${base}${String(n).padStart(2, '0')}`)) n++;
+      id = `${base}${String(n).padStart(2, '0')}`;
+    }
+    const order = ['id', 'src', 'data-name', 'data-start', 'data-duration', 'data-media-start', 'data-track-index', 'data-volume', 'data-playback-rate'];
+    const all = { ...attrs, id };
+    const text = order.filter((k) => all[k] !== undefined && all[k] !== null).map((k) => `${k}="${typeof all[k] === 'number' ? fmt(all[k]) : escAttr(all[k])}"`).join(' ');
+    let at = -1;
+    let indent = '  ';
+    for (const m of f.text.matchAll(/<audio\b[^>]*\bdata-start\b[^>]*>(\s*<\/audio>)?/gi)) at = m.index + m[0].length;
+    if (at >= 0) {
+      const ls = f.text.lastIndexOf('\n', at) + 1;
+      indent = /^[ \t]*/.exec(f.text.slice(ls))[0];
+    } else {
+      const root = /<[a-z][\w-]*\b[^>]*\bdata-composition-id\b[^>]*>/i.exec(f.text);
+      if (!root) throw new Error('no composition root (data-composition-id) to put a sound in');
+      at = root.index + root[0].length;
+    }
+    save(f.abs, f.text, `${f.text.slice(0, at)}\n${indent}<audio ${text}></audio>${f.text.slice(at)}`);
+    return { file: f.abs, id };
+  }
+
+  // only media clips go, a div clip has content and tweens pointing at it
+  function removeClip(url, clip) {
+    const f = load(url);
+    const hit = findClip(f, clip);
+    if (hit.name !== 'audio' && hit.name !== 'video') throw new Error('only sound and video clips can be removed here, a clip with content goes in the code');
+    let end = hit.end;
+    const close = new RegExp(`^\\s*</${hit.name}>`, 'i').exec(f.text.slice(end));
+    if (close) end += close[0].length;
+    let start = hit.start;
+    const ls = f.text.lastIndexOf('\n', start - 1) + 1;
+    const le = f.text.indexOf('\n', end);
+    if (!f.text.slice(ls, start).trim() && !f.text.slice(end, le < 0 ? undefined : le).trim()) {
+      start = ls;
+      end = le < 0 ? f.text.length : le + 1;
+    }
+    save(f.abs, f.text, f.text.slice(0, start) + f.text.slice(end));
     return { file: f.abs };
   }
 
@@ -430,7 +482,7 @@ function makeMotion({ resolve }) {
     return { file: last.abs, left: undo.length };
   }
 
-  return { editTween, removeTween, addTween, editClip, editCss, source, sections, undo: undoLast, undoCount: () => undo.length };
+  return { editTween, removeTween, addTween, editClip, addClip, removeClip, editCss, source, sections, undo: undoLast, undoCount: () => undo.length };
 }
 
 module.exports = { makeMotion, lineColToOffset };

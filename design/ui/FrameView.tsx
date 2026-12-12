@@ -1,4 +1,5 @@
-import { memo } from "react";
+import { memo, useEffect, useRef, useState } from "react";
+import { Pause, Play } from "lucide-react";
 import type { Frame } from "./types";
 
 // chromium's zoom factor range; below it the rest of the scale is css (blurry, but the frame is tiny)
@@ -91,7 +92,68 @@ function FileBody({ file, frame, rect, live, still, sound }: { file: NonNullable
     return <video className="frame-video" src={file.url} controls={live} autoPlay={live} loop muted={!sound || !live} preload="metadata" />;
   }
   if (!live) return null;
-  return <iframe className="frame-iframe" src={file.url} title={frame.title} style={{ width: frame.w, height: frame.h, transform: `scale(${scale})` }} />;
+  return <PagePlayer file={file} frame={frame} scale={scale} sound={sound} />;
+}
+
+// a page runs under guest/motion.js in player mode, so a gsap or hyperframes composition plays
+// (it is paused by design, and its clips need the renderer's visibility rule). the bar shows only
+// when the page has something to play
+function PagePlayer({ file, frame, scale, sound }: { file: NonNullable<Frame["file"]>; frame: Frame; scale: number; sound: boolean }) {
+  const ref = useRef<HTMLIFrameElement>(null);
+  const [dur, setDur] = useState(0);
+  const [t, setT] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const send = (m: Record<string, unknown>) => ref.current?.contentWindow?.postMessage({ studioMotion: true, ...m }, "*");
+  useEffect(() => {
+    const on = (e: MessageEvent) => {
+      if (e.source !== ref.current?.contentWindow || !e.data?.studioMotion) return;
+      if (e.data.type === "ready" && e.data.playable) {
+        setDur(e.data.duration);
+        send({ type: "sound", on: sound, volume: 0.8 });
+        send({ type: "play" });
+      } else if (e.data.type === "time") {
+        setT(e.data.t);
+        setPlaying(e.data.playing);
+      }
+    };
+    addEventListener("message", on);
+    return () => removeEventListener("message", on);
+  }, [sound]);
+  useEffect(() => send({ type: "sound", on: sound, volume: 0.8 }), [sound]);
+  const scrub = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    const el = e.currentTarget;
+    const at = (x: number) => {
+      const r = el.getBoundingClientRect();
+      send({ type: "seek", t: Math.max(0, Math.min(1, (x - r.left) / r.width)) * dur });
+    };
+    at(e.clientX);
+    const move = (ev: PointerEvent) => at(ev.clientX);
+    const up = () => {
+      removeEventListener("pointermove", move);
+      removeEventListener("pointerup", up);
+    };
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", up);
+  };
+  return (
+    <>
+      <iframe ref={ref} className="frame-iframe" src={`${file.url}?motion=1&player=1`} title={frame.title} allow="autoplay" style={{ width: frame.w, height: frame.h, transform: `scale(${scale})` }} />
+      {dur > 0 && (
+        <div className="page-player" onPointerDown={(e) => e.stopPropagation()}>
+          <button className="icon" onClick={() => send({ type: playing ? "pause" : "play" })} title={playing ? "Pause" : "Play"}>
+            {playing ? <Pause size={13} /> : <Play size={13} />}
+          </button>
+          <div className="page-player-track" onPointerDown={scrub}>
+            <div style={{ width: `${(t / dur) * 100}%` }} />
+          </div>
+          <span className="mono">
+            {t.toFixed(1)} / {dur.toFixed(1)} s
+          </span>
+        </div>
+      )}
+    </>
+  );
 }
 
 export default memo(FrameView);

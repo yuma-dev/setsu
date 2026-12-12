@@ -59,7 +59,7 @@ These pages show things that are not the app: html mockups, rendered videos and 
 ]
 ```
 
-Every matching file is a frame, each folder starts a row. They are served read only as `studio-file://<id>/<path>`, so relative css, fonts and scripts load. Like app frames they are stills until clicked: a clicked html frame runs in an iframe, a video plays (with sound only when the top bar says Sound), images are shown as they are. Stills come from hidden windows, 3 at a time, about 2.3 s each, and are retaken when the file changes. Changing `sources.json` needs a restart.
+Every matching file is a frame, each folder starts a row. They are served read only as `studio-file://<id>/<path>`, so relative css, fonts and scripts load. Like app frames they are stills until clicked: a clicked html frame runs and loops (a paused gsap composition plays too, see the motion editor), a video plays (with sound only when the top bar says Sound), images are shown as they are. Stills come from hidden windows, 3 at a time, about 2.3 s each, and are retaken when the file changes. Changing `sources.json` needs a restart.
 
 With `notes: true` the folder is the setsu-messages clone and every note in its feed.json gets two frames on that page: a library frame with the note in the corner, and the same with the first details block open. They use the app's own designer hooks (`setFeedOverride`, `setMediaOverride`, `showInCorner`), so what shows is the draft as the designer saved it, unpublished media included, and an edit to feed.json shows in a live note frame right away.
 
@@ -80,7 +80,8 @@ host/mcp.cjs          mcp server
 host/t3.cjs           the studio as an mcp client of T3 Code (sign in, tool calls, uploads)
 host/agent.cjs        the agent tab: this repo's T3 threads, messages with frame or comment context
 host/motion.cjs       motion editor writeback: finds the gsap call behind a tween, edits its arguments
-guest/motion.js       injected into an html frame opened in the motion editor, plays it and traces tweens
+guest/motion.js       injected into html frames, plays them like the renderer and traces tweens for the editor
+motion-authoring.md   how agents should write compositions so they stay editable by hand
 backend/              cow-fs, guards, electron shim, fake clips, all loaded before main.js
 guest/picker.js       injected into every frame: hover and select boxes, inspector info, resize handles
 ui/                   the studio itself (App.tsx), pool.ts and GuestView.tsx for the running copies, panels/,
@@ -131,20 +132,20 @@ claude mcp add --transport http setsu-studio http://127.0.0.1:47830/mcp
 
 ### Motion editor
 
-Edit motion on an html frame opens our own timeline for it. It works on anything built from gsap, hyperframes compositions included:
+Edit motion on an html frame opens our own timeline for it, over the whole window. It works on anything built from gsap, hyperframes compositions included. On the canvas the same page plays in a loop (it runs under the same runtime in player mode), with a scrub bar on hover.
 
 - the page loads with guest/motion.js first, which catches gsap as it loads, so every tween remembers the line of the call that made it, then holds the page still and plays it from the editor
-- playback follows the hyperframes renderer: an element with data-start is hidden outside its window, children included, and one that runs to the end stays on at the last frame. video and audio seek to data-media-start, play on their own clock while playing and get pulled back when they drift. data-composition-src slots get their file mounted (the root in its `<template>`, links hoisted, scripts run again with `?inline=n` urls so their tweens trace back too) and their timeline seeked from the slot's start
-- the timeline is read from the live gsap timeline (window.__timelines, else the global one), so times are exact whatever code built them. tweens are grouped by the comment that opens their paragraph in the source (`// intro: words on the beat` is the intro section), then by what they move, named by selector and what the element shows (its words, its file). hovering a row outlines it on the stage
-- a row opens into one lane per property. keyframes sit where each tween starts and ends, with the values read off the page at those times. a hollow one is where a to() starts from whatever was there before, so it has no value in the code to edit
-- dragging a bar, its edges or a keyframe, or typing in the panel, rewrites that call: a literal is replaced, an expression keeps its shape and gets an offset (`b(3.5)` becomes `b(3.5) + 0.12`), a shared vars object becomes `{ ...pop, duration: 0.4 }` so other tweens using it stay. a line that makes several tweens (a loop) moves them all, the panel says so
-- plus, or a double click on a lane, adds `tl.to(...)` at the playhead at the end of that paragraph. it goes after the last call on the timeline instead when the next call has a relative position ("<", "+=1"), since an extra tween before it would move it. delete removes the line of the selected tween, not when that line is in a loop or helper
-- clips edit data-start, data-duration, data-track-index, data-volume and data-media-start. trimming the head of a media clip moves its media start along. audio clips draw their waveform, scaled by their volume
-- css animations from @keyframes move and trim too, written to the `animation` shorthand or the longhands, in the page or a local stylesheet
-- the speaker button and slider are the editor's own output, the page's data-volume and volume tweens play under them (sound starts muted like everywhere in the studio)
-- ctrl z undoes the last edits across files, space plays, arrows step a frame, home and end jump, a click on the stage selects what is under it
+- playback follows the hyperframes renderer: an element with data-start is hidden outside its window, children included, and one that runs to the end stays on at the last frame. video and audio seek to data-media-start, play at data-playback-rate on their own clock and get pulled back when they drift. data-composition-src slots get their file mounted (the root in its `<template>`, scripts run again with `?inline=n` urls so their tweens trace back too) and their timeline seeked from the slot's start
+- a folder with one page and some videos is a single frame: the videos are its renders, and Render in the editor's bar shows one next to the page, in step with the playhead
+- the timeline is read from the live gsap timeline (window.__timelines, else the global one). tweens are grouped by the comment that opens their paragraph (`// intro: words on the beat` is the section intro), then by element. elements are named by data-name, the words they show, their id or their file. bars say what they do (fade in, pop out, move up, wiggle), read off the values at both ends, and short ones carry the name after the bar
+- click anything on the stage, or a row name, to select it: the side panel shows its values at the playhead, its animations and ready made moves (fade, pop, slide, pulse, wiggle, show, hide) that go in at the playhead from where it is. a value typed there, or a drag on the stage (shift keeps one axis), becomes a keyframe at the playhead: a tween ending there gets its end value changed, else a fromTo from the last keyframe before it (at most 0.6 s) is added
+- dragging a bar, its edges or a keyframe rewrites that call: a literal is replaced, an expression keeps its shape and gets an offset (`b(3.5)` becomes `b(3.5) + 0.12`), a shared vars object becomes `{ ...pop, duration: 0.4 }`. a line that makes several tweens (a loop) moves them all, the panel says so. eases are picked from their curves
+- sounds: the waveform shows in each clip. alt drag slips the sound inside its clip, shift on the right edge stretches it (data-playback-rate), trims stop at the end of the file. Replace sound and Add sound open a list of the page's own sounds and the audio, sfx, sounds or music folders next to its folder (or `sounds: [dirs]` in its source). a pick from outside is copied into `assets/sfx` or `assets/music` first
+- css animations from @keyframes move and trim too, written to the `animation` shorthand or the longhands
+- the Agent tab is the T3 agent with the selection attached. messages about a page tell the agent to follow `motion-authoring.md`, which says how to write compositions that stay easy to edit here. an edit from outside (the agent, your editor) reloads the page at the same playhead
+- ctrl z undoes the last edit across files, space plays, arrows step a frame, L loops. the wheel over the ruler or shift wheel scrolls time, ctrl wheel zooms around the pointer, dragging empty space pans, and the strip at the bottom shows the whole length: drag its box to scroll, its edges to zoom
 
-The robot button points the agent tab at the selection. The agent tab's hyperframes skills switch tells the thread to read the skills in `~/.claude/skills/hyperframes*` (or STUDIO_SKILLS_DIR) for that message. It is on by default for mockups, promos and brand frames and for motion context, off elsewhere so code work doesn't carry them.
+The agent tab's hyperframes skills switch tells the thread to read the skills in `~/.claude/skills/hyperframes*` (or STUDIO_SKILLS_DIR) for that message. It is on by default for mockups, promos and brand frames and for motion context, off elsewhere so code work doesn't carry them.
 
 ### Talking to T3 Code
 

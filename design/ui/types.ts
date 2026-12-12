@@ -74,6 +74,8 @@ export interface FrameFile {
   /** studio-file://source/path */
   url: string;
   mtime: number;
+  /** videos rendered from this page (same folder, one page in it), shown in the motion editor */
+  renders?: { path: string; url: string; title: string }[];
 }
 
 export interface FakeClip {
@@ -332,10 +334,14 @@ export interface StudioApi {
   agent(op: "open", args: { link: string }): Promise<void>;
   agent(op: "skills"): Promise<string[]>;
   motion(op: "tween", args: { site: { url: string; line: number; col: number }; change: Record<string, unknown> }): Promise<{ file: string }>;
-  motion(op: "clip", args: { url: string; clip: { id: string | null; i: number }; change: Record<string, number> }): Promise<{ file: string }>;
+  motion(op: "clip", args: { url: string; clip: { id: string | null; i: number }; change: Record<string, number | string> }): Promise<{ file: string }>;
+  motion(op: "addClip", args: { url: string; attrs: Record<string, string | number> }): Promise<{ file: string; id: string }>;
+  motion(op: "removeClip", args: { url: string; clip: { id: string | null; i: number } }): Promise<{ file: string }>;
+  motion(op: "sounds", args: { url: string }): Promise<{ id: string; path: string; url: string; size: number; library: boolean }[]>;
+  motion(op: "useSound", args: { url: string; id: string }): Promise<{ src: string }>;
   motion(op: "source", args: { site: { url: string; line: number; col: number } }): Promise<{ file: string; line: number; text: string; method: string }>;
   motion(op: "remove", args: { site: { url: string; line: number; col: number } }): Promise<{ file: string }>;
-  motion(op: "add", args: { anchor: { url: string; line: number; col: number }; selector: string; method?: "to" | "fromTo" | "set"; vars: Record<string, string | number>; from?: Record<string, string | number>; position: number }): Promise<{ file: string; text: string }>;
+  motion(op: "add", args: { anchor: { url: string; line: number; col: number }; selector: string; method?: "to" | "from" | "fromTo" | "set"; vars: Record<string, string | number | boolean>; from?: Record<string, string | number | boolean>; position: number }): Promise<{ file: string; text: string }>;
   motion(op: "css", args: { url: string; name: string; change: { delay?: number; duration?: number } }): Promise<{ file: string }>;
   motion(op: "sections", args: { url: string }): Promise<{ line: number; title: string }[]>;
   motion(op: "undo", args: { url: string }): Promise<{ file: string; left: number }>;

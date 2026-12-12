@@ -5,6 +5,8 @@
 // renders. talks to the editor over postMessage only
 (() => {
   const RUNTIME = 'studio-motion-runtime.js';
+  // the canvas frame only plays (no picking, no outlines), the motion editor gets everything
+  const PLAYER = /[?&]player=1/.test(location.search);
   const MEDIA = new Set(['VIDEO', 'AUDIO']);
   let busy = false;
   let seq = 0;
@@ -70,7 +72,7 @@
   // a clip outside its window is hidden with everything in it. the children rule is there because a
   // gsap tween can set a child visible, which would show through a hidden parent
   const style = document.createElement('style');
-  style.textContent = '[data-studio-off], [data-studio-off] * { visibility: hidden !important; } #__studio_hl { position: fixed; inset: 0; pointer-events: none; z-index: 2147483647; } #__studio_hl b { position: absolute; box-sizing: border-box; border-radius: 2px; }';
+  style.textContent = '[data-studio-off], [data-studio-off] * { visibility: hidden !important; } #__studio_hl { position: fixed; inset: 0; pointer-events: none; z-index: 2147483647; } #__studio_hl b { position: absolute; box-sizing: border-box; border-radius: 2px; } #__studio_hl i { position: absolute; font: 600 12px/1.5 system-ui, sans-serif; font-style: normal; padding: 0 6px; border-radius: 4px; white-space: nowrap; color: #14110a; transform-origin: 0 100%; }';
   (document.head || document.documentElement).appendChild(style);
 
   const post = (msg) => parent.postMessage({ studioMotion: true, ...msg }, '*');
@@ -95,21 +97,71 @@
       return '';
     }
   };
-  // what an element is to a person: its id or class, plus what it shows (words, a file, an image)
+  const humanize = (id) =>
+    String(id)
+      .replace(/[-_]+/g, ' ')
+      .replace(/([a-z])([A-Z0-9])/g, '$1 $2')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+  const textOf = (el) => (el.textContent || '').replace(/\s+/g, ' ').trim();
+
+  function kindOf(el) {
+    const tag = el.tagName.toLowerCase();
+    if (tag === 'audio' || tag === 'video') return tag;
+    if (el.hasAttribute('data-composition-src')) return 'composition';
+    if (tag === 'img' || tag === 'picture' || tag === 'canvas') return 'image';
+    if (tag === 'svg' || el.ownerSVGElement) return 'shape';
+    const inside = el.querySelectorAll('*').length;
+    const text = textOf(el);
+    if (text && inside <= 4 && !el.querySelector('img, video, svg')) return 'text';
+    if (!text && !el.children.length) return 'shape';
+    if (inside < 6 && el.querySelector('img, video')) return 'image';
+    return 'group';
+  }
+
+  // a selector that finds only this element, short and readable: its id, else a path from the
+  // nearest ancestor with an id
+  function selectorOf(el) {
+    if (el.id && document.querySelectorAll(`#${CSS.escape(el.id)}`).length === 1) return `#${el.id}`;
+    const parts = [];
+    for (let e = el; e && e.nodeType === 1 && e !== document.body && e !== document.documentElement; e = e.parentElement) {
+      if (e.id) {
+        parts.unshift(`#${CSS.escape(e.id)}`);
+        break;
+      }
+      const tag = e.tagName.toLowerCase();
+      const cls = e.classList[0] ? `.${CSS.escape(e.classList[0])}` : '';
+      const sibs = e.parentElement ? [...e.parentElement.children] : [e];
+      const same = sibs.filter((x) => x.tagName === e.tagName && (!cls || x.classList.contains(e.classList[0])));
+      parts.unshift(same.length > 1 ? `${tag}${cls}:nth-child(${sibs.indexOf(e) + 1})` : `${tag}${cls}`);
+      try {
+        if (parts.length > 1 && document.querySelectorAll(parts.join(' > ')).length === 1) return parts.join(' > ');
+      } catch (_) {}
+    }
+    return parts.join(' > ');
+  }
+
+  // what an element is to a person: data-name when the page gives one, else its words, its file,
+  // or its id spelled out
   function describe(el) {
-    if (!el || !el.tagName) return { key: keyOf(el), label: 'object', text: '' };
+    if (!el || !el.tagName) return { key: keyOf(el), label: 'object', name: 'object', text: '', kind: 'object', selector: '' };
     const tag = el.tagName.toLowerCase();
     const label = el.id ? `#${el.id}` : el.classList && el.classList.length ? `${tag}.${el.classList[0]}` : tag;
+    const kind = kindOf(el);
+    const src = el.currentSrc || el.getAttribute('src') || (el.querySelector && el.querySelector('img, video') ? el.querySelector('img, video').getAttribute('src') : '') || '';
     let text = '';
-    if (MEDIA.has(el.tagName) || tag === 'img') text = el.getAttribute('alt') || fileName(el.currentSrc || el.getAttribute('src') || '');
-    else if (tag === 'svg' || el.ownerSVGElement) text = 'drawing';
-    else {
-      const all = (el.textContent || '').replace(/\s+/g, ' ').trim();
-      text = all.length > 90 ? '' : all.slice(0, 40);
-      // a wrapper around one picture is that picture, a whole scene is not
-      if (!text && el.querySelectorAll('*').length < 6 && el.querySelector('img, video')) text = fileName(el.querySelector('img, video').getAttribute('src') || '');
+    if (kind === 'text') text = textOf(el).slice(0, 60);
+    else if (kind === 'audio' || kind === 'video' || kind === 'image') text = el.getAttribute('alt') || fileName(src);
+    let name = el.getAttribute('data-name');
+    if (!name) {
+      if (kind === 'text') name = `"${text.length > 34 ? `${text.slice(0, 32)}...` : text}"`;
+      else if (el.id) name = humanize(el.id);
+      else if (text) name = text;
+      else if (el.classList && el.classList[0]) name = humanize(el.classList[0]);
+      else name = tag;
     }
-    return { key: keyOf(el), label, text };
+    return { key: keyOf(el), label, name, text, kind, selector: selectorOf(el) };
   }
 
   // media volume is the logical value (data-volume, what gsap tweens) times the editor's master
@@ -231,8 +283,10 @@
     for (const s of subs) if (s.tl && s.own) s.tl.seek(Math.max(0, at - s.start), false);
   }
 
+  const animated = new Set();
   function readTweens() {
     const out = [];
+    if (PLAYER) return out;
     const walk = (line, offset, depth, sub) => {
       for (const c of line.getChildren(false, true, true)) {
         const at = offset + c.startTime();
@@ -250,7 +304,10 @@
           sel: meta.sel || null,
           global: Boolean(meta.global),
           sub,
-          targets: targets.slice(0, 8).map(describe),
+          targets: targets.slice(0, 8).map((x) => {
+            animated.add(x);
+            return describe(x);
+          }),
           count: targets.length,
           start: at,
           duration: c.duration(),
@@ -338,6 +395,9 @@
         track: num(el, 'data-track-index', 0),
         mediaStart: num(el, 'data-media-start'),
         volume: num(el, 'data-volume', 1),
+        rate: Math.max(0.1, Math.min(5, num(el, 'data-playback-rate', 1))),
+        name: d.name,
+        kind: d.kind,
         muted: el.hasAttribute('muted'),
         src: MEDIA.has(el.tagName) ? el.currentSrc || el.src : null,
         composition: el.hasAttribute('data-composition-src'),
@@ -367,6 +427,7 @@
       size,
       url: location.href.replace(/[?#].*$/, ''),
       composition: id || null,
+      playable: Boolean((tl && tl !== (window.gsap && window.gsap.globalTimeline) && tl.duration() > 0) || clips.length || css.length || (tl && tl.getChildren().length)),
       fps: (r && num(r, 'data-fps', 30)) || 30,
       subs: subs.map((s) => ({ src: s.src, id: s.id, start: s.start, duration: s.duration, traced: Boolean(s.tl) })),
       tweens,
@@ -378,6 +439,7 @@
       }),
     });
     seek(t);
+    window.__studioMotion.ready = true;
   }
 
   // clips use the renderer's window: [start, end), except one that runs to the very end stays on
@@ -406,7 +468,8 @@
         if (!el.paused) el.pause();
         continue;
       }
-      const local = t - c.start + c.mediaStart;
+      if (el.playbackRate !== c.rate) el.playbackRate = c.rate;
+      const local = (t - c.start) * c.rate + c.mediaStart;
       if (!playing) {
         if (!el.paused) el.pause();
         if (Math.abs(el.currentTime - local) > 0.001) el.currentTime = local;
@@ -416,38 +479,41 @@
       if (el.paused) {
         el.currentTime = local;
         el.play().catch(() => {});
-      } else if (!fromPlay || Math.abs(el.currentTime - local) > 0.15) el.currentTime = local;
+      } else if (!fromPlay || Math.abs(el.currentTime - local) > 0.15 * c.rate) el.currentTime = local;
     }
     draw();
   }
 
-  // outlines for what the editor has selected or the mouse is over in the timeline
+  // outlines for what the editor has selected, what the mouse is over in the timeline and on the
+  // stage, each with its name so it is clear what a click or drag will take
   let hl = null;
+  let stageHover = null;
+  function box(el, color, tag, dashed) {
+    if (!el || !el.getBoundingClientRect) return [];
+    const r = el.getBoundingClientRect();
+    if (!r.width && !r.height) return [];
+    const w = Math.max(1, 2 / scale);
+    const b = document.createElement('b');
+    const off = dashed || (el.hasAttribute && el.hasAttribute('data-studio-off'));
+    b.style.cssText = `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;border:${w}px ${off ? 'dashed' : 'solid'} ${color};`;
+    if (!tag) return [b];
+    const i = document.createElement('i');
+    i.textContent = describe(el).name;
+    i.style.cssText = `left:${r.left}px;top:${Math.max(0, r.top - 20 / scale)}px;background:${color};transform:scale(${1 / scale});`;
+    return [b, i];
+  }
   function draw() {
-    if (!marks.sel.length && !marks.hover.length) {
-      if (hl) hl.replaceChildren();
-      return;
-    }
+    if (PLAYER) return;
     if (!hl) {
       hl = document.createElement('div');
       hl.id = '__studio_hl';
       document.documentElement.appendChild(hl);
     }
-    const w = Math.max(1, 2 / scale);
-    const boxes = [];
-    for (const [list, color] of [[marks.hover, '#7cc4ff'], [marks.sel, '#ffb020']]) {
-      for (const k of list.slice(0, 40)) {
-        const el = els[k];
-        if (!el || !el.getBoundingClientRect) continue;
-        const r = el.getBoundingClientRect();
-        if (!r.width && !r.height) continue;
-        const b = document.createElement('b');
-        const off = el.hasAttribute && el.hasAttribute('data-studio-off');
-        b.style.cssText = `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;border:${w}px ${off ? 'dashed' : 'solid'} ${color};`;
-        boxes.push(b);
-      }
-    }
-    hl.replaceChildren(...boxes);
+    const out = [];
+    for (const k of marks.hover.slice(0, 40)) out.push(...box(els[k], '#7cc4ff', marks.hover.length === 1, false));
+    if (stageHover && !marks.sel.includes(keyOf(stageHover))) out.push(...box(stageHover, '#7cc4ff', true, true));
+    for (const k of marks.sel.slice(0, 40)) out.push(...box(els[k], '#ffb020', true, false));
+    hl.replaceChildren(...out);
   }
 
   // whole file peaks for the waveform under an audio clip, max of every channel per bucket
@@ -478,13 +544,18 @@
   }
 
   let last = 0;
+  let loop = PLAYER;
   function tick(now) {
     if (!playing) return;
     const dt = last ? (now - last) / 1000 : 0;
     last = now;
     seek(t + dt, true);
     post({ type: 'time', t, playing });
-    if (t >= duration) {
+    if (t >= duration && loop) {
+      t = 0;
+      last = 0;
+      seek(0);
+    } else if (t >= duration) {
       playing = false;
       seek(t);
       post({ type: 'time', t, playing });
@@ -524,26 +595,113 @@
     } else if (m.type === 'peaks') {
       for (const src of new Set(m.srcs || [])) void peaks(src);
     } else if (m.type === 'probe') {
-      let value = null;
-      try {
-        value = window.gsap.getProperty(els[m.key], m.prop);
-      } catch (_) {}
-      post({ type: 'probe', id: m.id, value: typeof value === 'number' ? Math.round(value * 1000) / 1000 : value });
+      const read = (p) => {
+        try {
+          const v = window.gsap.getProperty(els[m.key], p);
+          return typeof v === 'number' ? Math.round(v * 1000) / 1000 : v;
+        } catch (_) {
+          return null;
+        }
+      };
+      if (m.props) post({ type: 'probe', id: m.id, value: Object.fromEntries(m.props.map((p) => [p, read(p)])) });
+      else post({ type: 'probe', id: m.id, value: read(m.prop) });
+    } else if (m.type === 'loop') {
+      loop = Boolean(m.on);
     } else if (m.type === 'rescan') collect();
   });
 
-  // a click on the stage picks what is under it, the editor selects its tweens or clip
-  addEventListener(
-    'click',
-    (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const chain = [];
-      for (let el = e.target; el && el !== document.documentElement; el = el.parentElement) chain.push(keyOf(el));
-      post({ type: 'pick', chain });
+  // the stage: hover shows what a click would pick, a click picks (the editor gets the chain from
+  // the element up), dragging the selected or an animated element moves it and the editor writes
+  // the new x and y as a keyframe at the playhead. shift keeps one axis
+  const skipEl = (el) => !el || el === document.body || el === document.documentElement || (hl && hl.contains(el));
+  const chainOf = (el) => {
+    const out = [];
+    for (let e = el; e && !skipEl(e); e = e.parentElement) out.push(e);
+    return out;
+  };
+  const parentScale = (el) => {
+    const p = el && el.parentElement;
+    if (!p || !p.offsetWidth) return 1;
+    return p.getBoundingClientRect().width / p.offsetWidth || 1;
+  };
+  let press = null;
+  if (!PLAYER) {
+    addEventListener(
+      'pointerdown',
+      (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const chain = chainOf(e.target);
+        const el = chain.find((x) => marks.sel.includes(keyOf(x))) || chain.find((x) => animated.has(x)) || chain[0] || null;
+        const g = window.gsap;
+        press = { chain, el, x0: e.clientX, y0: e.clientY, moved: false, start: el && g ? { x: Number(g.getProperty(el, 'x')) || 0, y: Number(g.getProperty(el, 'y')) || 0 } : null, k: parentScale(el) };
+      },
+      true,
+    );
+    addEventListener(
+      'pointermove',
+      (e) => {
+        if (press) {
+          let dx = e.clientX - press.x0;
+          let dy = e.clientY - press.y0;
+          if (!press.moved && Math.hypot(dx, dy) < 4) return;
+          if (!press.el || !press.start || playing) return;
+          if (!press.moved) post({ type: 'pick', chain: [describe(press.el)], drag: true });
+          press.moved = true;
+          if (e.shiftKey) {
+            if (Math.abs(dx) > Math.abs(dy)) dy = 0;
+            else dx = 0;
+          }
+          press.x = Math.round((press.start.x + dx / press.k) * 10) / 10;
+          press.y = Math.round((press.start.y + dy / press.k) * 10) / 10;
+          window.gsap.set(press.el, { x: press.x, y: press.y });
+          stageHover = null;
+          draw();
+          post({ type: 'dragging', key: keyOf(press.el), x: press.x, y: press.y });
+          return;
+        }
+        const el = skipEl(e.target) ? null : e.target;
+        if (el !== stageHover) {
+          stageHover = el;
+          draw();
+        }
+      },
+      true,
+    );
+    addEventListener(
+      'pointerup',
+      (e) => {
+        if (!press) return;
+        const p = press;
+        press = null;
+        if (p.moved && p.x !== undefined) post({ type: 'moved', key: keyOf(p.el), selector: describe(p.el).selector, x: p.x, y: p.y, from: p.start });
+        else if (!p.moved) post({ type: 'pick', chain: p.chain.map(describe), alt: e.altKey });
+      },
+      true,
+    );
+    document.addEventListener('pointerleave', () => {
+      stageHover = null;
+      draw();
+    });
+    addEventListener(
+      'click',
+      (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      },
+      true,
+    );
+  }
+
+  window.__studioMotion = {
+    ready: false,
+    poster() {
+      const r = root();
+      const at = r ? parseFloat(r.getAttribute('data-poster')) : NaN;
+      seek(Number.isFinite(at) ? at : duration * 0.4);
     },
-    true,
-  );
+  };
 
   // sub compositions mount once the page is parsed, the timelines are read after load (fonts and
   // media settle a little later)
