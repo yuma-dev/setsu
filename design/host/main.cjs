@@ -1175,6 +1175,7 @@ ipcMain.handle('studio:agent', fromUi((op, args) => {
   throw new Error(`unknown agent op ${op}`);
 }));
 const motion = require('./motion.cjs').makeMotion({ resolve: (url) => files.resolve(sources, url) });
+const online = require('./soundsearch.cjs').makeSoundSearch({ local: LOCAL, allow: files.allowSound, BrowserWindow });
 ipcMain.handle('studio:motion', fromUi((op, args) => {
   if (op === 'tween') return motion.editTween(args.site, args.change);
   if (op === 'clip') return motion.editClip(args.url, args.clip, args.change);
@@ -1183,6 +1184,13 @@ ipcMain.handle('studio:motion', fromUi((op, args) => {
   if (op === 'removeClip') return motion.removeClip(args.url, args.clip);
   if (op === 'sounds') return files.sounds(sources, args.url).map(({ abs, ...s }) => ({ ...s, id: abs }));
   if (op === 'useSound') return files.useSound(sources, args.url, args.id);
+  if (op === 'credit') return files.credit(sources, args.url, args.src);
+  if (op === 'soundSearch') return online.search(args);
+  if (op === 'soundSimilar') return online.similar(args);
+  if (op === 'soundFetch') return online.fetchSound(args);
+  if (op === 'soundStatus') return online.status();
+  if (op === 'soundLogin') return online.login(win);
+  if (op === 'soundLogout') return online.logout();
   if (op === 'add') return motion.addTween(args);
   if (op === 'css') return motion.editCss(args.url, args.name, args.change);
   if (op === 'source') return motion.source(args.site);
@@ -1389,6 +1397,11 @@ function createWindow() {
     prefs.backgroundThrottling = false;
   });
   win.webContents.on('did-attach-webview', (_e, wc) => attachGuest(wc));
+  // mouse side buttons arrive as app commands for the whole window, frames and the editor's stage
+  // included, which a mouseup listener in the ui never sees
+  win.on('app-command', (_e, cmd) => {
+    if (cmd === 'browser-backward' || cmd === 'browser-forward') win.webContents.send('studio:nav', cmd === 'browser-backward' ? 'back' : 'fwd');
+  });
   win.webContents.on('before-input-event', (_e, input) => {
     if (input.type === 'keyDown' && input.key === 'F12') win.webContents.toggleDevTools();
   });

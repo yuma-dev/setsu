@@ -910,6 +910,8 @@ export default function App() {
     const down = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      // the motion editor has its own keys. delete here would remove the frame it is editing
+      if (motionFrame) return;
       const k = e.key.toLowerCase();
       const ctrl = e.ctrlKey || e.metaKey;
       if (e.code === "Space") {
@@ -967,7 +969,38 @@ export default function App() {
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
     };
-  }, [fit, frames, sel, primary, picked, composer, menu, tool, viewport, undo, duplicate, remove, moveFrames, wake, zoomAt, actualSize, clearPick, copyTrail, adding, variantsOf]);
+  }, [fit, frames, sel, primary, picked, composer, menu, tool, viewport, undo, duplicate, remove, moveFrames, wake, zoomAt, actualSize, clearPick, copyTrail, adding, variantsOf, motionFrame]);
+
+  // mouse side buttons walk back and forward through pages and the motion editor, like a browser
+  type Place = { page: string; motion: string | null };
+  const place = useRef<Place>({ page: pageId, motion: motionId });
+  const hist = useRef<{ back: Place[]; fwd: Place[]; walking: boolean }>({ back: [], fwd: [], walking: false });
+  useEffect(() => {
+    const prev = place.current;
+    if (prev.page === pageId && prev.motion === motionId) return;
+    const h = hist.current;
+    if (!h.walking) {
+      h.back = [...h.back, prev].slice(-50);
+      h.fwd = [];
+    }
+    h.walking = false;
+    place.current = { page: pageId, motion: motionId };
+  }, [pageId, motionId]);
+  useEffect(() => {
+    const walk = (dir: "back" | "fwd") => {
+      const h = hist.current;
+      const from = dir === "back" ? h.back : h.fwd;
+      let to = from.pop();
+      // a removed frame or page is skipped
+      while (to && (!doc?.pages.some((p) => p.id === to!.page) || (to.motion && !doc?.frames.some((f) => f.id === to!.motion)))) to = from.pop();
+      if (!to) return;
+      (dir === "back" ? h.fwd : h.back).push(place.current);
+      h.walking = true;
+      setPageId(to.page);
+      setMotionId(to.motion);
+    };
+    return window.studio.onNav(walk);
+  }, [doc]);
 
   const frameAct = (f: Frame, a: string, arg?: unknown) => {
     if (a === "wake") activate(f.id);

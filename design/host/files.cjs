@@ -222,6 +222,8 @@ function sounds(sources, url) {
   return out;
 }
 const soundFile = (abs) => (listed.has(abs) ? abs : null);
+// online picks and kenney packs live in local/sounds, outside every source
+const allowSound = (abs) => listed.add(abs);
 
 // the src a page uses for a listed sound, copied into its assets/sfx or assets/music when it lives
 // outside the composition folder
@@ -240,7 +242,34 @@ function useSound(sources, pageUrl, abs) {
     if (!fs.existsSync(file)) fs.copyFileSync(abs, file);
     listed.add(file);
   }
-  return { src: path.relative(path.dirname(page), file).split(path.sep).join('/') };
+  const src = path.relative(path.dirname(page), file).split(path.sep).join('/');
+  // downloads carry their credit next to them, the page keeps every one in assets/credits.json
+  const credit = readCredit(`${abs}.json`);
+  if (credit) {
+    const at = path.join(path.dirname(page), 'assets', 'credits.json');
+    const all = readCredit(at) || {};
+    all[src] = credit;
+    fs.mkdirSync(path.dirname(at), { recursive: true });
+    fs.writeFileSync(at, JSON.stringify(all, null, 2) + '\n');
+  }
+  return { src };
+}
+function readCredit(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (_) {
+    return null;
+  }
+}
+// the credit for a src the page uses, from the assets/credits.json next to it
+function credit(sources, pageUrl, src) {
+  const page = resolve(sources, pageUrl);
+  const all = page && readCredit(path.join(path.dirname(page), 'assets', 'credits.json'));
+  if (!all) return null;
+  // the editor knows media by its resolved studio-file url
+  const abs = /^[a-z-]+:/i.test(src) ? resolve(sources, src) : null;
+  const rel = abs ? path.relative(path.dirname(page), abs).split(path.sep).join('/') : src;
+  return all[rel] || null;
 }
 
 // the file behind a studio-file url, only inside a listed folder
@@ -254,4 +283,4 @@ function resolve(sources, url) {
   return abs;
 }
 
-module.exports = { readSources, framesFor, resolve, sounds, soundFile, useSound, KINDS };
+module.exports = { readSources, framesFor, resolve, sounds, soundFile, allowSound, useSound, credit, KINDS };

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Bot, Box, ChevronDown, ChevronRight, Code2, Film, Image, Layers, Magnet, Music, Pause, Play, Plus, Repeat, Search, SkipBack, SkipForward, Square, StepBack, StepForward, Trash2, Type, Undo2, Volume2, VolumeX, X } from "lucide-react";
-import type { Frame } from "./types";
+import { ArrowLeft, Bot, Box, ChevronDown, ChevronRight, Code2, Copy, Film, Globe, HardDrive, Image, Layers, Magnet, Music, Pause, Play, Plus, Repeat, Search, SkipBack, SkipForward, Sparkles, Square, StepBack, StepForward, Trash2, Type, Undo2, Volume2, VolumeX, X } from "lucide-react";
+import type { Frame, OnlineSound, SoundCredit, SoundKind, SoundResults, SoundStatus } from "./types";
 
 // the studio's own motion editor for html frames. the page plays under guest/motion.js, its gsap
 // tweens, clips and css animations sit on a timeline, and every drag or field writes back into the
@@ -257,6 +257,64 @@ function KindIcon({ kind, size = 13 }: { kind: string; size?: number }) {
 
 // whole file peaks per media url, decoded once in the page and kept for the session
 const PEAKS = new Map<string, { rate: number; data: Float32Array; length: number } | null>();
+type Levels = { rate: number; data: Float32Array; length: number };
+
+// the same 10 ms levels for a sound that is not in the page yet, studio://sound is fetchable here
+const LEVELS = new Map<string, Promise<Levels | null>>();
+function levelsOf(url: string) {
+  let p = LEVELS.get(url);
+  if (!p) {
+    p = (async () => {
+      try {
+        const audio = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(await (await fetch(url)).arrayBuffer());
+        const rate = 100;
+        const step = Math.max(1, Math.floor(audio.sampleRate / rate));
+        const data = new Float32Array(Math.ceil(audio.length / step));
+        for (let ch = 0; ch < audio.numberOfChannels; ch++) {
+          const s = audio.getChannelData(ch);
+          for (let i = 0; i < data.length; i++) {
+            let m = data[i];
+            for (let j = i * step, end = Math.min(s.length, (i + 1) * step); j < end; j += 4) m = Math.max(m, Math.abs(s[j]));
+            data[i] = m;
+          }
+        }
+        return { rate, data, length: audio.duration };
+      } catch {
+        return null;
+      }
+    })();
+    LEVELS.set(url, p);
+  }
+  return p;
+}
+
+// seconds into the file where the hit is: the biggest jump in level inside the window. a whoosh has
+// no jump worth the name, its loudest point stands in
+function hitOf(lv: Levels, from = 0, to = lv.length) {
+  const a = Math.max(0, Math.floor(from * lv.rate));
+  const b = Math.min(lv.data.length, Math.ceil(to * lv.rate));
+  let peak = 0;
+  let peakAt = a;
+  for (let i = a; i < b; i++)
+    if (lv.data[i] > peak) {
+      peak = lv.data[i];
+      peakAt = i;
+    }
+  if (peak < 0.003) return null;
+  let jump = 0;
+  let jumpAt = a;
+  for (let i = a; i < b; i++) {
+    let before = 0;
+    for (let j = Math.max(0, i - 3); j < i; j++) before = Math.max(before, lv.data[j]);
+    if (lv.data[i] - before > jump) {
+      jump = lv.data[i] - before;
+      jumpAt = i;
+    }
+  }
+  return (jump >= peak * 0.35 ? jumpAt : peakAt) / lv.rate;
+}
+// alignment is for one-shots, a music bed has no single hit
+const ONE_SHOT = 15;
 
 // overlapping clips get their own lane, the rest share, so 46 short sfx take a few rows
 function pack<T extends { start: number; duration: number }>(items: T[]): T[][] {
@@ -1018,23 +1076,61 @@ export default function Motion({ frame, sound, onClose, onNote, agent }: { frame
   const counts = info ? [`${info.tweens.length} animations`, `${info.clips.filter((c) => c.tag === "audio").length} sounds`, `${info.clips.filter((c) => c.tag !== "audio").length} layers`, info.subs.length ? `${info.subs.length} nested` : ""].filter(Boolean).join(", ") : "";
   const total = NAME_W + PAD * 2 + duration * scale;
 
-  const pickSound = async (s: Sound, length: number | null, replace: Clip | null) => {
+  // a replacement keeps its hit where the old one hit, a new sound puts its hit on the playhead
+  const pickSound = async (s: Sound, length: number | null, replace: Clip | null, title?: string) => {
+    const fresh = await levelsOf(s.url);
+    const len = fresh?.length ?? length;
+    const newHit = fresh && fresh.length <= ONE_SHOT ? hitOf(fresh) : null;
+    let note = "";
     const ok = await act(async (w) => {
       const { src: rel } = (await w("useSound", { url: replace?.url ?? file.url, id: s.id })) as { src: string };
-      const name = fileOf(s.path).replace(/\.[a-z0-9]+$/i, "");
+      const name = (title ?? fileOf(s.path).replace(/\.[a-z0-9]+$/i, "")).slice(0, 48);
       if (replace) {
-        const short = length !== null && length / replace.rate < replace.duration;
-        await w("clip", { url: replace.url, clip: { id: replace.id, i: replace.i }, change: { src: rel, mediaStart: 0, name, ...(short ? { duration: r3(length! / replace.rate) } : {}) } });
+        const rate = replace.rate;
+        const change: Record<string, number | string> = { src: rel, mediaStart: 0, name };
+        const old = replace.src ? PEAKS.get(replace.src) : null;
+        const oldHit = old && old.length <= ONE_SHOT && newHit !== null ? hitOf(old, replace.mediaStart, replace.mediaStart + replace.duration * rate) : null;
+        if (oldHit !== null && newHit !== null && len) {
+          const at = replace.local + (oldHit - replace.mediaStart) / rate;
+          let start = at - newHit / rate;
+          let from = 0;
+          if (start < 0) {
+            from = -start * rate;
+            start = 0;
+          }
+          const newTail = (len - newHit) / rate;
+          // a cut tail stays cut, a full one gets the new sound's whole tail
+          const trimmed = replace.mediaStart + replace.duration * rate < old!.length - 0.05;
+          const tail = trimmed ? Math.min(newTail, Math.max(0.05, replace.local + replace.duration - at)) : newTail;
+          let dur = at - start + tail;
+          if (replace.sub === null) dur = Math.min(dur, duration - start);
+          Object.assign(change, { start: r3(start), mediaStart: r3(from), duration: r3(Math.max(0.05, dur)) });
+          note = `hit lined up at ${secs(replace.start - replace.local + at)}`;
+        } else if (len && len / rate < replace.duration) change.duration = r3(len / rate);
+        await w("clip", { url: replace.url, clip: { id: replace.id, i: replace.i }, change });
       } else {
         const all = infoRef.current?.clips ?? [];
         const track = Math.max(19, ...all.map((c) => c.track)) + 1;
-        const at = tRef.current;
-        const dur = Math.max(0.05, Math.min(length ?? 1, duration - at));
-        const out = (await w("addClip", { url: file.url, attrs: { src: rel, "data-name": name, "data-start": r3(at), "data-duration": r3(dur), "data-track-index": track, "data-volume": 0.7 } })) as { id: string };
+        const head = tRef.current;
+        let at = head;
+        let from = 0;
+        if (newHit !== null) {
+          at = head - newHit;
+          if (at < 0) {
+            from = -at;
+            at = 0;
+          }
+          note = `hit on the playhead at ${secs(head)}`;
+        }
+        const dur = Math.max(0.05, Math.min((len ?? 1) - from, duration - at));
+        const out = (await w("addClip", { url: file.url, attrs: { src: rel, "data-name": name, "data-start": r3(at), "data-duration": r3(dur), "data-track-index": track, "data-volume": 0.7, ...(from ? { "data-media-start": r3(from) } : {}) } })) as { id: string };
         selectClip.current = out.id;
       }
     });
-    if (ok) setSide({ kind: "inspect" });
+    if (ok) {
+      setSide({ kind: "inspect" });
+      if (note) onNote(note);
+    }
   };
 
   const submitDraft = async (d: Draft) => {
@@ -1049,7 +1145,7 @@ export default function Motion({ frame, sound, onClose, onNote, agent }: { frame
   };
 
   const panel = () => {
-    if (side.kind === "sounds") return <SoundBrowser url={file.url} replace={side.replace} onCancel={() => setSide({ kind: "inspect" })} onPick={(s, len) => void pickSound(s, len, side.replace)} />;
+    if (side.kind === "sounds") return <SoundBrowser url={file.url} replace={side.replace} onCancel={() => setSide({ kind: "inspect" })} onPick={(s, len, title) => void pickSound(s, len, side.replace, title)} />;
     if (side.kind === "draft") return <DraftForm draft={side.draft} onChange={(d) => setSide({ kind: "draft", draft: d })} onCancel={() => setSide({ kind: "inspect" })} onSubmit={() => void submitDraft(side.draft)} />;
     if (tween) return <TweenPanel tw={tween} sel={sel} shared={shared} src={src} section={sectionOf(tween).full} onEdit={(c) => editTween(tween, c)} onRemove={() => void removeTween(tween)} onElement={() => tween.targets[0] && setSel({ kind: "element", el: tween.targets[0] })} onSeek={seek} />;
     if (clip)
@@ -1688,6 +1784,14 @@ function TweenPanel({ tw, sel, shared, src, section, onEdit, onRemove, onElement
 function ClipPanel({ c, length, onEdit, onRemove, onReplace, onSeek, onPlay }: { c: Clip; length: number | null; onEdit(change: Record<string, number | string>): void; onRemove(): void; onReplace(): void; onSeek(t: number): void; onPlay(): void }) {
   const media = Boolean(c.src);
   const kindName = c.composition ? "nested composition" : c.tag === "audio" ? "sound" : c.tag === "video" ? "video" : "layer";
+  const [credit, setCredit] = useState<SoundCredit | null>(null);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    setCredit(null);
+    setCopied(false);
+    if (c.src) void window.studio.motion("credit", { url: c.url, src: c.src }).then(setCredit, () => {});
+  }, [c.url, c.src]);
+  const creditText = credit ? `"${credit.title}" by ${credit.author}, ${credit.license}, ${credit.url}` : "";
   return (
     <>
       <Head kind={c.composition ? "composition" : c.kind} title={c.name} sub={`${kindName}, ${c.label}`} />
@@ -1698,6 +1802,26 @@ function ClipPanel({ c, length, onEdit, onRemove, onReplace, onSeek, onPlay }: {
             {fileOf(c.src!)}
             {length ? `, ${secs(length)} long` : ""}
           </p>
+          {credit && (
+            <div className="mx-credit">
+              <span>
+                {credit.license === "CC0" ? "CC0, nothing to credit" : `${credit.license}, credit ${credit.author}`}
+                {` from ${SOURCE_NAME[credit.source as OnlineSound["source"]] ?? credit.source}`}
+              </span>
+              {credit.license !== "CC0" && (
+                <button
+                  className="icon"
+                  title={copied ? "Copied" : `Copy the credit line: ${creditText}`}
+                  onClick={() => {
+                    void navigator.clipboard.writeText(creditText);
+                    setCopied(true);
+                  }}
+                >
+                  <Copy size={12} />
+                </button>
+              )}
+            </div>
+          )}
           <div className="mx-actions">
             <button onClick={onPlay}>
               <Play size={12} /> play from here
@@ -1791,38 +1915,326 @@ function CssPanel({ a, onEdit }: { a: CssAnim; onEdit(c: { delay?: number; durat
   );
 }
 
-// sounds from the composition's folder and the sound folders next to it. listen to one, use it to
-// put it in (copied into the composition's assets when it comes from the library)
-function SoundBrowser({ url, replace, onPick, onCancel }: { url: string; replace: Clip | null; onPick(s: Sound, length: number | null): void; onCancel(): void }) {
+// where a sound comes from: online (freesound, openverse, kenney packs, ranked together in the host) or
+// the composition's folder and the sound folders next to it. use copies it into the page's assets
+type Pick = (s: Sound, length: number | null, title?: string) => void;
+function SoundBrowser({ url, replace, onPick, onCancel }: { url: string; replace: Clip | null; onPick: Pick; onCancel(): void }) {
+  const [tab, setTab] = useState<"online" | "disk">(() => (localStorage.getItem("motion-sound-tab") === "disk" ? "disk" : "online"));
+  const audio = useRef<HTMLAudioElement | null>(null);
+  const [playingId, setPlayingId] = useState<string | null>(null);
+  useEffect(() => () => audio.current?.pause(), []);
+  const play = (id: string, src: string, toggle = true) => {
+    audio.current?.pause();
+    if (toggle && playingId === id) return setPlayingId(null);
+    const a = new Audio(src);
+    a.volume = 0.8;
+    a.onended = () => setPlayingId((p) => (p === id ? null : p));
+    void a.play().catch(() => setPlayingId(null));
+    audio.current = a;
+    setPlayingId(id);
+  };
+  const stop = () => {
+    audio.current?.pause();
+    setPlayingId(null);
+  };
+  const go = (t: "online" | "disk") => {
+    stop();
+    setTab(t);
+    localStorage.setItem("motion-sound-tab", t);
+  };
+  return (
+    <>
+      <Head kind="audio" title={replace ? `Replace ${replace.name}` : "Add a sound"} sub={replace ? "keeps its volume, the new hit lands where the old one did" : "its hit lands on the playhead"} />
+      <div className="mx-choice mx-sound-tabs">
+        <button className={tab === "online" ? "on" : ""} onClick={() => go("online")}>
+          <Globe size={12} /> Online
+        </button>
+        <button className={tab === "disk" ? "on" : ""} onClick={() => go("disk")}>
+          <HardDrive size={12} /> On disk
+        </button>
+      </div>
+      {tab === "online" ? <OnlineSounds replace={replace} playingId={playingId} play={play} stop={stop} onPick={onPick} /> : <DiskSounds url={url} playingId={playingId} play={play} stop={stop} onPick={onPick} />}
+      <div className="mx-actions">
+        <button onClick={onCancel}>cancel</button>
+      </div>
+    </>
+  );
+}
+
+type Player = { playingId: string | null; play(id: string, src: string, toggle?: boolean): void; stop(): void; onPick: Pick };
+
+const SUGGEST: Record<SoundKind, string[]> = {
+  sfx: ["whoosh", "impact", "click", "pop", "riser", "ding", "glitch", "swipe", "typing", "cash register", "camera shutter", "success", "error", "bass drop", "record scratch"],
+  music: ["upbeat", "chill lofi", "hip hop beat", "electronic", "epic cinematic", "funky", "piano", "synthwave", "trap", "happy ukulele"],
+};
+const SOURCE_NAME: Record<OnlineSound["source"], string> = { freesound: "Freesound", kenney: "Kenney", jamendo: "Jamendo", wikimedia: "Wikimedia" };
+const count = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
+// a clip called whoosh-03 or impact_heavy_2 searches for what it is
+const guessQuery = (name: string) =>
+  name
+    .replace(/\.[a-z0-9]+$/i, "")
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .split(/[^a-zA-Z]+/)
+    .filter((w) => w.length > 2 && !/^(sfx|fx|snd|sound|audio|track|clip|the|and)$/i.test(w))
+    .slice(0, 3)
+    .join(" ")
+    .toLowerCase();
+
+function OnlineSounds({ replace, playingId, play, stop, onPick }: { replace: Clip | null } & Player) {
+  const [kind, setKind] = useState<SoundKind>(() => (replace && (replace.duration > ONE_SHOT || /music|song|track|bed|loop/i.test(`${replace.name} ${replace.src}`)) ? "music" : "sfx"));
+  const [q, setQ] = useState(() => (replace ? guessQuery(replace.name) || guessQuery(fileOf(replace.src || "")) : ""));
+  const [license, setLicense] = useState<"by" | "cc0">(() => (localStorage.getItem("motion-sound-license") === "cc0" ? "cc0" : "by"));
+  const [only, setOnly] = useState<OnlineSound["source"] | "all">("all");
+  const [res, setRes] = useState<SoundResults | null>(null);
+  const [like, setLike] = useState<OnlineSound | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [focus, setFocus] = useState(0);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [status, setStatus] = useState<SoundStatus | null>(null);
+  const seq = useRef(0);
+  const rows = useRef(new Map<number, HTMLDivElement>());
+
+  useEffect(() => {
+    void window.studio.motion("soundStatus").then(setStatus, () => {});
+  }, []);
+  // kenney packs come down in the background on the first search, show them arriving
+  useEffect(() => {
+    if (!status?.kenney.busy) return;
+    const id = setInterval(() => void window.studio.motion("soundStatus").then(setStatus, () => {}), 2000);
+    return () => clearInterval(id);
+  }, [status?.kenney.busy]);
+
+  useEffect(() => {
+    if (like) return;
+    const mine = ++seq.current;
+    if (!q.trim()) {
+      setRes(null);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    const id = setTimeout(() => {
+      void window.studio.motion("soundSearch", { q, kind, license }).then(
+        (r) => {
+          if (seq.current !== mine) return;
+          setRes(r);
+          setFocus(0);
+          setLoading(false);
+          setError("");
+          void window.studio.motion("soundStatus").then(setStatus, () => {});
+        },
+        (e: Error) => {
+          if (seq.current !== mine) return;
+          setLoading(false);
+          setError(e.message);
+        },
+      );
+    }, 300);
+    return () => clearTimeout(id);
+  }, [q, kind, license, like]);
+
+  const similar = (s: OnlineSound) => {
+    const mine = ++seq.current;
+    stop();
+    setLike(s);
+    setLoading(true);
+    void window.studio.motion("soundSimilar", { id: s.id, license }).then(
+      (r) => {
+        if (seq.current !== mine) return;
+        setRes(r);
+        setFocus(0);
+        setLoading(false);
+      },
+      (e: Error) => {
+        setLoading(false);
+        setError(e.message);
+      },
+    );
+  };
+
+  const list = (res?.results ?? []).filter((r) => only === "all" || r.source === only);
+  const sources = [...new Set((res?.results ?? []).map((r) => r.source))];
+
+  const use = async (s: OnlineSound) => {
+    if (busy) return;
+    stop();
+    setBusy(s.id);
+    setError("");
+    try {
+      const got = await window.studio.motion("soundFetch", { id: s.id, kind });
+      onPick({ id: got.id, path: got.path, url: got.url, size: got.size, library: true }, got.duration, s.title);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const move = (to: number) => {
+    const i = Math.max(0, Math.min(list.length - 1, to));
+    setFocus(i);
+    rows.current.get(i)?.scrollIntoView({ block: "nearest" });
+    // browsing with the arrows auditions, like a sample browser
+    if (list[i]) play(list[i].id, list[i].preview, false);
+  };
+  const keys = (e: React.KeyboardEvent) => {
+    const typing = (e.target as HTMLElement).tagName === "INPUT";
+    if (e.key === "ArrowDown") move(focus + 1);
+    else if (e.key === "ArrowUp") move(focus - 1);
+    else if (e.key === "Enter" && list[focus]) void use(list[focus]);
+    else if (e.key === " " && !typing && list[focus]) play(list[focus].id, list[focus].preview);
+    else return;
+    e.preventDefault();
+  };
+  const signIn = async () => {
+    try {
+      setStatus(await window.studio.motion("soundLogin"));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  return (
+    <div className="mx-online" onKeyDown={keys}>
+      <div className="mx-choice">
+        <button className={kind === "sfx" ? "on" : ""} onClick={() => setKind("sfx")}>
+          Sound effects
+        </button>
+        <button className={kind === "music" ? "on" : ""} onClick={() => setKind("music")}>
+          Music
+        </button>
+        <span className="mx-grow" />
+        <button
+          className={license === "cc0" ? "on" : ""}
+          title={license === "cc0" ? "Only CC0, nothing to credit. Click to also show CC BY sounds" : "CC0 and CC BY, the BY ones need a credit in the post. Click for CC0 only"}
+          onClick={() => {
+            const next = license === "cc0" ? "by" : "cc0";
+            setLicense(next);
+            localStorage.setItem("motion-sound-license", next);
+          }}
+        >
+          {license === "cc0" ? "no credit needed" : "credit ok"}
+        </button>
+      </div>
+      {like ? (
+        <div className="mx-like">
+          <Sparkles size={12} /> <span>sounds like {like.title}</span>
+          <button className="icon" title="Back to the search" onClick={() => setLike(null)}>
+            <X size={12} />
+          </button>
+        </div>
+      ) : (
+        <div className="mx-search">
+          <Search size={13} />
+          <input autoFocus placeholder={kind === "music" ? "search music, like chill lofi" : "search sounds, like whoosh or impact"} value={q} onChange={(e) => setQ(e.target.value)} />
+          {loading && <span className="mx-spin" />}
+        </div>
+      )}
+      {!q.trim() && !like && (
+        <div className="mx-suggest">
+          {SUGGEST[kind].map((w) => (
+            <button key={w} onClick={() => setQ(w)}>
+              {w}
+            </button>
+          ))}
+        </div>
+      )}
+      {sources.length > 1 && (
+        <div className="mx-suggest mx-sources">
+          {(["all", ...sources] as const).map((s) => (
+            <button key={s} className={only === s ? "on" : ""} onClick={() => setOnly(s)}>
+              {s === "all" ? `all ${res!.results.length}` : `${SOURCE_NAME[s]} ${res!.results.filter((r) => r.source === s).length}`}
+            </button>
+          ))}
+        </div>
+      )}
+      {error && <p className="mx-note">{error}</p>}
+      {res && Object.entries(res.errors).map(([k, v]) => <p key={k} className="mx-dim">{`${k} did not answer: ${v}`}</p>)}
+      {res && !list.length && !loading && <p className="mx-dim">Nothing found. Try another word, or switch to {kind === "sfx" ? "music" : "sound effects"}.</p>}
+      <div className="mx-results">
+        {list.map((s, i) => (
+          <div
+            key={s.id}
+            ref={(el) => {
+              if (el) rows.current.set(i, el);
+              else rows.current.delete(i);
+            }}
+            className={`mx-hit${playingId === s.id ? " is-playing" : ""}${focus === i ? " is-focus" : ""}`}
+            onClick={() => setFocus(i)}
+            onDoubleClick={() => void use(s)}
+          >
+            <button className="icon" onClick={() => play(s.id, s.preview)} title={playingId === s.id ? "Stop" : "Listen"}>
+              {playingId === s.id ? <Pause size={12} /> : <Play size={12} />}
+            </button>
+            <div className="mx-hit-main">
+              <span className="mx-hit-title" title={`${s.title}\n${s.tags.slice(0, 12).join(", ")}`}>
+                {s.title}
+              </span>
+              <span className="mx-hit-meta" title={`${SOURCE_NAME[s.source]}, by ${s.author}`}>
+                {s.wave && <img src={s.wave} alt="" loading="lazy" />}
+                {s.duration != null && <b>{s.duration < 10 ? s.duration.toFixed(1) : Math.round(s.duration)} s</b>}
+                <em className={s.license === "cc0" ? "is-cc0" : ""} title={s.license === "cc0" ? "nothing to credit" : "needs a credit in the post"}>
+                  {s.license === "cc0" ? "CC0" : "CC BY"}
+                </em>
+                {s.downloads != null && <span title={`${s.downloads} downloads${s.ratings ? `, rated ${s.rating?.toFixed(1)} by ${s.ratings}` : ""}`}>{count(s.downloads)}</span>}
+                {s.source !== "freesound" && <span>{SOURCE_NAME[s.source]}</span>}
+                {s.used && <span className="is-used">used before</span>}
+              </span>
+            </div>
+            {s.fsid && (
+              <button className="icon" title="Find sounds like this one" onClick={() => similar(s)}>
+                <Sparkles size={12} />
+              </button>
+            )}
+            <button className="mx-use" disabled={Boolean(busy)} onClick={() => void use(s)}>
+              {busy === s.id ? "getting" : "use"}
+            </button>
+          </div>
+        ))}
+      </div>
+      {status && (
+        <div className="mx-sound-foot">
+          {status.kenney.busy && <p className="mx-dim">getting the Kenney packs, {status.kenney.have} of {status.kenney.total}</p>}
+          {status.freesound.key &&
+            (status.freesound.signedIn ? (
+              <p className="mx-dim">
+                Freesound picks come as the original file.{" "}
+                <button className="mx-link" onClick={() => void window.studio.motion("soundLogout").then(setStatus)}>
+                  sign out
+                </button>
+              </p>
+            ) : (
+              <p className="mx-dim">
+                Freesound picks come as a 128k mp3 preview.{" "}
+                <button className="mx-link" onClick={() => void signIn()}>
+                  sign in for the original files
+                </button>
+              </p>
+            ))}
+          <p className="mx-dim">Up and down to listen, enter to use. Credits go to assets/credits.json next to the page.</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DiskSounds({ url, playingId, play, stop, onPick }: { url: string } & Player) {
   const [list, setList] = useState<Sound[] | null>(null);
   const [q, setQ] = useState("");
-  const [playingId, setPlayingId] = useState<string | null>(null);
-  const audio = useRef<HTMLAudioElement | null>(null);
   const lengths = useRef(new Map<string, number>());
   useEffect(() => {
     void window.studio.motion("sounds", { url }).then(setList, () => setList([]));
-    return () => audio.current?.pause();
   }, [url]);
-  const play = (s: Sound) => {
-    audio.current?.pause();
-    if (playingId === s.id) return setPlayingId(null);
-    const a = new Audio(s.url);
-    a.volume = 0.8;
-    a.onloadedmetadata = () => lengths.current.set(s.id, a.duration);
-    a.onended = () => setPlayingId(null);
-    void a.play().catch(() => {});
-    audio.current = a;
-    setPlayingId(s.id);
-  };
-  const use = (s: Sound) => {
-    audio.current?.pause();
-    const known = lengths.current.get(s.id);
-    if (known) return onPick(s, known);
+  const listen = (s: Sound) => {
+    play(s.id, s.url);
     const a = new Audio();
     a.preload = "metadata";
-    a.onloadedmetadata = () => onPick(s, a.duration);
-    a.onerror = () => onPick(s, null);
+    a.onloadedmetadata = () => lengths.current.set(s.id, a.duration);
     a.src = s.url;
+  };
+  const use = (s: Sound) => {
+    stop();
+    onPick(s, lengths.current.get(s.id) ?? null);
   };
   const shown = (list ?? []).filter((s) => !q || s.path.toLowerCase().includes(q.toLowerCase()));
   const groups = new Map<string, Sound[]>();
@@ -1833,10 +2245,9 @@ function SoundBrowser({ url, replace, onPick, onCancel }: { url: string; replace
   }
   return (
     <>
-      <Head kind="audio" title={replace ? `Replace ${replace.name}` : "Add a sound"} sub={replace ? "keeps its place and volume" : "goes in at the playhead"} />
       <div className="mx-search">
         <Search size={13} />
-        <input autoFocus placeholder="search sounds" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input autoFocus placeholder="search files" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
       {!list && <p className="mx-dim">looking for sounds</p>}
       {list && !list.length && <p className="mx-dim">No sound files in this folder or in an audio, sfx, sounds or music folder next to it.</p>}
@@ -1845,7 +2256,7 @@ function SoundBrowser({ url, replace, onPick, onCancel }: { url: string; replace
           <h4>{g}</h4>
           {items.map((s) => (
             <div key={s.id} className={`mx-sound${playingId === s.id ? " is-playing" : ""}`}>
-              <button className="icon" onClick={() => play(s)} title={playingId === s.id ? "Stop" : "Listen"}>
+              <button className="icon" onClick={() => listen(s)} title={playingId === s.id ? "Stop" : "Listen"}>
                 {playingId === s.id ? <Pause size={12} /> : <Play size={12} />}
               </button>
               <span title={s.path}>{fileOf(s.path)}</span>
@@ -1857,9 +2268,6 @@ function SoundBrowser({ url, replace, onPick, onCancel }: { url: string; replace
           ))}
         </div>
       ))}
-      <div className="mx-actions">
-        <button onClick={onCancel}>cancel</button>
-      </div>
     </>
   );
 }

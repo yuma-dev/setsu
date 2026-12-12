@@ -71,4 +71,5 @@ contextBridge.exposeInMainWorld('studio', {
   onSourceChanged: listen('studio:source-changed'),
   onBackend: listen('studio:backend'),
   onSpace: listen('studio:space'),
+  onNav: listen('studio:nav'),
 });

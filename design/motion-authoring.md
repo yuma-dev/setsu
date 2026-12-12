@@ -45,6 +45,8 @@ The comment that opens a paragraph names it in the timeline. `// intro: logo pop
 
 - every sound is its own `<audio>` with an id, a `data-name` and the clip attributes, one per line, together near the composition root. the editor moves, trims, slips, stretches (`data-playback-rate`), replaces and deletes these lines
 - sound files go in `assets/sfx` and `assets/music` next to the page. the editor copies library sounds there when you pick one
+- a sound downloaded from the internet gets an entry in `assets/credits.json` next to the page, keyed by its src: `{ "title", "author", "license", "url", "source" }`. only CC0 or CC BY, promos are commercial use
+- put a sound so its hit lands on the frame it belongs to, not its file start. a whoosh into a cut starts before the cut
 - volume as `data-volume`, fades as a `tl.to("#music", { volume: 0 }, ...)` tween so they show on the timeline
 - scenes that come and go use `data-start` and `data-duration` on their container rather than opacity tweens at both ends
 

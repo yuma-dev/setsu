@@ -66,6 +66,47 @@ export interface Frame {
   note?: string;
 }
 
+export type SoundKind = "sfx" | "music";
+
+// one result from the online sound search, freesound, openverse (jamendo, wikimedia) or a kenney pack
+export interface OnlineSound {
+  id: string;
+  source: "freesound" | "kenney" | "jamendo" | "wikimedia";
+  title: string;
+  author: string;
+  license: "cc0" | "by";
+  landing: string;
+  duration: number | null;
+  preview: string;
+  wave: string | null;
+  downloads?: number;
+  rating?: number;
+  ratings?: number;
+  tags: string[];
+  fsid?: number;
+  score: number;
+  used: boolean;
+}
+
+export interface SoundResults {
+  results: OnlineSound[];
+  errors: Record<string, string>;
+}
+
+export interface SoundStatus {
+  freesound: { key: boolean; signedIn: boolean; user: string | null };
+  kenney: { have: number; total: number; busy: boolean };
+}
+
+export interface SoundCredit {
+  title: string;
+  author: string;
+  license: string;
+  url: string;
+  source: string;
+  original?: boolean;
+}
+
 export interface FrameFile {
   source: string;
   /** relative to the source folder */
@@ -320,6 +361,7 @@ export interface StudioApi {
   onBackend(cb: (r: { scenario: string; state: string; code?: number }) => void): () => void;
   /** space pressed or let go while a guest had focus */
   onSpace(cb: (r: { down: boolean }) => void): () => void;
+  onNav(cb: (dir: "back" | "fwd") => void): () => void;
   setTool(tool: Mode): Promise<void>;
   mask(next?: Mask): Promise<Mask>;
   cast(next?: { on?: boolean; self?: boolean; rename?: { id: string; name: string } }): Promise<Cast>;
@@ -339,6 +381,11 @@ export interface StudioApi {
   motion(op: "removeClip", args: { url: string; clip: { id: string | null; i: number } }): Promise<{ file: string }>;
   motion(op: "sounds", args: { url: string }): Promise<{ id: string; path: string; url: string; size: number; library: boolean }[]>;
   motion(op: "useSound", args: { url: string; id: string }): Promise<{ src: string }>;
+  motion(op: "credit", args: { url: string; src: string }): Promise<SoundCredit | null>;
+  motion(op: "soundSearch", args: { q: string; kind: SoundKind; license: "by" | "cc0" }): Promise<SoundResults>;
+  motion(op: "soundSimilar", args: { id: string; license: "by" | "cc0" }): Promise<SoundResults>;
+  motion(op: "soundFetch", args: { id: string; kind: SoundKind }): Promise<{ id: string; path: string; url: string; size: number; library: boolean; name: string; duration: number | null }>;
+  motion(op: "soundStatus" | "soundLogin" | "soundLogout"): Promise<SoundStatus>;
   motion(op: "source", args: { site: { url: string; line: number; col: number } }): Promise<{ file: string; line: number; text: string; method: string }>;
   motion(op: "remove", args: { site: { url: string; line: number; col: number } }): Promise<{ file: string }>;
   motion(op: "add", args: { anchor: { url: string; line: number; col: number }; selector: string; method?: "to" | "from" | "fromTo" | "set"; vars: Record<string, string | number | boolean>; from?: Record<string, string | number | boolean>; position: number }): Promise<{ file: string; text: string }>;
