@@ -60,6 +60,20 @@ export interface Frame {
   capturedAt?: number;
   /** when the view, scenario or size last changed, a capture before it is out of date */
   changedAt?: number;
+  /** a mockup, render or image from local/sources.json instead of the app */
+  file?: FrameFile;
+  /** a release note frame, the note's version in the setsu-messages clone */
+  note?: string;
+}
+
+export interface FrameFile {
+  source: string;
+  /** relative to the source folder */
+  path: string;
+  kind: "html" | "video" | "image";
+  /** studio-file://source/path */
+  url: string;
+  mtime: number;
 }
 
 export interface FakeClip {
@@ -268,6 +282,7 @@ export interface StudioApi {
   mask(next?: Mask): Promise<Mask>;
   cast(next?: { on?: boolean; self?: boolean; rename?: { id: string; name: string } }): Promise<Cast>;
   sound(next?: boolean): Promise<boolean>;
+  reveal(frameId: string): Promise<void>;
   pick(frameId: string, cmd: "selectPath" | "parent" | "child" | "refresh" | "preview" | "clearPreview" | "editText" | "clear" | "rectOf", arg?: unknown): Promise<unknown>;
   metrics(): Promise<unknown>;
   cssSet(args: CssTarget & { prop: string; value: string }): Promise<JournalEntry | { unchanged: true }>;

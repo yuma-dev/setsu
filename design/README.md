@@ -47,6 +47,24 @@ Frames don't each run the app. A frame is a still until you click it, then it is
 
 A copy leaving a frame presses outside once, so popovers close, and keeps that frame's scroll positions. The next copy on the frame scrolls back there, any other frame starts at the top. Views that open a clip or run a script reload the next time their copy moves.
 
+## Mockups, promos and release notes
+
+These pages show things that are not the app: html mockups, rendered videos and images, from folders listed in `local/sources.json`. The folders are your own (agents/, other projects), so the list is local:
+
+```json
+[
+ { "id": "rediscover", "page": "mockups", "dir": "G:/path/to/mockups", "label": "v1", "include": ["*.html"], "exclude": ["*.tpl.html"], "size": [1600, 1092] },
+ { "id": "hook-b", "page": "promos", "dir": "G:/path/to/hook-b", "include": ["renders/*.mp4", "index.html"], "size": [1080, 1920] },
+ { "id": "messages", "page": "release-notes", "dir": "G:/path/to/setsu-messages", "include": ["media/*.mp4"], "notes": true }
+]
+```
+
+Every matching file is a frame, each folder starts a row. They are served read only as `studio-file://<id>/<path>`, so relative css, fonts and scripts load. Like app frames they are stills until clicked: a clicked html frame runs in an iframe, a video plays (with sound only when the top bar says Sound), images are shown as they are. Stills come from hidden windows, 3 at a time, about 2.3 s each, and are retaken when the file changes. Changing `sources.json` needs a restart.
+
+With `notes: true` the folder is the setsu-messages clone and every note in its feed.json gets two frames on that page: a library frame with the note in the corner, and the same with the first details block open. They use the app's own designer hooks (`setFeedOverride`, `setMediaOverride`, `showInCorner`), so what shows is the draft as the designer saved it, unpublished media included, and an edit to feed.json shows in a live note frame right away.
+
+Not in yet: the export scenes (`src/renderer/export`) need a spec per scene, and the recap demo is build scripts, neither is a file to point at.
+
 ## Where things are
 
 ```
@@ -57,6 +75,7 @@ host/catalog.cjs      pages, their frames, auto layout, the screens, states and 
 host/source.cjs       css and jsx text writeback, journal, checkpoints
 host/comments.cjs     comments and agent requests
 host/watch.cjs        app source watcher
+host/files.cjs        mockup, render and image frames from local/sources.json
 host/mcp.cjs          mcp server
 backend/              cow-fs, guards, electron shim, fake clips, all loaded before main.js
 guest/picker.js       injected into every frame: hover and select boxes, inspector info, resize handles

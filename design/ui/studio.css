@@ -525,6 +525,26 @@ button.link:hover {
   pointer-events: none;
 }
 
+.frame-video,
+.frame-iframe {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border: 0;
+}
+
+.frame-video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000;
+}
+
+.frame-iframe {
+  transform-origin: 0 0;
+  background: #fff;
+}
+
 .frame-shot.is-under {
   visibility: hidden;
 }

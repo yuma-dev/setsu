@@ -32,14 +32,17 @@ interface Props {
   onShieldDown(e: React.PointerEvent): void;
   onContextMenu(e: React.MouseEvent): void;
   onWake(): void;
+  /** frames play sound only with the top bar switch on */
+  sound: boolean;
 }
 
 // a frame sits in screen space at its on-screen size and shows its capture. the live app on top of
 // it, when there is one, comes from the guest pool (pool.ts, GuestView.tsx)
-function FrameView({ frame, rect, live, still, ready, full, stale, selected, dimmed, tags, shield, busy, onLabelDown, onShieldDown, onContextMenu, onWake }: Props) {
-  const capture = still ?? (frame.capturedAt ? `studio://capture/${encodeURIComponent(frame.id)}.png?v=${frame.capturedAt}` : null);
+function FrameView({ frame, rect, live, still, ready, full, stale, selected, dimmed, tags, shield, busy, onLabelDown, onShieldDown, onContextMenu, onWake, sound }: Props) {
+  const file = frame.file;
+  const capture = file?.kind === "image" ? file.url : still ?? (frame.capturedAt ? `studio://capture/${encodeURIComponent(frame.id)}.png?v=${frame.capturedAt}` : null);
   const state = live ? (ready ? "live" : "booting") : capture ? (stale ? "stale" : "snapshot") : "asleep";
-  const route = frame.view.route === "settings" && frame.view.section ? `settings/${frame.view.section}` : frame.view.route;
+  const route = file ? file.path : frame.view.route === "settings" && frame.view.section ? `settings/${frame.view.section}` : frame.view.route;
   const small = rect.w < 220;
 
   return (
@@ -61,8 +64,9 @@ function FrameView({ frame, rect, live, still, ready, full, stale, selected, dim
         )}
       </div>
       <div className="frame-body">
-        {capture && <img className={`frame-shot${live && ready ? " is-under" : ""}`} src={capture} alt="" draggable={false} />}
-        {!capture && !live && (
+        {capture && <img className={`frame-shot${live && ready && file?.kind !== "image" ? " is-under" : ""}`} src={capture} alt="" draggable={false} />}
+        {file && file.kind !== "image" && <FileBody file={file} frame={frame} rect={rect} live={live} still={Boolean(capture)} sound={sound} />}
+        {!capture && !live && !file && (
           <div className="frame-empty">
             <span>{route}</span>
             <small>click to make it live</small>
@@ -74,6 +78,18 @@ function FrameView({ frame, rect, live, still, ready, full, stale, selected, dim
       </div>
     </div>
   );
+}
+
+// a live mockup is an iframe at the frame's own size scaled onto the canvas, a video plays with
+// controls. not live, a video without a capture yet shows its first frame
+function FileBody({ file, frame, rect, live, still, sound }: { file: NonNullable<Frame["file"]>; frame: Frame; rect: Props["rect"]; live: boolean; still: boolean; sound: boolean }) {
+  const scale = rect.w / frame.w;
+  if (file.kind === "video") {
+    if (!live && still) return null;
+    return <video className="frame-video" src={file.url} controls={live} autoPlay={live} loop muted={!sound || !live} preload="metadata" />;
+  }
+  if (!live) return null;
+  return <iframe className="frame-iframe" src={file.url} title={frame.title} style={{ width: frame.w, height: frame.h, transform: `scale(${scale})` }} />;
 }
 
 export default memo(FrameView);

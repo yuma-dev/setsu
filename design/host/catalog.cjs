@@ -15,9 +15,9 @@ const PAGES = [
   { id: 'playtime', title: 'Playtime' },
   { id: 'recap', title: 'Recap' },
   { id: 'onboarding', title: 'Onboarding' },
-  { id: 'mockups', title: 'Mockups', later: 'old mockups get imported in milestone 5' },
-  { id: 'promos', title: 'Promos', later: 'the timeline comes in milestone 6' },
-  { id: 'release-notes', title: 'Release notes', later: 'milestone 5' },
+  { id: 'mockups', title: 'Mockups', later: 'list mockup folders in design/local/sources.json, see the readme' },
+  { id: 'promos', title: 'Promos', later: 'list render folders in design/local/sources.json, see the readme' },
+  { id: 'release-notes', title: 'Release notes', later: 'add the setsu-messages clone to design/local/sources.json with notes: true' },
 ];
 
 // the pill mounts once the eligibility check is back, a few seconds into boot
@@ -132,12 +132,17 @@ function layout(frames) {
     let x = 0;
     let y = 0;
     let rowH = 0;
+    let col = 0;
+    // frames from another mockup folder start a row of their own
+    const group = (f) => (f.file ? f.file.source : f.note ? 'notes' : '');
     list.forEach((f, i) => {
-      if (i > 0 && i % 4 === 0) {
+      if (i > 0 && (col === 4 || group(f) !== group(list[i - 1]))) {
         x = 0;
         y += rowH + GAP;
         rowH = 0;
+        col = 0;
       }
+      col++;
       slots.set(f, { x, y });
       x += f.w + GAP;
       rowH = Math.max(rowH, f.h);

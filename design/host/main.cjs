@@ -4,12 +4,13 @@
 
 const path = require('path');
 const fs = require('fs');
-const { app, BrowserWindow, ipcMain, protocol, session, net, shell, clipboard } = require('electron');
+const { app, BrowserWindow, ipcMain, protocol, session, net, shell, clipboard, nativeImage } = require('electron');
 const { spawn } = require('child_process');
 const { pathToFileURL, fileURLToPath } = require('url');
 const { Readable } = require('stream');
 const { Backend } = require('./backend.cjs');
 const catalog = require('./catalog.cjs');
+const files = require('./files.cjs');
 const source = require('./source.cjs');
 const comments = require('./comments.cjs');
 const watch = require('./watch.cjs');
@@ -25,6 +26,8 @@ const PICK_TAG = '__studio__';
 const REAL_PROFILE = path.join(app.getPath('appData'), 'Clips');
 const CAPTURES = path.join(LOCAL, 'captures');
 const DOC_PATH = path.join(LOCAL, 'canvas.json');
+const SOURCES_PATH = path.join(LOCAL, 'sources.json');
+let sources = files.readSources(SOURCES_PATH);
 const CHANNELS_PATH = path.join(LOCAL, 'channels.json');
 // the app plays its boot sound on every load; a wall of frames booting at once is noise
 const BOOT_MUTE_MS = 5000;
@@ -47,6 +50,9 @@ const RAF_CAP_MS = 80;
 app.setPath('userData', path.join(LOCAL, 'host'));
 protocol.registerSchemesAsPrivileged([
   { scheme: 'studio', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
+  // mockups and promos from local/sources.json. standard so their relative css, fonts and scripts
+  // resolve, stream for video seeking
+  { scheme: 'studio-file', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
   // frames' file:// goes through serveFile, and the player's hover scrub video loads it with
   // crossOrigin anonymous, which chromium refuses for a scheme outside its cors list
   { scheme: 'file', privileges: { supportFetchAPI: true, corsEnabled: true, stream: true } },
@@ -212,10 +218,62 @@ function setTraits(name, next) {
   return restartScenario(name, false).then(() => clean);
 }
 
+// a release note in the corner of a real library frame, read from the setsu-messages clone the
+// way the app's designer previews a draft (setFeedOverride, setMediaOverride, showInCorner).
+// open also expands the first details block, after the typing dots are gone
+function noteRun(dir, version, open) {
+  return `const repo = await import('/messages/designer/repo.ts');
+const feed = await import('/messages/feed.ts');
+const corner = await import('/messages/Corner.tsx');
+const dir = ${JSON.stringify(dir)};
+const draft = repo.readDraft(dir);
+feed.setFeedOverride(draft);
+feed.setMediaOverride((src) => repo.localMedia(dir, src));
+const note = draft.notes.find((n) => n.version === ${JSON.stringify(version)});
+for (let i = 0; i < 50 && !document.querySelector('.msg-corner'); i++) {
+  corner.showInCorner([{ id: 'studio-note', kind: 'notes', notes: [note] }]);
+  await new Promise((r) => setTimeout(r, 100));
+}
+// the card types for a moment before the text shows
+await new Promise((r) => setTimeout(r, 300));
+for (let i = 0; i < 60 && document.querySelector('.msg-corner .msg-typing'); i++) await new Promise((r) => setTimeout(r, 100));
+await new Promise((r) => setTimeout(r, 400));
+${open ? "document.querySelector('.msg-corner .msg-details-sum[aria-expanded=false]')?.click(); await new Promise((r) => setTimeout(r, 600));" : ''}`;
+}
+
+function noteFrames() {
+  const out = [];
+  for (const s of sources.filter((x) => x.notes)) {
+    const feedPath = path.join(s.dir, 'feed.json');
+    let feed;
+    try {
+      feed = JSON.parse(fs.readFileSync(feedPath, 'utf8'));
+    } catch (_) {
+      continue;
+    }
+    const at = fs.statSync(feedPath).mtimeMs;
+    for (const n of feed.notes || []) {
+      const v = String(n.version);
+      out.push({ id: `note-${v}`, page: s.page, title: `v${v}`, view: { route: 'library', run: noteRun(s.dir, v, false) }, w: 1600, h: 900, scenario: 'live', note: v, feedAt: at });
+      out.push({ id: `note-${v}-open`, page: s.page, title: `v${v}, first details open`, view: { route: 'library', run: noteRun(s.dir, v, true) }, w: 1600, h: 900, scenario: 'live', note: v, feedAt: at });
+    }
+  }
+  return out;
+}
+
 function buildFrames() {
   const removed = new Set(saved.removed || []);
-  const frames = [...catalog.defaultFrames(), ...(saved.added || [])].filter((f) => !removed.has(f.id));
-  for (const f of frames) Object.assign(f, saved.frames[f.id] || {});
+  const frames = [...catalog.defaultFrames(), ...noteFrames(), ...files.framesFor(sources), ...(saved.added || [])].filter((f) => !removed.has(f.id));
+  for (const f of frames) {
+    const fresh = { file: f.file, view: f.view };
+    Object.assign(f, saved.frames[f.id] || {});
+    // the file and the note text come from disk, a saved copy of them would be old
+    if (fresh.file) f.file = fresh.file;
+    if (f.note) f.view = { ...(f.view || {}), run: fresh.view.run };
+    // an edited mockup or draft makes the capture old
+    const at = (f.file && f.file.mtime) || f.feedAt || 0;
+    if (at > (f.changedAt || 0)) f.changedAt = at;
+  }
   doc.frames = catalog.layout(frames);
 }
 buildFrames();
@@ -879,7 +937,60 @@ async function addComment({ frameId, kind, text, element }) {
   return c;
 }
 
+// stills for file frames from hidden offscreen windows at frame size, FILE_PARALLEL at once (one
+// takes about 2.3 s, mostly the settle). html gets a moment for fonts and entry animations, a video
+// is seeked a little in so it isn't black
+const FILE_SETTLE_MS = 1500;
+const FILE_PARALLEL = 3;
+let fileRunning = 0;
+const fileWaiting = [];
+function captureFile(f) {
+  const run = async () => {
+    const abs = files.resolve(sources, f.file.url);
+    if (!abs) throw new Error(`${f.file.url} is outside the folders in local/sources.json`);
+    if (f.file.kind === 'image') return nativeImage.createFromPath(abs).toPNG();
+    const w = new BrowserWindow({ show: false, width: f.w, height: f.h, useContentSize: true, webPreferences: { offscreen: true, backgroundThrottling: false } });
+    try {
+      w.webContents.setAudioMuted(true);
+      w.webContents.setFrameRate(30);
+      if (f.file.kind === 'video') {
+        const page = `<body style="margin:0;background:#000"><video id=v src="${f.file.url}" muted preload=auto style="width:100vw;height:100vh;object-fit:contain"></video></body>`;
+        await w.loadURL(`data:text/html,${encodeURIComponent(page)}`);
+        await w.webContents.executeJavaScript(`new Promise((r) => { const v = document.getElementById('v'); const go = () => { v.currentTime = Math.min(0.5, (v.duration || 1) / 2); v.addEventListener('seeked', () => requestAnimationFrame(() => requestAnimationFrame(r)), { once: true }); }; if (v.readyState >= 1) go(); else v.addEventListener('loadedmetadata', go, { once: true }); setTimeout(r, 5000); })`);
+      } else {
+        await w.loadURL(f.file.url);
+        await new Promise((r) => setTimeout(r, FILE_SETTLE_MS));
+      }
+      return (await w.webContents.capturePage()).toPNG();
+    } finally {
+      w.destroy();
+    }
+  };
+  return new Promise((resolve, reject) => {
+    const go = () => {
+      fileRunning++;
+      run()
+        .then(resolve, reject)
+        .finally(() => {
+          fileRunning--;
+          if (fileWaiting.length) fileWaiting.shift()();
+        });
+    };
+    if (fileRunning < FILE_PARALLEL) go();
+    else fileWaiting.push(go);
+  });
+}
+
 async function capture(frameId) {
+  const ff = frameById(frameId);
+  if (ff && ff.file) {
+    const png = await captureFile(ff);
+    fs.mkdirSync(CAPTURES, { recursive: true });
+    fs.writeFileSync(path.join(CAPTURES, `${frameId}.png`), png);
+    const at = Date.now();
+    updateFrame(frameId, { capturedAt: at });
+    return { url: `studio://capture/${encodeURIComponent(frameId)}.png?v=${at}`, at, png };
+  }
   const g = guestForFrame(frameId);
   if (!g) throw new Error(`frame ${frameId} is not live`);
   // the ui puts the guest at zoom 1 before asking, so this is frame size and sharp
@@ -972,6 +1083,11 @@ ipcMain.handle('studio:navigate', fromUi(async (frameId) => {
   const f = frameById(frameId);
   if (g && f) await reapply(g, f);
 }));
+ipcMain.handle('studio:reveal', fromUi((frameId) => {
+  const f = frameById(frameId);
+  const abs = f && f.file && files.resolve(sources, f.file.url);
+  if (abs) shell.showItemInFolder(abs);
+}));
 ipcMain.handle('studio:devtools', fromUi((frameId) => {
   const g = guestForFrame(frameId);
   if (g) g.wc.openDevTools({ mode: 'detach' });
@@ -1058,6 +1174,36 @@ async function studioMetrics() {
   }
   const sum = (rows) => rows.reduce((n, r) => n + (r.mb || 0), 0);
   return { totalMb: sum(guestRows) + sum(host) + sum(backendRows), guests: guestRows, host, backends: backendRows };
+}
+
+// an edited mockup, a new render or a changed draft feed rebuilds the frames, captures older than the
+// file are retaken by the sweep
+let sourceWatchers = [];
+function watchSources() {
+  for (const w of sourceWatchers) w.close();
+  sourceWatchers = [];
+  let t = null;
+  const changed = (src, name) => {
+    clearTimeout(t);
+    t = setTimeout(() => {
+      buildFrames();
+      pushDoc();
+      // a live note frame shows the new draft right away
+      if (src.notes && /feed\.json$/.test(String(name || ''))) {
+        for (const g of guests.values()) {
+          const f = g.frameId && frameById(g.frameId);
+          if (f && f.note && !g.wc.isDestroyed()) reapply(g, f).catch(() => {});
+        }
+      }
+    }, 400);
+  };
+  for (const s of sources) {
+    try {
+      sourceWatchers.push(fs.watch(s.dir, { recursive: true }, (_, name) => changed(s, name)));
+    } catch (error) {
+      console.warn(`studio: can't watch ${s.dir}: ${error.message}`);
+    }
+  }
 }
 
 function startWatching() {
@@ -1151,6 +1297,13 @@ app.whenReady().then(() => {
     const file = path.join(dirs[u.host], path.basename(decodeURIComponent(u.pathname)));
     return net.fetch(pathToFileURL(file).href);
   });
+  protocol.handle('studio-file', (req) => {
+    const abs = files.resolve(sources, req.url);
+    if (!abs) return new Response('not in local/sources.json', { status: 404 });
+    // the range header passes through so a video can seek
+    return net.fetch(pathToFileURL(abs).href, { headers: req.headers });
+  });
+  watchSources();
   cleanOldPartitions();
   routeChannels(readJson(CHANNELS_PATH, []));
   backendFor('live');

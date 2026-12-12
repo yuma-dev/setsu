@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowLeftRight, Camera, ChevronRight, Code2, Copy, Grid3x3, Maximize, Moon, RefreshCw, Sun, Trash2 } from "lucide-react";
+import { ArrowLeftRight, Camera, ChevronRight, Code2, Copy, FolderOpen, Grid3x3, Maximize, Moon, RefreshCw, Sun, Trash2 } from "lucide-react";
 import type { Catalog, Frame, Page, Traits, View } from "../types";
 import ViewPicker from "../ViewPicker";
 import { autoTitle, entryFor, statesFor, traitWords, viewLabel } from "../catalog";
@@ -60,6 +60,40 @@ export default function FramePanel({ frame, pages, scenarios, traits, catalog, l
   const toggleState = (id: string) => setView({ states: on.includes(id) ? on.filter((x) => x !== id) : [...on, id] });
   const words = traitWords(traits[frame.scenario], catalog);
 
+  if (frame.file) {
+    const f = frame.file;
+    return (
+      <div className="insp">
+        {count > 1 && <div className="multi">{count} frames selected, this is the last one picked</div>}
+        <input className="insp-title" value={title} onChange={(e) => setTitle(e.target.value)} onBlur={() => title !== frame.title && patch({ title })} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />
+        <div className="insp-id">
+          {frame.id}
+          <span className="pill">{f.kind}</span>
+        </div>
+        <section className="actions top">
+          <button onClick={onFit} title="Fit (shift 1)">
+            <Maximize size={13} /> Fit
+          </button>
+          {f.kind !== "image" && (
+            <button onClick={() => void window.studio.capture(frame.id)} title="Take the still again">
+              <Camera size={13} /> Retake still
+            </button>
+          )}
+          <button onClick={() => void window.studio.reveal(frame.id)}>
+            <FolderOpen size={13} /> Show in folder
+          </button>
+        </section>
+        <section>
+          <h4>File</h4>
+          <p className="mono">{f.path}</p>
+          <p className="hint">
+            From the {f.source} folder in local/sources.json. {f.kind === "html" ? "Click the frame to run it, the still is retaken when the file changes." : f.kind === "video" ? "Click the frame to play it, with sound when the top bar says Sound." : "Shown as it is."}
+          </p>
+        </section>
+      </div>
+    );
+  }
+
   return (
     <div className="insp">
       {count > 1 && <div className="multi">{count} frames selected, this is the last one picked</div>}
@@ -89,6 +123,13 @@ export default function FramePanel({ frame, pages, scenarios, traits, catalog, l
           <Camera size={13} /> Capture
         </button>
       </section>
+
+      {frame.note && (
+        <section>
+          <h4>Release note</h4>
+          <p className="hint">v{frame.note} from the setsu-messages clone, the draft as the designer last saved it. A change to feed.json shows here right away.</p>
+        </section>
+      )}
 
       <section>
         <h4>Shows</h4>

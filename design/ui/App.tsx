@@ -266,12 +266,44 @@ export default function App() {
   const stale = useMemo(() => {
     const rank = (f: Frame) => (f.page !== pageId ? 2 : isVisible(f) ? 0 : 1);
     return (doc?.frames ?? [])
+      .filter((f) => !f.file)
       .filter((f) => !f.capturedAt || f.capturedAt < sourceAt || f.capturedAt < (f.changedAt ?? 0) || (stills[f.id] && f.capturedAt < stills[f.id].at && f.id !== active))
       .sort((a, b) => rank(a) - rank(b))
       .map((f) => f.id);
   }, [doc, pageId, sourceAt, isVisible, stills, active]);
 
-  const pool = usePool({ doc, stale, idle, warm: frames[0] ?? null });
+  const pool = usePool({ doc, stale, idle, warm: frames.find((f) => !f.file) ?? null });
+
+  // mockups and renders aren't the app, the host takes their stills in a hidden window. one at a
+  // time while idle, this page first
+  const fileStale = useMemo(
+    () =>
+      (doc?.frames ?? [])
+        .filter((f) => f.file && f.file.kind !== "image" && (!f.capturedAt || f.capturedAt < (f.changedAt ?? 0)))
+        .sort((a, b) => Number(a.page !== pageId) - Number(b.page !== pageId))
+        .map((f) => f.id),
+    [doc, pageId],
+  );
+  const fileFailed = useRef(new Set<string>());
+  // the doc changes a lot while these are taken, without the set the same frame was queued again
+  // each time. 3 at once like the host's FILE_PARALLEL
+  const fileBusy = useRef(new Set<string>());
+  const [fileTick, setFileTick] = useState(0);
+  useEffect(() => {
+    if (!idle) return;
+    for (const id of fileStale) {
+      if (fileBusy.current.size >= 3) break;
+      if (fileBusy.current.has(id) || fileFailed.current.has(id)) continue;
+      fileBusy.current.add(id);
+      window.studio
+        .capture(id)
+        .catch(() => fileFailed.current.add(id))
+        .finally(() => {
+          fileBusy.current.delete(id);
+          setFileTick((t) => t + 1);
+        });
+    }
+  }, [idle, fileStale, fileTick]);
   const { live, ready, full, wake, sleep, captureFrame } = pool;
 
   // the live frame first, then the frames nearest the middle, so the click that makes one live
@@ -284,7 +316,7 @@ export default function App() {
       const cx = viewport.w / 2;
       const cy = viewport.h / 2;
       const near = frames
-        .filter((f) => f.id !== active && !dimmed.has(f.id) && isVisible(f) && screenRect(f).w >= PREFETCH_MIN_PX)
+        .filter((f) => f.id !== active && !f.file && !dimmed.has(f.id) && isVisible(f) && screenRect(f).w >= PREFETCH_MIN_PX)
         .sort((a, b) => {
           const ra = screenRect(a);
           const rb = screenRect(b);
@@ -292,7 +324,8 @@ export default function App() {
         })
         .slice(0, PREFETCH)
         .map((f) => f.id);
-      poolWant(active ? [active, ...near] : near, new Set(frames.filter(isVisible).map((f) => f.id)));
+      const appActive = active && !frames.find((f) => f.id === active)?.file ? active : null;
+      poolWant(appActive ? [appActive, ...near] : near, new Set(frames.filter((f) => !f.file && isVisible(f)).map((f) => f.id)));
     }, PREFETCH_AFTER_MS);
     return () => window.clearTimeout(t);
   }, [frames, cam, viewport, isVisible, screenRect, draft, poolWant, dimmed, active]);
@@ -309,9 +342,9 @@ export default function App() {
     (id: string) => {
       if (activeRef.current && activeRef.current !== id) void deactivate();
       setActive(id);
-      wake(id);
+      if (!doc?.frames.find((f) => f.id === id)?.file) wake(id);
     },
-    [deactivate, wake],
+    [deactivate, wake, doc],
   );
   useEffect(() => {
     void deactivate();
@@ -1173,10 +1206,11 @@ export default function App() {
                 frame={shown}
                 rect={r}
                 full={full.has(f.id)}
-                live={f.id === active && live.has(f.id)}
-                ready={ready.has(f.id)}
+                live={f.id === active && (Boolean(f.file) || live.has(f.id))}
+                ready={Boolean(f.file) || ready.has(f.id)}
+                sound={sound}
                 still={stills[f.id] && (!f.capturedAt || stills[f.id].at > f.capturedAt) ? stills[f.id].src : null}
-                stale={Boolean(f.capturedAt && (f.capturedAt < sourceAt || f.capturedAt < (f.changedAt ?? 0)))}
+                stale={Boolean(f.capturedAt && ((!f.file && f.capturedAt < sourceAt) || f.capturedAt < (f.changedAt ?? 0)))}
                 selected={selIds.includes(f.id)}
                 dimmed={dimmed.has(f.id)}
                 tags={[...(f.view.states ?? []).map((id) => stateLabel(id, doc.catalog))]}
