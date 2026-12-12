@@ -124,6 +124,12 @@ function fakeData() {
       const handler = await shim.ipcMain.waitForHandler('get-settings', 5000);
       return handler ? handler({}) : null;
     },
+    // main.js's own handlers, so a write goes where and how the app writes it
+    invoke: async (channel, ...args) => {
+      const handler = await shim.ipcMain.waitForHandler(channel, 5000);
+      if (!handler) throw new Error(`main.js has no ${channel} handler`);
+      return handler({}, ...args);
+    },
   });
   return data;
 }

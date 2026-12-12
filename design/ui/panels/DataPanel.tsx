@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Database, Film, FlaskConical, Plus, RotateCcw, Sparkles, Star, Trash2, Upload } from "lucide-react";
-import type { Catalog, FakeClip, LibClip, Traits } from "../types";
+import type { Cast, Catalog, FakeClip, LibClip, Traits } from "../types";
+import ClipEditor from "./ClipEditor";
 import { timeAgo } from "../fields";
 
 // datetime-local wants local time without a zone
@@ -20,6 +21,7 @@ interface Props {
   scenarios: string[];
   traits: Record<string, Traits>;
   catalog: Catalog;
+  cast: Cast;
   onScenario(name: string): void;
   onNote(t: string): void;
   // bumped when the canvas added a dropped video
@@ -27,7 +29,7 @@ interface Props {
 }
 
 // fake clips for a scenario: one by hand, a batch from the generator, or a video dropped in
-export default function DataPanel({ scenario, scenarios, traits, catalog, onScenario, onNote, rev }: Props) {
+export default function DataPanel({ scenario, scenarios, traits, catalog, cast, onScenario, onNote, rev }: Props) {
   const [restarting, setRestarting] = useState(false);
   const mine = traits[scenario] ?? {};
   const setTrait = async (next: Traits) => {
@@ -163,6 +165,8 @@ export default function DataPanel({ scenario, scenarios, traits, catalog, onScen
           ))}
         </div>
       </section>
+
+      <ClipEditor scenario={scenario} clips={clips} cast={cast} onNote={onNote} onErr={err} onSaved={load} />
 
       <section>
         <h4>Add a clip</h4>

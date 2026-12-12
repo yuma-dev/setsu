@@ -132,6 +132,8 @@ function learnPeople(list, selfId) {
   const used = new Set(Object.values(cast.people).map((p) => p.name));
   for (const { id, names } of list || []) {
     const key = String(id);
+    // made up friends from the data tab are already fake
+    if (key.startsWith('studio-')) continue;
     const cur = cast.people[key];
     if (cur) {
       const more = (names || []).filter((n) => !cur.names.includes(n));
@@ -453,7 +455,7 @@ async function restartScenario(name, wipe) {
 
 // fake data ops run inside the scenario's backend, where the overlay fs is. frames reload after a
 // change since the app only rescans on its own file watcher, which never sees the overlay
-const DATA_WRITES = new Set(['add', 'remove', 'generate']);
+const DATA_WRITES = new Set(['add', 'remove', 'generate', 'edit']);
 async function scenarioData(name, op, args) {
   if (!doc.scenarios.includes(name)) throw new Error(`no scenario ${name}`);
   const value = await backendFor(name).data(op, args);

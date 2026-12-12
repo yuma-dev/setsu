@@ -274,22 +274,37 @@ function build(h) {
     {
       title: 'Fake clips',
       description:
-        "Fake clips in a scenario, for states the real library doesn't have. A fake clip points at a real video (nothing is copied) with its own name, date and favorite, and keeps the source's game and tags. op list: fake clips so far. clips: recent clips with their file names, to use as source. add: one clip. generate: count random ones dated over the last spanHours, longNames for name overflow. remove: one fake by file. Frames of the scenario reload after a change.",
+        "Fake clips in a scenario, for states the real library doesn't have. A fake clip points at a real video (nothing is copied) with its own name, date and favorite, and keeps the source's game and tags. op list: fake clips so far. clips: recent clips with their file names, to use as source. add: one clip. generate: count random ones dated over the last spanHours, longNames for name overflow. remove: one fake by file. info: one clip's name, date, favorite, tags, game and people in the call (ids). edit: any of those on any clip, real ones too, it lands in the overlay. games: game ids to pass to edit. people: ids for edit, with made up names. friend: a made up friend by name. Frames of the scenario reload after a change.",
       inputSchema: {
         scenario: z.string().optional().describe('default "live"'),
-        op: z.enum(['list', 'clips', 'add', 'generate', 'remove']),
+        op: z.enum(['list', 'clips', 'add', 'generate', 'remove', 'info', 'edit', 'games', 'people', 'friend']),
         source: z.string().optional().describe('add: clip file name from op clips, or an absolute .mp4/.mov/.avi path'),
-        name: z.string().optional().describe('add: shown name'),
+        name: z.string().optional().describe('add, edit: shown name. friend: the made up name'),
         date: z.string().optional().describe('add: ISO date, default now'),
         favorite: z.boolean().optional(),
         count: z.number().optional().describe('generate, default 6'),
         spanHours: z.number().optional().describe('generate, default 3'),
         longNames: z.boolean().optional(),
-        file: z.string().optional().describe('remove: the fake clip file'),
+        file: z.string().optional().describe('remove, info, edit: the clip file'),
+        tags: z.array(z.string()).optional().describe('edit: the whole tag list'),
+        game: z.string().nullable().optional().describe('edit: a game id from op games, null for none'),
+        people: z.array(z.string()).optional().describe('edit: everyone in the call, ids from op people'),
+        channel: z.string().optional().describe('edit: voice channel name, info and edit only say whether one is set'),
         limit: z.number().optional().describe('clips, default 300'),
       },
     },
-    async ({ scenario, op, ...args }) => text(await h.scenarioData(scenario || 'live', op, args)),
+    async ({ scenario, op, ...args }) => {
+      const value = await h.scenarioData(scenario || 'live', op, args);
+      if (op === 'info' || op === 'edit') {
+        // the voice channel name is the user's own data, agents get whether there is one
+        const { channel, ...rest } = value;
+        return text({ ...rest, channel: channel ? 'set' : null });
+      }
+      if (op !== 'people') return text(value);
+      // real gamertags stay out of agent transcripts, same as demo_cast
+      const named = new Map(h.castState().people.map((p) => [p.id, p.name]));
+      return text(value.map((p, i) => ({ id: p.id, name: p.id.startsWith('studio-') ? p.global_name : named.get(p.id) || `person ${i + 1}`, clips: p.count })));
+    },
   );
 
   // what the user points at: the element picked in the studio, comments and requests on elements

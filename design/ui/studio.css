@@ -1860,6 +1860,32 @@ button.accent:disabled {
   color: var(--warn);
 }
 
+.clip-pick .fav {
+  color: var(--warn);
+}
+
+.clip-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.insp .chip.person {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding-right: 2px;
+}
+
+.insp .chip.person button {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
 .drop-banner {
   position: absolute;
   left: 50%;

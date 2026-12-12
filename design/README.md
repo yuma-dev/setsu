@@ -39,7 +39,7 @@ A selected frame's panel says what it shows: the screen (Shows opens the same se
 
 A scenario starts from a few switches in the data tab, Starts from: the real library, the six newest clips or none (real clips are hidden in the overlay, fakes stay), signed in or out (the auth file is hidden), online or offline (outside requests fail in main.js and in the frames), and experiments as in the app or forced on (`SETSU_EXPERIMENTS`). A change restarts that scenario's main.js. New scenario has presets for each.
 
-The data tab (database icon) also adds fake clips to a scenario: pick a real clip as source and give it a name, date and favorite, generate a batch (fresh session, busy month, name overflow), or drop a video on a frame. A fake clip is an alias to the real video with its own sidecars, it keeps the source's game and tags, and goes away with a reset.
+The data tab (database icon) also adds fake clips to a scenario: pick a real clip as source and give it a name, date and favorite, generate a batch (fresh session, busy month, name overflow), or drop a video on a frame. A fake clip is an alias to the real video with its own sidecars, it keeps the source's game and tags, and goes away with a reset. Edit a clip changes any clip in the scenario, real ones too: name, date, favorite, tags, game and who was in the call, picked from people seen on other clips or made up by name. It writes the same sidecars the app reads, into the overlay, and a new tag goes into the tag list and the tag filter like typing it in the app does, or the library would hide the clip.
 
 Space pans in every tool, also while a frame has focus (outside Use the app doesn't get the key). A wheel gesture that starts on the canvas stays with the canvas until it pauses, frames passing under the pointer don't take it.
 
@@ -101,6 +101,7 @@ claude mcp add --transport http setsu-studio http://127.0.0.1:47830/mcp
 - list_views: every screen and state by id. interact: real hover, clicks, keys and typing in a live frame, not saved with it
 - what the user points at: get_selection (the picked element with source, rules and a crop), list_requests, get_request, reply_request, resolve_request
 - writes: set_css, list_tokens, journal, undo_edit. They land in the same journal as edits made by hand
+- fake_clips also has info, edit, games, people and friend for the clip editor. people and the voice channel come back as made up names and "set", never the real ones
 - demo_cast: on, self, rename. Returns ids and made up names only
 - scenarios: scenario_state, scenario_traits (what it starts from), reset_scenario, fake_clips (list, clips, add, generate, remove). evaluate_in_studio runs js in the studio window itself
 - studio_metrics: memory and cpu per running copy (with its frame), per backend and for the studio window

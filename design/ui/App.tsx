@@ -1441,7 +1441,7 @@ export default function App() {
           {tab === "comments" && <CommentsPanel comments={comments} frames={doc.frames} focusId={focusComment} onGo={goToComment} />}
           {tab === "tokens" && <TokensPanel tokens={tokens} onCommitted={() => refreshPick()} onNote={say} />}
           {tab === "journal" && <JournalPanel journal={journal} onNote={say} />}
-          {tab === "data" && <DataPanel scenario={dataScenario ?? primary?.scenario ?? "live"} scenarios={doc.scenarios} traits={doc.traits} catalog={doc.catalog} onScenario={setDataScenario} onNote={say} rev={dataRev} />}
+          {tab === "data" && <DataPanel scenario={dataScenario ?? primary?.scenario ?? "live"} scenarios={doc.scenarios} traits={doc.traits} catalog={doc.catalog} cast={cast} onScenario={setDataScenario} onNote={say} rev={dataRev} />}
         </div>
       </aside>
     </div>

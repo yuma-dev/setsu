@@ -79,6 +79,34 @@ export interface LibClip {
   favorite: boolean;
 }
 
+export interface ClipInfo {
+  file: string;
+  name: string;
+  date: string | null;
+  favorite: boolean;
+  tags: string[];
+  game: { id: string; name: string } | null;
+  /** discord ids of everyone in the call, bots left out */
+  people: string[];
+  channel: string | null;
+}
+
+export interface GameRow {
+  id: string;
+  name: string;
+  count: number;
+}
+
+export interface PersonRow {
+  id: string;
+  username: string;
+  global_name: string | null;
+  nick: string | null;
+  avatar_url: string | null;
+  /** clips they are in, 0 for a made up friend */
+  count: number;
+}
+
 export interface Page {
   id: string;
   title: string;
@@ -223,7 +251,7 @@ export interface StudioApi {
   navigate(frameId: string): Promise<void>;
   devtools(frameId: string): Promise<void>;
   resetScenario(name: string): Promise<void>;
-  data(scenario: string, op: "list" | "clips" | "add" | "remove" | "generate", args?: Record<string, unknown>): Promise<unknown>;
+  data(scenario: string, op: "list" | "clips" | "add" | "remove" | "generate" | "info" | "edit" | "games" | "people" | "friend", args?: Record<string, unknown>): Promise<unknown>;
   pathOf(file: File): string;
   addScenario(name: string, traits?: Traits): Promise<string>;
   setTraits(name: string, traits: Traits): Promise<Traits>;
