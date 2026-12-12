@@ -333,7 +333,11 @@ export interface StudioApi {
   agent(op: "skills"): Promise<string[]>;
   motion(op: "tween", args: { site: { url: string; line: number; col: number }; change: Record<string, unknown> }): Promise<{ file: string }>;
   motion(op: "clip", args: { url: string; clip: { id: string | null; i: number }; change: Record<string, number> }): Promise<{ file: string }>;
-  motion(op: "source", args: { site: { url: string; line: number; col: number } }): Promise<{ file: string; line: number; text: string }>;
+  motion(op: "source", args: { site: { url: string; line: number; col: number } }): Promise<{ file: string; line: number; text: string; method: string }>;
+  motion(op: "remove", args: { site: { url: string; line: number; col: number } }): Promise<{ file: string }>;
+  motion(op: "add", args: { anchor: { url: string; line: number; col: number }; selector: string; method?: "to" | "fromTo" | "set"; vars: Record<string, string | number>; from?: Record<string, string | number>; position: number }): Promise<{ file: string; text: string }>;
+  motion(op: "css", args: { url: string; name: string; change: { delay?: number; duration?: number } }): Promise<{ file: string }>;
+  motion(op: "sections", args: { url: string }): Promise<{ line: number; title: string }[]>;
   motion(op: "undo", args: { url: string }): Promise<{ file: string; left: number }>;
   pick(frameId: string, cmd: "selectPath" | "parent" | "child" | "refresh" | "preview" | "clearPreview" | "editText" | "clear" | "rectOf", arg?: unknown): Promise<unknown>;
   metrics(): Promise<unknown>;

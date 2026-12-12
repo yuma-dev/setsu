@@ -2647,7 +2647,7 @@ details.advanced[open] {
   inset: 0;
   z-index: 40;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) minmax(180px, 38%);
+  grid-template-rows: auto minmax(0, 1fr) minmax(200px, 42%);
   background: var(--bg);
   user-select: none;
 }
@@ -2687,7 +2687,7 @@ details.advanced[open] {
 
 .motion-main {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 260px;
+  grid-template-columns: minmax(0, 1fr) 290px;
   min-height: 0;
 }
 
@@ -2764,93 +2764,258 @@ details.advanced[open] {
   color: var(--text-2);
 }
 
-.motion-timeline {
-  display: grid;
-  grid-template-columns: 150px minmax(0, 1fr);
-  border-top: 1px solid var(--border);
-  min-height: 0;
-  overflow: auto;
-}
-
-.motion-names {
-  border-right: 1px solid var(--border);
+.motion-side .hint {
+  margin: 0;
+  color: var(--text-3);
   font-size: 11px;
-  color: var(--text-2);
-  position: sticky;
-  left: 0;
-  background: var(--bg);
-  z-index: 2;
+  line-height: 1.45;
 }
 
-.motion-ruler-name,
-.motion-ruler {
-  height: 22px;
-  border-bottom: 1px solid var(--border);
+.motion-help p + p {
+  margin-top: 8px;
 }
 
-.motion-name,
-.motion-row {
-  height: 22px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.03);
-}
-
-.motion-name {
-  padding: 0 8px;
-  line-height: 22px;
-  white-space: nowrap;
+.motion-side h4 .motion-sub {
+  margin-left: auto;
+  max-width: 60%;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.motion-keyframe {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 6px;
+  background: rgba(255, 176, 32, 0.08);
+  border: 1px solid rgba(255, 176, 32, 0.3);
+}
+
+.motion-props {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr) minmax(0, 1fr);
+  gap: 4px 6px;
+  align-items: center;
+  color: var(--text-2);
+  font-size: 11px;
+}
+
+.motion-props small {
+  color: var(--text-3);
+  font-size: 10px;
+}
+
+.motion-props .is-hot {
+  color: #ffb020;
+}
+
+.motion-props input:disabled {
+  color: var(--text-3);
+  border-style: dashed;
+}
+
+.motion-addprop {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+}
+
+.motion-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.motion-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--bg-2);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.motion-actions button:hover {
+  color: var(--text);
+  border-color: var(--border-hover);
+}
+
+.motion-actions button.is-danger:hover {
+  color: var(--bad);
+}
+
+.motion-volume {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.motion-volume input {
+  flex: 1;
+  padding: 0;
+}
+
+.motion-bar .motion-vol {
+  width: 70px;
+}
+
+.motion-src {
+  margin: 0;
+  padding: 6px 8px;
+  background: var(--bg-2);
+  border-radius: 6px;
   font-family: var(--mono);
   font-size: 10.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-2);
 }
 
-.motion-group {
-  height: 18px;
-  line-height: 18px;
-  padding: 0 8px;
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-3);
-  background: rgba(255, 255, 255, 0.02);
+/* timeline: one scroller, names stick to the left and the ruler to the top */
+.mt {
+  border-top: 1px solid var(--border);
+  overflow: auto;
+  min-height: 0;
+  font-size: 11px;
 }
 
-.motion-lanes {
-  overflow-x: auto;
-  overflow-y: visible;
-}
-
-.motion-inner {
+.mt-inner {
   position: relative;
   min-height: 100%;
 }
 
-.motion-ruler {
-  position: relative;
-  cursor: col-resize;
+.mt-row {
+  display: flex;
+  height: 22px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+}
+
+.mt-row.is-prop {
+  height: 18px;
+  background: rgba(255, 255, 255, 0.015);
+}
+
+.mt-row.is-audio {
+  height: 24px;
+}
+
+.mt-row:hover .mt-name {
+  color: var(--text);
+}
+
+.mt-name {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  flex: 0 0 210px;
+  width: 210px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  background: var(--bg);
+  border-right: 1px solid var(--border);
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: default;
+}
+
+.mt-name code {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+.mt-name small {
+  color: var(--text-3);
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.mt-chev {
+  display: inline-block;
+  width: 12px;
+  flex: none;
+}
+
+.mt-prop {
+  font-family: var(--mono);
   font-size: 10px;
   color: var(--text-3);
 }
 
-.motion-ruler span {
+.mt-head-row {
+  height: 20px;
+  cursor: pointer;
+}
+
+.mt-head-row .mt-name,
+.mt-head-row .mt-lane {
+  background: #0d0e12;
+}
+
+.mt-head-row .mt-name b {
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mt-lane {
+  position: relative;
+  flex: 1;
+}
+
+.mt-ruler-row {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  height: 22px;
+  border-bottom: 1px solid var(--border);
+}
+
+.mt-corner {
+  z-index: 4;
+  color: var(--text-3);
+  font-size: 10px;
+}
+
+.mt-ruler {
+  background: var(--bg);
+  cursor: col-resize;
+  color: var(--text-3);
+  font-size: 10px;
+}
+
+.mt-ruler span {
   position: absolute;
   top: 4px;
+  height: 18px;
   padding-left: 3px;
   border-left: 1px solid var(--border-hover);
-  height: 18px;
+  pointer-events: none;
 }
 
-.motion-row {
-  position: relative;
-}
-
-.motion-tween,
-.motion-clip {
+.mt-bar {
   position: absolute;
   top: 3px;
   height: 16px;
   border-radius: 4px;
-  background: rgba(168, 85, 247, 0.35);
+  background: rgba(168, 85, 247, 0.32);
   border: 1px solid rgba(168, 85, 247, 0.6);
   font-size: 9.5px;
   line-height: 14px;
@@ -2859,68 +3024,138 @@ details.advanced[open] {
   cursor: grab;
 }
 
-.motion-tween span,
-.motion-clip span {
-  padding: 0 4px;
+.mt-bar span {
+  position: relative;
+  padding: 0 5px;
   white-space: nowrap;
   pointer-events: none;
 }
 
-.motion-tween i,
-.motion-clip i {
+.mt-bar i {
   position: absolute;
-  right: 0;
   top: 0;
   bottom: 0;
   width: 6px;
   cursor: ew-resize;
+  z-index: 1;
 }
 
-.motion-clip {
-  background: rgba(80, 160, 255, 0.25);
+.mt-bar i.mt-in {
+  left: 0;
+}
+
+.mt-bar i.mt-out {
+  right: 0;
+}
+
+.mt-bar .mt-repeat {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  border-left: 1px dashed rgba(255, 255, 255, 0.35);
+  background: rgba(168, 85, 247, 0.18);
+  pointer-events: none;
+}
+
+.mt-bar.is-div,
+.mt-bar.is-section,
+.mt-bar.is-img,
+.mt-bar.is-span {
+  background: rgba(80, 160, 255, 0.22);
   border-color: rgba(80, 160, 255, 0.55);
 }
 
-.motion-clip.is-audio {
-  background: rgba(60, 200, 140, 0.22);
+.mt-bar.is-video {
+  background: rgba(240, 170, 60, 0.25);
+  border-color: rgba(240, 170, 60, 0.6);
+}
+
+.mt-bar.is-comp {
+  background: rgba(255, 110, 160, 0.22);
+  border-color: rgba(255, 110, 160, 0.55);
+}
+
+.mt-row.is-audio .mt-bar {
+  top: 2px;
+  height: 20px;
+  background: rgba(40, 150, 100, 0.2);
   border-color: rgba(60, 200, 140, 0.5);
 }
 
-.motion-clip.is-video {
-  background: rgba(240, 170, 60, 0.25);
-  border-color: rgba(240, 170, 60, 0.55);
+.mt-wave {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  height: 16px;
+  transform: translateY(-50%);
+  pointer-events: none;
 }
 
-.motion-tween.is-loose {
-  opacity: 0.55;
-  cursor: default;
-}
-
-.motion-tween.is-css {
+.mt-bar.is-css {
   background: rgba(255, 255, 255, 0.08);
-  border-color: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 255, 255, 0.25);
+}
+
+.mt-bar.is-loose {
+  opacity: 0.5;
   cursor: default;
 }
 
-.motion-tween.is-sel,
-.motion-clip.is-sel,
-.motion-key.is-sel {
-  outline: 2px solid #fff;
+.mt-bar.is-sel {
+  outline: 2px solid #ffb020;
   outline-offset: 0;
 }
 
-.motion-key {
+.mt-key,
+.mt-diamond {
   position: absolute;
-  top: 6px;
   width: 9px;
   height: 9px;
-  margin-left: -4px;
+  margin-left: -4.5px;
   transform: rotate(45deg);
-  background: rgba(168, 85, 247, 0.8);
+  background: #c58cff;
+  border: 1px solid rgba(0, 0, 0, 0.5);
+  cursor: grab;
+  z-index: 1;
+}
+
+.mt-key {
+  top: 6px;
+}
+
+.mt-diamond {
+  top: 4px;
+  width: 8px;
+  height: 8px;
+  margin-left: -4px;
+}
+
+.mt-diamond.is-inherited {
+  background: transparent;
+  border-color: #c58cff;
+}
+
+.mt-key.is-sel,
+.mt-diamond.is-sel {
+  background: #ffb020;
+  border-color: #ffb020;
+}
+
+.mt-seg {
+  position: absolute;
+  top: 7px;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(168, 85, 247, 0.45);
   cursor: grab;
 }
 
-.motion-head {
+.mt-seg.is-sel {
+  background: rgba(255, 176, 32, 0.6);
+}
+
+.mt-playhead {
   position: absolute;
   top: 0;
   bottom: 0;

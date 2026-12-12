@@ -2,13 +2,14 @@
 // motion editor writeback. a tween knows the line and column of the call that made it (guest/motion.js
 // reads it off the stack), that call is found again with acorn and only its arguments change:
 // a literal is replaced, an expression keeps its shape and gets an offset (b(3.5) + 0.12), so beat
-// math and shared helpers stay readable. clips are data-start / data-duration attributes in the html
+// math and shared helpers stay readable. clips are data-* attributes in the html, css animations
+// their animation declarations. one undo stack for every file the editor touched
 
 const fs = require('fs');
 const acorn = require('acorn');
 
 const METHODS = new Set(['to', 'from', 'fromTo', 'set']);
-const UNDO_MAX = 50;
+const UNDO_MAX = 80;
 
 const fmt = (n) => String(Math.round(n * 10000) / 10000);
 
@@ -21,6 +22,12 @@ function lineColToOffset(text, line, col) {
   }
   return at + col - 1;
 }
+
+const lineOf = (text, offset) => {
+  let n = 1;
+  for (let i = text.indexOf('\n'); i >= 0 && i < offset; i = text.indexOf('\n', i + 1)) n++;
+  return n;
+};
 
 // inline classic and module scripts, json and templates are skipped
 function scripts(text, isJs) {
@@ -38,37 +45,60 @@ function scripts(text, isJs) {
   return out;
 }
 
-function walk(node, fn) {
+function walk(node, fn, parent) {
   if (!node || typeof node.type !== 'string') return;
-  fn(node);
+  fn(node, parent);
   for (const k of Object.keys(node)) {
+    if (k === 'parent') continue;
     const v = node[k];
-    if (Array.isArray(v)) v.forEach((x) => walk(x, fn));
-    else if (v && typeof v.type === 'string') walk(v, fn);
+    if (Array.isArray(v)) v.forEach((x) => walk(x, fn, node));
+    else if (v && typeof v.type === 'string') walk(v, fn, node);
   }
 }
 
-function makeMotion({ resolve }) {
-  const undo = new Map();
+const parse = (code, module) => acorn.parse(code, { ecmaVersion: 'latest', sourceType: module ? 'module' : 'script', allowReturnOutsideFunction: true, allowAwaitOutsideFunction: true, allowHashBang: true });
 
+function makeMotion({ resolve }) {
+  const undo = [];
+
+  // a sub composition's inline scripts run from the editor's runtime with a sourceURL of
+  // <file>?inline=<n>, their lines count from the start of that script
   function load(url) {
-    const abs = resolve(url);
+    const u = new URL(url);
+    const inline = u.searchParams.has('inline') ? Number(u.searchParams.get('inline')) : null;
+    u.search = '';
+    u.hash = '';
+    const abs = resolve(u.href);
     if (!abs) throw new Error(`${url} is not in a folder from local/sources.json`);
-    return { abs, text: fs.readFileSync(abs, 'utf8'), isJs: /\.m?js$/i.test(abs) };
+    return { abs, url: u.href, text: fs.readFileSync(abs, 'utf8'), isJs: /\.m?js$/i.test(abs), inline };
+  }
+
+  function scriptAt(f, line, col) {
+    const list = scripts(f.text, f.isJs);
+    if (f.inline !== null) {
+      const sc = list[f.inline];
+      if (!sc) throw new Error(`no inline script ${f.inline} in ${f.abs}`);
+      const code = f.text.slice(sc.start, sc.end);
+      return { sc, pos: sc.start + lineColToOffset(code, line, col) };
+    }
+    const pos = lineColToOffset(f.text, line, col);
+    const sc = list.find((s) => pos >= s.start && pos <= s.end);
+    if (!sc) throw new Error(`no script at ${line}:${col}`);
+    return { sc, pos };
   }
 
   // the gsap call at a stack position: v8 points at the method name of tl.to(...)
   function findCall(site) {
     const f = load(site.url);
-    const pos = lineColToOffset(f.text, site.line, site.col);
-    const sc = scripts(f.text, f.isJs).find((s) => pos >= s.start && pos <= s.end);
-    if (!sc) throw new Error(`no script at ${site.line}:${site.col}`);
+    const { sc, pos } = scriptAt(f, site.line, site.col);
     const code = f.text.slice(sc.start, sc.end);
-    const ast = acorn.parse(code, { ecmaVersion: 'latest', sourceType: sc.module ? 'module' : 'script', allowReturnOutsideFunction: true, allowAwaitOutsideFunction: true, allowHashBang: true });
+    const ast = parse(code, sc.module);
     const local = pos - sc.start;
     let exact = null;
     let inner = null;
-    walk(ast, (n) => {
+    const parents = new Map();
+    walk(ast, (n, parent) => {
+      parents.set(n, parent);
       if (n.type !== 'CallExpression' || n.callee.type !== 'MemberExpression' || n.callee.computed) return;
       if (!METHODS.has(n.callee.property.name)) return;
       if (n.callee.property.start === local) exact = n;
@@ -76,7 +106,7 @@ function makeMotion({ resolve }) {
     });
     const call = exact || inner;
     if (!call) throw new Error(`no gsap call at ${site.line}:${site.col}`);
-    return { ...f, sc, code, call, method: call.callee.property.name };
+    return { ...f, sc, code, ast, parents, call, method: call.callee.property.name };
   }
 
   // number edits keep the expression: literals change, an expression gets or updates a + offset
@@ -110,6 +140,8 @@ function makeMotion({ resolve }) {
   }
 
   const keyName = (p) => (p.key.type === 'Identifier' ? p.key.name : p.key.value);
+  const quote = (code, n) => (n && n.type === 'Literal' && typeof n.value === 'string' ? code[n.start] : "'");
+  const valueText = (v, q = "'") => (typeof v === 'number' ? fmt(v) : typeof v === 'boolean' ? String(v) : `${q}${String(v).replace(new RegExp(q, 'g'), '\\' + q)}${q}`);
 
   // the edit for a key in a vars argument: its value replaced, or an add that finish() folds into one
   // edit per argument. a vars object that is a variable (pop) becomes { ...pop, key } so other
@@ -143,10 +175,8 @@ function makeMotion({ resolve }) {
 
   function save(abs, before, after) {
     if (before === after) return false;
-    const stack = undo.get(abs) || [];
-    stack.push(before);
-    if (stack.length > UNDO_MAX) stack.shift();
-    undo.set(abs, stack);
+    undo.push({ abs, before });
+    if (undo.length > UNDO_MAX) undo.shift();
     fs.writeFileSync(abs, after);
     return true;
   }
@@ -154,19 +184,19 @@ function makeMotion({ resolve }) {
   function apply(f, edits) {
     let code = f.code;
     for (const e of edits.sort((a, b) => b.start - a.start)) code = code.slice(0, e.start) + e.text + code.slice(e.end);
-    const after = f.text.slice(0, f.sc.start) + code + f.text.slice(f.sc.end);
-    save(f.abs, f.text, after);
+    save(f.abs, f.text, f.text.slice(0, f.sc.start) + code + f.text.slice(f.sc.end));
     return { file: f.abs };
   }
 
-  // change: { start: delta s, duration: { from, to }, ease, prop: { key, value, old, from } }
+  const argsOf = (method) => ({ varsAt: method === 'fromTo' ? 2 : 1, posAt: method === 'fromTo' ? 3 : 2 });
+
+  // change: { start: delta s, duration: { from, to }, ease, prop: { key, value, old, from }, remove: [keys] }
   function editTween(site, change) {
     const f = findCall(site);
     const { call, code, method } = f;
     const args = call.arguments;
     const isGlobal = call.callee.object.type === 'Identifier' && call.callee.object.name === 'gsap';
-    const varsAt = method === 'fromTo' ? 2 : 1;
-    const posAt = method === 'fromTo' ? 3 : 2;
+    const { varsAt, posAt } = argsOf(method);
     const vars = args[varsAt];
     const edits = [];
     if (change.start) {
@@ -187,32 +217,131 @@ function makeMotion({ resolve }) {
     }
     if (change.ease) {
       if (!vars) throw new Error('that call has no vars');
-      edits.push(...setKey(code, vars, 'ease', (n) => {
-        const q = n && n.type === 'Literal' && typeof n.value === 'string' ? code[n.start] : "'";
-        return `${q}${change.ease}${q}`;
-      }));
+      edits.push(...setKey(code, vars, 'ease', (n) => valueText(change.ease, quote(code, n))));
+    }
+    for (const key of ['repeat', 'yoyo', 'stagger', 'repeatDelay']) {
+      if (change[key] === undefined) continue;
+      if (!vars) throw new Error('that call has no vars');
+      edits.push(...setKey(code, vars, key, (n) => valueText(change[key], quote(code, n))));
     }
     if (change.prop) {
       const { key, value, old } = change.prop;
-      const target = change.prop.from && method === 'fromTo' ? args[1] : vars;
+      let target = vars;
+      if (change.prop.from) {
+        if (method === 'fromTo') target = args[1];
+        else if (method === 'from') target = vars;
+        else throw new Error('a to() starts from wherever the element is, give it a from value with fromTo in the code or move the keyframe before it');
+      }
       if (!target) throw new Error('that call has no vars');
-      edits.push(...setKey(code, target, key, (n) => {
-        if (typeof value === 'number') return n && typeof old === 'number' ? shift(code, n, value - old) : fmt(value);
-        const q = n && n.type === 'Literal' && typeof n.value === 'string' ? code[n.start] : "'";
-        return `${q}${String(value).replace(new RegExp(q, 'g'), '\\' + q)}${q}`;
-      }));
+      edits.push(...setKey(code, target, key, (n) => (typeof value === 'number' && n && typeof old === 'number' ? shift(code, n, value - old) : valueText(value, quote(code, n)))));
     }
     if (!edits.length) return { file: f.abs };
     return apply(f, finish(code, edits));
   }
 
+  // a call made once, at statement level. a loop or helper makes several tweens from one line, those
+  // are left to the code
+  function statementOf(f) {
+    const stmt = f.parents.get(f.call);
+    if (!stmt || stmt.type !== 'ExpressionStatement') throw new Error('that tween is part of a bigger expression, change it in the code');
+    for (let p = f.parents.get(stmt); p; p = f.parents.get(p)) {
+      if (/^(For|ForIn|ForOf|While|DoWhile)Statement$/.test(p.type) || /Function/.test(p.type)) throw new Error('that line runs in a loop or a function and makes more than one tween, change it in the code');
+    }
+    return stmt;
+  }
+
+  function removeTween(site) {
+    const f = findCall(site);
+    const stmt = statementOf(f);
+    let start = stmt.start;
+    let end = stmt.end;
+    const lineStart = f.code.lastIndexOf('\n', start - 1) + 1;
+    const lineEnd = f.code.indexOf('\n', end);
+    // the whole line goes when the call was alone on it
+    if (!f.code.slice(lineStart, start).trim() && !f.code.slice(end, lineEnd < 0 ? f.code.length : lineEnd).trim()) {
+      start = lineStart;
+      end = lineEnd < 0 ? f.code.length : lineEnd + 1;
+    }
+    return apply(f, [{ start, end, text: '' }]);
+  }
+
+  // a new tween goes at the end of the anchor's paragraph, so it lands in the same section. that is
+  // only safe when the next call has a fixed position: "<", "+=1" or no position read the timeline as
+  // it is when they run, an extra tween before them would move them. otherwise it goes after the
+  // last call on that timeline
+  function addTween({ anchor, selector, method = 'to', vars, from, position }) {
+    const f = findCall(anchor);
+    const obj = f.code.slice(f.call.callee.object.start, f.call.callee.object.end);
+    const anchorStmt = f.parents.get(f.call);
+    const level = anchorStmt && f.parents.get(anchorStmt);
+    const calls = [];
+    walk(f.ast, (n) => {
+      if (n.type !== 'CallExpression' || n.callee.type !== 'MemberExpression' || n.callee.computed || !METHODS.has(n.callee.property.name)) return;
+      if (f.code.slice(n.callee.object.start, n.callee.object.end) === obj) calls.push(n);
+    });
+    const fixed = (c) => {
+      const p = c.arguments[argsOf(c.callee.property.name).posAt];
+      return p && !(p.type === 'Literal' && typeof p.value === 'string') && p.type !== 'TemplateLiteral';
+    };
+    const body = level && Array.isArray(level.body) ? level.body : null;
+    let last = null;
+    if (body && body.includes(anchorStmt)) {
+      let i = body.indexOf(anchorStmt);
+      const tweens = (st) => calls.some((c) => c.start >= st.start && c.end <= st.end);
+      while (i + 1 < body.length && tweens(body[i + 1]) && !/\n[ \t]*\r?\n/.test(f.code.slice(body[i].end, body[i + 1].start))) i++;
+      const next = calls.filter((c) => c.start > body[i].end).sort((x, y) => x.start - y.start)[0];
+      if (!next || fixed(next)) last = body[i];
+    }
+    if (!last) {
+      last = anchorStmt;
+      for (const c of calls) {
+        const st = f.parents.get(c);
+        if (st && st.type === 'ExpressionStatement' && f.parents.get(st) === level && st.end > last.end) last = st;
+      }
+    }
+    if (!last) throw new Error('no place to put it next to the other tweens');
+    const lineStart = f.code.lastIndexOf('\n', last.start - 1) + 1;
+    const indent = /^[ \t]*/.exec(f.code.slice(lineStart))[0];
+    const obj2 = (o) => `{ ${Object.entries(o).map(([k, v]) => `${/^[A-Za-z_$][\w$]*$/.test(k) ? k : `'${k}'`}: ${valueText(v)}`).join(', ')} }`;
+    const sel = valueText(selector);
+    const pos = fmt(Math.max(0, position));
+    const callText = method === 'fromTo' ? `${obj}.fromTo(${sel}, ${obj2(from || {})}, ${obj2(vars)}, ${pos});` : `${obj}.${method}(${sel}, ${obj2(vars)}, ${pos});`;
+    const out = apply(f, [{ start: last.end, end: last.end, text: `\n${indent}${callText}` }]);
+    return { ...out, text: callText };
+  }
+
   // the call as written, for the properties panel and the agent
   function source(site) {
     const f = findCall(site);
-    return { file: f.abs, line: site.line, text: f.code.slice(f.call.start, f.call.end), method: f.method };
+    let line = site.line;
+    if (f.inline !== null) line = lineOf(f.text, f.sc.start) + site.line - 1;
+    return { file: f.abs, line, text: f.code.slice(f.call.start, f.call.end), method: f.method };
+  }
+
+  // the comment that opens the paragraph a line is in: "// intro: words on the beat". lines count
+  // the way the stack does for that url
+  function sections(url) {
+    const f = load(url);
+    const out = [];
+    const list = scripts(f.text, f.isJs);
+    const chosen = f.inline !== null ? [list[f.inline]].filter(Boolean) : list;
+    for (const sc of chosen) {
+      const code = f.text.slice(sc.start, sc.end);
+      const base = f.inline !== null ? 0 : lineOf(f.text, sc.start) - 1;
+      const lines = code.split('\n');
+      for (let i = 0; i < lines.length; i++) {
+        const m = /^\s*\/\/\s?(.*\S)\s*$/.exec(lines[i]);
+        if (!m) continue;
+        const prev = i === 0 ? '' : lines[i - 1].trim();
+        if (prev && !/^<\/?script/i.test(prev) && i !== 0) continue;
+        out.push({ line: base + i + 1, title: m[1].replace(/[.,;:]$/, '').slice(0, 80) });
+      }
+    }
+    return out;
   }
 
   // clips by id, else by their place among elements with data-start in document order
+  const CLIP_ATTRS = { start: 'data-start', duration: 'data-duration', track: 'data-track-index', volume: 'data-volume', mediaStart: 'data-media-start' };
   function editClip(url, clip, change) {
     const f = load(url);
     const re = /<([a-zA-Z][\w-]*)\b[^>]*?\bdata-start\s*=\s*(["'])[^"']*\2[^>]*>/g;
@@ -225,33 +354,83 @@ function makeMotion({ resolve }) {
         break;
       }
     }
-    if (!hit) throw new Error(`no element ${clip.id ? '#' + clip.id : clip.i} with data-start`);
+    if (!hit) throw new Error(`no element ${clip.id ? '#' + clip.id : clip.i} with data-start in ${f.abs}`);
     let tag = hit.tag;
     const setAttr = (name, v) => {
       const a = new RegExp(`(\\b${name}\\s*=\\s*)(["'])[^"']*\\2`);
       tag = a.test(tag) ? tag.replace(a, `$1$2${fmt(v)}$2`) : tag.replace(/\s*\/?>$/, (end) => ` ${name}="${fmt(v)}"${end}`);
     };
-    if (change.start !== undefined) setAttr('data-start', Math.max(0, change.start));
-    if (change.duration !== undefined) setAttr('data-duration', Math.max(0.01, change.duration));
-    if (change.track !== undefined) setAttr('data-track-index', Math.max(0, Math.round(change.track)));
+    for (const [k, attr] of Object.entries(CLIP_ATTRS)) {
+      if (change[k] === undefined) continue;
+      let v = Number(change[k]);
+      if (k === 'start' || k === 'mediaStart') v = Math.max(0, v);
+      if (k === 'duration') v = Math.max(0.01, v);
+      if (k === 'track') v = Math.max(0, Math.round(v));
+      if (k === 'volume') v = Math.max(0, Math.min(1, v));
+      setAttr(attr, v);
+    }
     save(f.abs, f.text, f.text.slice(0, hit.start) + tag + f.text.slice(hit.end));
     return { file: f.abs };
   }
 
-  function undoLast(url) {
-    const abs = resolve(url);
-    const stack = abs && undo.get(abs);
-    if (!stack || !stack.length) return { file: abs, left: 0 };
-    fs.writeFileSync(abs, stack.pop());
-    return { file: abs, left: stack.length };
+  // css animations: the animation shorthand that names it (first time is the duration, second the
+  // delay) or the longhands next to animation-name, in the page's style blocks or its local sheets
+  function editCss(url, name, change) {
+    const f = load(url);
+    const docs = [{ abs: f.abs, text: f.text }];
+    for (const m of f.text.matchAll(/<link\b[^>]*rel\s*=\s*["']?stylesheet[^>]*>/gi)) {
+      const href = (/href\s*=\s*["']([^"']+)["']/i.exec(m[0]) || [])[1];
+      if (!href || /^(https?:)?\/\//.test(href)) continue;
+      const abs = resolve(new URL(href, f.url).href);
+      if (abs && fs.existsSync(abs)) docs.push({ abs, text: fs.readFileSync(abs, 'utf8') });
+    }
+    const word = new RegExp(`(^|[\\s,])${name.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&')}(?=[\\s,;]|$)`);
+    const sec = (v) => `${fmt(v)}s`;
+    for (const d of docs) {
+      const short = /animation\s*:\s*([^;}]+)/g;
+      for (let m; (m = short.exec(d.text)); ) {
+        const parts = m[1].split(',');
+        const idx = parts.findIndex((p) => word.test(p));
+        if (idx < 0) continue;
+        let times = 0;
+        parts[idx] = parts[idx].replace(/-?\d*\.?\d+m?s\b/g, (tok) => {
+          times++;
+          if (times === 1 && change.duration !== undefined) return sec(change.duration);
+          if (times === 2 && change.delay !== undefined) return sec(change.delay);
+          return tok;
+        });
+        if (times < 2 && change.delay !== undefined) parts[idx] = parts[idx].replace(/\s*$/, ` ${times < 1 ? sec(change.duration ?? 1) + ' ' : ''}${sec(change.delay)}`);
+        if (times < 1 && change.duration !== undefined && change.delay === undefined) parts[idx] = `${parts[idx].replace(/\s*$/, '')} ${sec(change.duration)}`;
+        const start = m.index + m[0].indexOf(m[1]);
+        save(d.abs, d.text, d.text.slice(0, start) + parts.join(',') + d.text.slice(start + m[1].length));
+        return { file: d.abs };
+      }
+      const named = new RegExp(`animation-name\\s*:\\s*[^;}]*\\b${name.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&')}\\b[^;}]*;?`);
+      const m = named.exec(d.text);
+      if (!m) continue;
+      const open = d.text.lastIndexOf('{', m.index);
+      const close = d.text.indexOf('}', m.index);
+      let block = d.text.slice(open + 1, close);
+      const setDecl = (prop, v) => {
+        const re = new RegExp(`(${prop}\\s*:\\s*)[^;}]+`);
+        block = re.test(block) ? block.replace(re, `$1${sec(v)}`) : `${block.replace(/\s*$/, '')}${/;\s*$/.test(block) ? '' : ';'} ${prop}: ${sec(v)};`;
+      };
+      if (change.duration !== undefined) setDecl('animation-duration', change.duration);
+      if (change.delay !== undefined) setDecl('animation-delay', change.delay);
+      save(d.abs, d.text, d.text.slice(0, open + 1) + block + d.text.slice(close));
+      return { file: d.abs };
+    }
+    throw new Error(`no animation declaration names ${name}`);
   }
 
-  const undoCount = (url) => {
-    const abs = resolve(url);
-    return (abs && undo.get(abs) && undo.get(abs).length) || 0;
-  };
+  function undoLast() {
+    const last = undo.pop();
+    if (!last) return { left: 0 };
+    fs.writeFileSync(last.abs, last.before);
+    return { file: last.abs, left: undo.length };
+  }
 
-  return { editTween, editClip, source, undo: undoLast, undoCount };
+  return { editTween, removeTween, addTween, editClip, editCss, source, sections, undo: undoLast, undoCount: () => undo.length };
 }
 
 module.exports = { makeMotion, lineColToOffset };

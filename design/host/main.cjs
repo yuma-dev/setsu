@@ -507,7 +507,11 @@ function serveFile(name, req) {
   } catch (_) {
     return new Response('bad file url', { status: 400 });
   }
-  const file = overlayTarget(name, abs);
+  return sendFile(overlayTarget(name, abs), req);
+}
+
+// byte ranges answered here, chromium only seeks a video or audio element when it gets a 206
+function sendFile(file, req) {
   let st;
   try {
     st = file && fs.statSync(file);
@@ -1169,7 +1173,11 @@ const motion = require('./motion.cjs').makeMotion({ resolve: (url) => files.reso
 ipcMain.handle('studio:motion', fromUi((op, args) => {
   if (op === 'tween') return motion.editTween(args.site, args.change);
   if (op === 'clip') return motion.editClip(args.url, args.clip, args.change);
+  if (op === 'remove') return motion.removeTween(args.site);
+  if (op === 'add') return motion.addTween(args);
+  if (op === 'css') return motion.editCss(args.url, args.name, args.change);
   if (op === 'source') return motion.source(args.site);
+  if (op === 'sections') return motion.sections(args.url);
   if (op === 'undo') return motion.undo(args.url);
   throw new Error(`unknown motion op ${op}`);
 }));
@@ -1349,6 +1357,8 @@ function createWindow() {
       nodeIntegration: false,
       webviewTag: true,
       spellcheck: false,
+      // the motion editor plays a composition's audio from a click in the studio, not in its frame
+      autoplayPolicy: 'no-user-gesture-required',
     },
   });
   win.webContents.on('will-attach-webview', (event, prefs, params) => {
@@ -1399,8 +1409,7 @@ app.whenReady().then(() => {
       const out = at ? html.slice(0, at.index + at[0].length) + tag + html.slice(at.index + at[0].length) : tag + html;
       return new Response(out, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
     }
-    // the range header passes through so a video can seek
-    return net.fetch(pathToFileURL(abs).href, { headers: req.headers });
+    return sendFile(abs, req);
   });
   watchSources();
   cleanOldPartitions();
