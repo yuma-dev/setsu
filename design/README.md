@@ -77,6 +77,8 @@ host/comments.cjs     comments and agent requests
 host/watch.cjs        app source watcher
 host/files.cjs        mockup, render and image frames from local/sources.json
 host/mcp.cjs          mcp server
+host/t3.cjs           the studio as an mcp client of T3 Code (sign in, tool calls, uploads)
+host/agent.cjs        the agent tab: this repo's T3 threads, messages with frame or comment context
 backend/              cow-fs, guards, electron shim, fake clips, all loaded before main.js
 guest/picker.js       injected into every frame: hover and select boxes, inspector info, resize handles
 ui/                   the studio itself (App.tsx), pool.ts and GuestView.tsx for the running copies, panels/,
@@ -124,5 +126,14 @@ claude mcp add --transport http setsu-studio http://127.0.0.1:47830/mcp
 - demo_cast: on, self, rename. Returns ids and made up names only
 - scenarios: scenario_state, scenario_traits (what it starts from), reset_scenario, fake_clips (list, clips, add, generate, remove). evaluate_in_studio runs js in the studio window itself
 - studio_metrics: memory and cpu per running copy (with its frame), per backend and for the studio window
+
+### Talking to T3 Code
+
+The agent tab (the bot icon) sends messages to T3 Code threads in the project whose folder is this repo, and shows the replies. The first connect needs two things from T3:
+
+- pairing, once: T3, Settings, Sharing and access, Create link, paste the link in the tab. That signs the studio in as a device
+- approval: Connect opens T3's approval page in a studio window with a sign-in code already filled in. Pick what the studio's agent may do and approve. The token lands in `local/t3.json` and lasts about a month
+
+A message can be about the selected frame: the agent gets its id (so it can capture or drive it over this mcp) and its last still as an image. "Ask agent" on a picked element goes to the thread picked in the tab, or starts one, with the comment's prompt and crop. New threads take the model of the newest thread in the project, since T3 needs one when the project has no default. The open button shows the thread in T3's own web app.
 
 `local/` holds overlays, captures, comments, the journal and logs, with real clip names in them, and is gitignored.

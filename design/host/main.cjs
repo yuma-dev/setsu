@@ -28,6 +28,53 @@ const CAPTURES = path.join(LOCAL, 'captures');
 const DOC_PATH = path.join(LOCAL, 'canvas.json');
 const SOURCES_PATH = path.join(LOCAL, 'sources.json');
 let sources = files.readSources(SOURCES_PATH);
+// T3's approval page in a window of its own, signed in with the paired session's cookie. the
+// redirect to the studio's loopback ends it
+let t3Window = null;
+async function openT3Approval(url, st) {
+  if (!st.cookie) return shell.openExternal(url);
+  const ses = session.fromPartition('persist:t3');
+  for (const pair of st.cookie.split('; ')) {
+    const i = pair.indexOf('=');
+    await ses.cookies.set({ url: st.origin || new URL(url).origin, name: pair.slice(0, i), value: pair.slice(i + 1), httpOnly: true });
+  }
+  if (t3Window && !t3Window.isDestroyed()) t3Window.close();
+  t3Window = new BrowserWindow({ width: 560, height: 720, title: 'Connect the studio to T3 Code', parent: win || undefined, autoHideMenuBar: true, webPreferences: { partition: 'persist:t3' } });
+  t3Window.webContents.on('did-navigate', (_e, to) => {
+    if (/^http:\/\/127\.0\.0\.1:\d+\/callback/.test(to)) setTimeout(() => t3Window && !t3Window.isDestroyed() && t3Window.close(), 1200);
+  });
+  const code = await t3.signInCode();
+  // the page is react, so the value goes through the native setter and an input event
+  if (code) {
+    t3Window.webContents.on('did-finish-load', () => {
+      t3Window.webContents.executeJavaScript(`(async () => {
+        for (let i = 0; i < 50; i++) {
+          const el = document.querySelector('input[placeholder="Paste a code"]') || document.querySelector('form input[type="text"], form input:not([type])');
+          if (el) {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(code)});
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            return true;
+          }
+          await new Promise((r) => setTimeout(r, 200));
+        }
+        return false;
+      })()`).catch(() => {});
+    });
+  }
+  t3Window.loadURL(url);
+}
+const t3 = require('./t3.cjs').makeT3({ statePath: path.join(LOCAL, 't3.json'), openExternal: (url, st) => openT3Approval(url, st) });
+const agent = require('./agent.cjs').makeAgent({ t3, repo: REPO, capturesDir: CAPTURES, frameById: (id) => frameById(id), comments });
+// a thread opened in T3's own web app, signed in with the paired session
+let threadWindow = null;
+function openThread(link) {
+  if (!/^http:\/\/127\.0\.0\.1:\d+\//.test(link || '')) throw new Error('not a local T3 link');
+  if (!threadWindow || threadWindow.isDestroyed()) {
+    threadWindow = new BrowserWindow({ width: 1100, height: 820, title: 'T3 Code', autoHideMenuBar: true, webPreferences: { partition: 'persist:t3' } });
+  }
+  threadWindow.loadURL(link);
+  threadWindow.focus();
+}
 const CHANNELS_PATH = path.join(LOCAL, 'channels.json');
 // the app plays its boot sound on every load; a wall of frames booting at once is noise
 const BOOT_MUTE_MS = 5000;
@@ -1082,6 +1129,29 @@ ipcMain.handle('studio:navigate', fromUi(async (frameId) => {
   const g = guestForFrame(frameId);
   const f = frameById(frameId);
   if (g && f) await reapply(g, f);
+}));
+// the agent tab talks to T3 Code threads, see host/t3.cjs
+ipcMain.handle('studio:t3', fromUi((op, args) => {
+  if (op === 'status') return t3.status();
+  if (op === 'connect') return t3.connect();
+  if (op === 'disconnect') return t3.disconnect();
+  if (op === 'pair') return t3.pair(args.link);
+  // what the approval window shows, when a sign in hangs
+  if (op === 'approval') {
+    if (!t3Window || t3Window.isDestroyed()) return null;
+    return t3Window.webContents.executeJavaScript('({ url: location.href, text: document.body.innerText.slice(0, 600) })');
+  }
+  if (op === 'tools') return t3.tools();
+  if (op === 'call') return t3.call(args.name, args.args);
+  throw new Error(`unknown t3 op ${op}`);
+}));
+ipcMain.handle('studio:agent', fromUi((op, args) => {
+  if (op === 'threads') return agent.threads();
+  if (op === 'read') return agent.read(args.threadId);
+  if (op === 'send') return agent.send(args);
+  if (op === 'interrupt') return agent.interrupt(args.threadId);
+  if (op === 'open') return openThread(args.link);
+  throw new Error(`unknown agent op ${op}`);
 }));
 ipcMain.handle('studio:reveal', fromUi((frameId) => {
   const f = frameById(frameId);

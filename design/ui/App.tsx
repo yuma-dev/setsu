@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Database, EyeOff, FileText, History, MessageSquarePlus, MousePointer2, Palette, Plus, Pointer, RotateCcw, ScanSearch, SlidersHorizontal, MessageSquare, Users, Volume2, VolumeX } from "lucide-react";
+import { Bot, Database, EyeOff, FileText, History, MessageSquarePlus, MousePointer2, Palette, Plus, Pointer, RotateCcw, ScanSearch, SlidersHorizontal, MessageSquare, Users, Volume2, VolumeX } from "lucide-react";
 import FrameView from "./FrameView";
 import GuestView from "./GuestView";
 import { MAX_GUESTS, usePool } from "./pool";
@@ -9,6 +9,7 @@ import TokensPanel from "./panels/TokensPanel";
 import CommentsPanel from "./panels/CommentsPanel";
 import JournalPanel from "./panels/JournalPanel";
 import DataPanel from "./panels/DataPanel";
+import AgentPanel from "./panels/AgentPanel";
 import { Composer, ElementBar, FrameMenu, Pin, ZoomBar, type MenuState } from "./Overlays";
 import { defaultTarget, repoRel, sameTarget } from "./css";
 import type { Cast, Comment, CssTarget, Doc, Frame, Journal, Mask, Mode, PickInfo, PickMsg, Token } from "./types";
@@ -48,7 +49,7 @@ interface Camera {
 }
 
 type Rect = { x: number; y: number; w: number; h: number };
-type Tab = "design" | "comments" | "tokens" | "journal" | "data";
+type Tab = "design" | "comments" | "tokens" | "journal" | "data" | "agent";
 type Undo = { label: string; run(): Promise<unknown> };
 
 const store = {
@@ -113,6 +114,12 @@ export default function App() {
   const [target, setTarget] = useState<CssTarget | null>(null);
   const [composer, setComposer] = useState<{ kind: Comment["kind"] } | null>(null);
   const [tab, setTab] = useState<Tab>("design");
+  const [agentThread, setAgentThreadState] = useState<string | null>(() => localStorage.getItem("studio.agentThread"));
+  const setAgentThread = (id: string | null) => {
+    setAgentThreadState(id);
+    if (id) localStorage.setItem("studio.agentThread", id);
+    else localStorage.removeItem("studio.agentThread");
+  };
   const [comments, setComments] = useState<Comment[]>([]);
   const [journal, setJournal] = useState<Journal>({ entries: [], checkpoints: [] });
   const [tokens, setTokens] = useState<Token[]>([]);
@@ -1028,7 +1035,13 @@ export default function App() {
       const c = await window.studio.addComment({ frameId: p.frameId, kind, text, element });
       setComposer(null);
       setFocusComment(c.id);
-      say(kind === "prompt" ? "prompt copied, paste it into a T3 thread or let an agent pick it up with list_requests" : "comment pinned");
+      if (kind !== "prompt") return say("comment pinned");
+      // straight into the picked T3 thread (or a new one) when the studio is signed in
+      if (!(await window.studio.t3("status")).connected) return say("prompt copied, connect T3 in the agent tab to send it from here");
+      const r = await window.studio.agent("send", { threadId: agentThread, commentId: c.id, text });
+      setAgentThread(r.threadId);
+      setTab("agent");
+      say("sent to T3");
     } catch (error) {
       say(errText(error));
     }
@@ -1354,6 +1367,9 @@ export default function App() {
           <button className={tab === "data" ? "on" : ""} onClick={() => setTab("data")} title="Scenario: what it starts from, fake clips">
             <Database size={13} />
           </button>
+          <button className={tab === "agent" ? "on" : ""} onClick={() => setTab("agent")} title="Agent: T3 Code threads">
+            <Bot size={13} />
+          </button>
           <button className={tab === "journal" ? "on" : ""} onClick={() => setTab("journal")} title="Edit journal and checkpoints">
             <History size={13} /> {journal.entries.filter((e) => !e.undone).length || ""}
           </button>
@@ -1475,6 +1491,7 @@ export default function App() {
           {tab === "comments" && <CommentsPanel comments={comments} frames={doc.frames} focusId={focusComment} onGo={goToComment} />}
           {tab === "tokens" && <TokensPanel tokens={tokens} onCommitted={() => refreshPick()} onNote={say} />}
           {tab === "journal" && <JournalPanel journal={journal} onNote={say} />}
+          {tab === "agent" && <AgentPanel frame={primary} threadId={agentThread} onThread={setAgentThread} onNote={say} />}
           {tab === "data" && <DataPanel scenario={dataScenario ?? primary?.scenario ?? "live"} scenarios={doc.scenarios} traits={doc.traits} catalog={doc.catalog} cast={cast} onScenario={setDataScenario} onNote={say} rev={dataRev} />}
         </div>
       </aside>

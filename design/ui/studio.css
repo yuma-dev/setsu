@@ -2507,3 +2507,136 @@ details.advanced[open] {
   font-size: 12px;
   margin: 4px 0 6px;
 }
+
+/* agent tab: the log takes what the head and composer leave */
+.insp.agent {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding-bottom: 12px;
+}
+
+.insp.agent section.agent-head {
+  border-top: 0;
+  margin-top: 0;
+  padding-top: 0;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+}
+
+.agent-head select {
+  flex: 1;
+  min-width: 0;
+}
+
+.agent-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+.agent-meta .link {
+  margin-left: auto;
+}
+
+.agent-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+
+.agent-dot.is-running,
+.agent-dot.is-starting,
+.agent-dot.is-queued,
+.agent-dot.is-preparing {
+  background: var(--accent-glyph);
+}
+
+.agent-dot.is-waiting {
+  background: #e0a84a;
+}
+
+.agent-dot.is-failed {
+  background: #e05a5a;
+}
+
+.agent-log {
+  flex: 1;
+  min-height: 120px;
+  overflow: auto;
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.agent-msg {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+.agent-msg.by-you {
+  align-self: flex-end;
+  max-width: 90%;
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 9px;
+  color: var(--text);
+}
+
+.agent-compose textarea {
+  width: 100%;
+  resize: vertical;
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 7px 9px;
+  line-height: 1.45;
+}
+
+.agent-compose textarea:focus {
+  outline: none;
+  border-color: rgba(168, 85, 247, 0.5);
+}
+
+.agent-about {
+  display: flex;
+  gap: 12px;
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.agent-about label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hint.error {
+  color: #e05a5a;
+}
+
+.agent-msg code {
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 11px;
+  background: var(--bg-2);
+  border-radius: 4px;
+  padding: 0 3px;
+}
+
+.agent-msg b {
+  color: var(--text);
+}

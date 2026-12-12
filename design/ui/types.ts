@@ -190,6 +190,42 @@ export interface Comment {
   element: (Partial<PickInfo> & { rule?: { selector: string; file: string; line?: number }; also?: { path: string; source: SourceLoc | null; rule?: { selector: string; file: string } }[] }) | null;
   crop: string | null;
   replies: { at: number; by: string; text: string }[];
+  // the T3 thread it was sent to
+  thread?: string;
+}
+
+export interface T3Status {
+  connected: boolean;
+  paired: boolean;
+  origin: string | null;
+  expiresAt: number | null;
+  connecting: boolean;
+}
+
+export interface AgentThread {
+  id: string;
+  title?: string;
+  status?: string;
+  updatedAt?: string;
+  link?: string | null;
+  settled?: boolean;
+}
+
+export interface AgentItem {
+  id: string;
+  by: "you" | "agent";
+  text: string;
+  cut: boolean;
+  at: string;
+  status?: string;
+}
+
+export interface AgentSend {
+  threadId?: string | null;
+  text: string;
+  frameId?: string | null;
+  commentId?: string | null;
+  shot?: boolean;
 }
 
 export interface JournalEntry {
@@ -283,6 +319,13 @@ export interface StudioApi {
   cast(next?: { on?: boolean; self?: boolean; rename?: { id: string; name: string } }): Promise<Cast>;
   sound(next?: boolean): Promise<boolean>;
   reveal(frameId: string): Promise<void>;
+  t3(op: "status" | "connect" | "disconnect"): Promise<T3Status>;
+  t3(op: "pair", args: { link: string }): Promise<T3Status>;
+  agent(op: "threads"): Promise<AgentThread[]>;
+  agent(op: "read", args: { threadId: string }): Promise<{ thread: AgentThread; items: AgentItem[] }>;
+  agent(op: "send", args: AgentSend): Promise<{ threadId: string }>;
+  agent(op: "interrupt", args: { threadId: string }): Promise<unknown>;
+  agent(op: "open", args: { link: string }): Promise<void>;
   pick(frameId: string, cmd: "selectPath" | "parent" | "child" | "refresh" | "preview" | "clearPreview" | "editText" | "clear" | "rectOf", arg?: unknown): Promise<unknown>;
   metrics(): Promise<unknown>;
   cssSet(args: CssTarget & { prop: string; value: string }): Promise<JournalEntry | { unchanged: true }>;
