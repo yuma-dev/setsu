@@ -40,6 +40,7 @@ contextBridge.exposeInMainWorld('studio', {
   reveal: (frameId) => ipcRenderer.invoke('studio:reveal', frameId),
   t3: (op, args) => ipcRenderer.invoke('studio:t3', op, args),
   agent: (op, args) => ipcRenderer.invoke('studio:agent', op, args),
+  motion: (op, args) => ipcRenderer.invoke('studio:motion', op, args),
   pick: (frameId, cmd, arg) => ipcRenderer.invoke('studio:pick-cmd', frameId, cmd, arg),
   metrics: () => ipcRenderer.invoke('studio:metrics'),
   cssSet: (args) => ipcRenderer.invoke('studio:css-set', args),

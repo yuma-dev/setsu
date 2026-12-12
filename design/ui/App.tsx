@@ -10,6 +10,7 @@ import CommentsPanel from "./panels/CommentsPanel";
 import JournalPanel from "./panels/JournalPanel";
 import DataPanel from "./panels/DataPanel";
 import AgentPanel from "./panels/AgentPanel";
+import Motion, { type MotionContext } from "./Motion";
 import { Composer, ElementBar, FrameMenu, Pin, ZoomBar, type MenuState } from "./Overlays";
 import { defaultTarget, repoRel, sameTarget } from "./css";
 import type { Cast, Comment, CssTarget, Doc, Frame, Journal, Mask, Mode, PickInfo, PickMsg, Token } from "./types";
@@ -114,6 +115,8 @@ export default function App() {
   const [target, setTarget] = useState<CssTarget | null>(null);
   const [composer, setComposer] = useState<{ kind: Comment["kind"] } | null>(null);
   const [tab, setTab] = useState<Tab>("design");
+  const [motionId, setMotionId] = useState<string | null>(null);
+  const [agentContext, setAgentContext] = useState<MotionContext | null>(null);
   const [agentThread, setAgentThreadState] = useState<string | null>(() => localStorage.getItem("studio.agentThread"));
   const setAgentThread = (id: string | null) => {
     setAgentThreadState(id);
@@ -499,6 +502,7 @@ export default function App() {
 
   const sel = useMemo(() => frames.filter((f) => selIds.includes(f.id)), [frames, selIds]);
   const primary = sel[sel.length - 1] ?? null;
+  const motionFrame = motionId ? doc?.frames.find((f) => f.id === motionId && f.file?.kind === "html") ?? null : null;
 
   // frame operations, each with its undo
 
@@ -1351,6 +1355,19 @@ export default function App() {
             {note.text}
           </div>
         )}
+        {motionFrame && (
+          <Motion
+            key={motionFrame.id}
+            frame={motionFrame}
+            sound={sound}
+            onClose={() => setMotionId(null)}
+            onNote={say}
+            onAsk={(c) => {
+              setAgentContext(c);
+              setTab("agent");
+            }}
+          />
+        )}
       </main>
 
       <aside className="inspector">
@@ -1412,6 +1429,7 @@ export default function App() {
                   setDataScenario(name);
                   setTab("data");
                 }}
+                onMotion={primary.file?.kind === "html" ? () => setMotionId(primary.id) : undefined}
                 live={live.has(primary.id)}
                 count={sel.length}
                 onWake={() => activate(primary.id)}
@@ -1491,7 +1509,7 @@ export default function App() {
           {tab === "comments" && <CommentsPanel comments={comments} frames={doc.frames} focusId={focusComment} onGo={goToComment} />}
           {tab === "tokens" && <TokensPanel tokens={tokens} onCommitted={() => refreshPick()} onNote={say} />}
           {tab === "journal" && <JournalPanel journal={journal} onNote={say} />}
-          {tab === "agent" && <AgentPanel frame={primary} threadId={agentThread} onThread={setAgentThread} onNote={say} />}
+          {tab === "agent" && <AgentPanel frame={primary} context={agentContext} onClearContext={() => setAgentContext(null)} threadId={agentThread} onThread={setAgentThread} onNote={say} />}
           {tab === "data" && <DataPanel scenario={dataScenario ?? primary?.scenario ?? "live"} scenarios={doc.scenarios} traits={doc.traits} catalog={doc.catalog} cast={cast} onScenario={setDataScenario} onNote={say} rev={dataRev} />}
         </div>
       </aside>

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowLeftRight, Camera, ChevronRight, Code2, Copy, FolderOpen, Grid3x3, Maximize, Moon, RefreshCw, Sun, Trash2 } from "lucide-react";
+import { ArrowLeftRight, Camera, ChevronRight, Code2, Copy, Film, FolderOpen, Grid3x3, Maximize, Moon, RefreshCw, Sun, Trash2 } from "lucide-react";
 import type { Catalog, Frame, Page, Traits, View } from "../types";
 import ViewPicker from "../ViewPicker";
 import { autoTitle, entryFor, statesFor, traitWords, viewLabel } from "../catalog";
@@ -34,9 +34,10 @@ interface Props {
   onCapture(): void;
   onVariants(): void;
   onScenario(name: string): void;
+  onMotion?(): void;
 }
 
-export default function FramePanel({ frame, pages, scenarios, traits, catalog, live, count, onWake, onSleep, onFit, onRemove, onDuplicate, onCapture, onVariants, onScenario }: Props) {
+export default function FramePanel({ frame, pages, scenarios, traits, catalog, live, count, onWake, onSleep, onFit, onRemove, onDuplicate, onCapture, onVariants, onScenario, onMotion }: Props) {
   const [title, setTitle] = useState(frame.title);
   const [picker, setPicker] = useState<{ x: number; y: number } | null>(null);
   useEffect(() => setTitle(frame.title), [frame.title]);
@@ -82,6 +83,11 @@ export default function FramePanel({ frame, pages, scenarios, traits, catalog, l
           <button onClick={() => void window.studio.reveal(frame.id)}>
             <FolderOpen size={13} /> Show in folder
           </button>
+          {f.kind === "html" && onMotion && (
+            <button className="accent" onClick={onMotion} title="Timeline of its gsap tweens, clips and css animations, edits go into the file">
+              <Film size={13} /> Edit motion
+            </button>
+          )}
         </section>
         <section>
           <h4>File</h4>

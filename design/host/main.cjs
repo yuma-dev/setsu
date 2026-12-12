@@ -1162,7 +1162,16 @@ ipcMain.handle('studio:agent', fromUi((op, args) => {
   if (op === 'send') return agent.send(args);
   if (op === 'interrupt') return agent.interrupt(args.threadId);
   if (op === 'open') return openThread(args.link);
+  if (op === 'skills') return agent.skills();
   throw new Error(`unknown agent op ${op}`);
+}));
+const motion = require('./motion.cjs').makeMotion({ resolve: (url) => files.resolve(sources, url) });
+ipcMain.handle('studio:motion', fromUi((op, args) => {
+  if (op === 'tween') return motion.editTween(args.site, args.change);
+  if (op === 'clip') return motion.editClip(args.url, args.clip, args.change);
+  if (op === 'source') return motion.source(args.site);
+  if (op === 'undo') return motion.undo(args.url);
+  throw new Error(`unknown motion op ${op}`);
 }));
 ipcMain.handle('studio:reveal', fromUi((frameId) => {
   const f = frameById(frameId);
@@ -1381,6 +1390,15 @@ app.whenReady().then(() => {
   protocol.handle('studio-file', (req) => {
     const abs = files.resolve(sources, req.url);
     if (!abs) return new Response('not in local/sources.json', { status: 404 });
+    // the motion editor's copy gets guest/motion.js first. same line as <head>, so the page's own
+    // line numbers (which tweens are traced back by) stay put
+    if (new URL(req.url).searchParams.has('motion') && /\.html?$/i.test(abs)) {
+      const html = fs.readFileSync(abs, 'utf8');
+      const tag = `<script src="data:text/javascript;base64,${fs.readFileSync(path.join(__dirname, '..', 'guest', 'motion.js')).toString('base64')}"></script>`;
+      const at = /<head\b[^>]*>/i.exec(html) || /<html\b[^>]*>/i.exec(html) || /<!doctype[^>]*>/i.exec(html);
+      const out = at ? html.slice(0, at.index + at[0].length) + tag + html.slice(at.index + at[0].length) : tag + html;
+      return new Response(out, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+    }
     // the range header passes through so a video can seek
     return net.fetch(pathToFileURL(abs).href, { headers: req.headers });
   });

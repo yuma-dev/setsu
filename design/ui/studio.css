@@ -2640,3 +2640,303 @@ details.advanced[open] {
 .agent-msg b {
   color: var(--text);
 }
+
+/* motion editor: covers the canvas, stage and properties on top, timeline below */
+.motion {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) minmax(180px, 38%);
+  background: var(--bg);
+  user-select: none;
+}
+
+.motion-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.motion-bar b {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 30%;
+}
+
+.motion-sub {
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+.motion-transport {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.motion-bar input[type="range"] {
+  width: 110px;
+}
+
+.motion-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 260px;
+  min-height: 0;
+}
+
+.motion-stage {
+  position: relative;
+  overflow: hidden;
+  background: repeating-conic-gradient(#1a1a1f 0 25%, #141418 0 50%) 0 0 / 20px 20px;
+}
+
+.motion-stage iframe {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  border: 0;
+  background: #000;
+  transform-origin: center;
+}
+
+.motion-side {
+  border-left: 1px solid var(--border);
+  padding: 10px 12px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.motion-side h4 {
+  margin: 8px 0 0;
+  font-size: 11px;
+  color: var(--text-3);
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.motion-side label {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: 11px;
+}
+
+.motion-side input,
+.motion-side select {
+  min-width: 0;
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 3px 6px;
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+}
+
+.motion-side .mono {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.motion-src {
+  margin: 0;
+  padding: 6px 8px;
+  background: var(--bg-2);
+  border-radius: 6px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-2);
+}
+
+.motion-timeline {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  border-top: 1px solid var(--border);
+  min-height: 0;
+  overflow: auto;
+}
+
+.motion-names {
+  border-right: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--text-2);
+  position: sticky;
+  left: 0;
+  background: var(--bg);
+  z-index: 2;
+}
+
+.motion-ruler-name,
+.motion-ruler {
+  height: 22px;
+  border-bottom: 1px solid var(--border);
+}
+
+.motion-name,
+.motion-row {
+  height: 22px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+}
+
+.motion-name {
+  padding: 0 8px;
+  line-height: 22px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--mono);
+  font-size: 10.5px;
+}
+
+.motion-group {
+  height: 18px;
+  line-height: 18px;
+  padding: 0 8px;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-3);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.motion-lanes {
+  overflow-x: auto;
+  overflow-y: visible;
+}
+
+.motion-inner {
+  position: relative;
+  min-height: 100%;
+}
+
+.motion-ruler {
+  position: relative;
+  cursor: col-resize;
+  font-size: 10px;
+  color: var(--text-3);
+}
+
+.motion-ruler span {
+  position: absolute;
+  top: 4px;
+  padding-left: 3px;
+  border-left: 1px solid var(--border-hover);
+  height: 18px;
+}
+
+.motion-row {
+  position: relative;
+}
+
+.motion-tween,
+.motion-clip {
+  position: absolute;
+  top: 3px;
+  height: 16px;
+  border-radius: 4px;
+  background: rgba(168, 85, 247, 0.35);
+  border: 1px solid rgba(168, 85, 247, 0.6);
+  font-size: 9.5px;
+  line-height: 14px;
+  color: var(--text);
+  overflow: hidden;
+  cursor: grab;
+}
+
+.motion-tween span,
+.motion-clip span {
+  padding: 0 4px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.motion-tween i,
+.motion-clip i {
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: ew-resize;
+}
+
+.motion-clip {
+  background: rgba(80, 160, 255, 0.25);
+  border-color: rgba(80, 160, 255, 0.55);
+}
+
+.motion-clip.is-audio {
+  background: rgba(60, 200, 140, 0.22);
+  border-color: rgba(60, 200, 140, 0.5);
+}
+
+.motion-clip.is-video {
+  background: rgba(240, 170, 60, 0.25);
+  border-color: rgba(240, 170, 60, 0.55);
+}
+
+.motion-tween.is-loose {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.motion-tween.is-css {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.2);
+  cursor: default;
+}
+
+.motion-tween.is-sel,
+.motion-clip.is-sel,
+.motion-key.is-sel {
+  outline: 2px solid #fff;
+  outline-offset: 0;
+}
+
+.motion-key {
+  position: absolute;
+  top: 6px;
+  width: 9px;
+  height: 9px;
+  margin-left: -4px;
+  transform: rotate(45deg);
+  background: rgba(168, 85, 247, 0.8);
+  cursor: grab;
+}
+
+.motion-head {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: #ff5a5a;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.agent-ctx {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent-glyph);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

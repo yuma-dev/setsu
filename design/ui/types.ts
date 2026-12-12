@@ -226,6 +226,10 @@ export interface AgentSend {
   frameId?: string | null;
   commentId?: string | null;
   shot?: boolean;
+  // more context under the message, e.g. what the motion editor has selected
+  extra?: string | null;
+  // point the agent at the hyperframes skills for this message
+  skills?: boolean;
 }
 
 export interface JournalEntry {
@@ -326,6 +330,11 @@ export interface StudioApi {
   agent(op: "send", args: AgentSend): Promise<{ threadId: string }>;
   agent(op: "interrupt", args: { threadId: string }): Promise<unknown>;
   agent(op: "open", args: { link: string }): Promise<void>;
+  agent(op: "skills"): Promise<string[]>;
+  motion(op: "tween", args: { site: { url: string; line: number; col: number }; change: Record<string, unknown> }): Promise<{ file: string }>;
+  motion(op: "clip", args: { url: string; clip: { id: string | null; i: number }; change: Record<string, number> }): Promise<{ file: string }>;
+  motion(op: "source", args: { site: { url: string; line: number; col: number } }): Promise<{ file: string; line: number; text: string }>;
+  motion(op: "undo", args: { url: string }): Promise<{ file: string; left: number }>;
   pick(frameId: string, cmd: "selectPath" | "parent" | "child" | "refresh" | "preview" | "clearPreview" | "editText" | "clear" | "rectOf", arg?: unknown): Promise<unknown>;
   metrics(): Promise<unknown>;
   cssSet(args: CssTarget & { prop: string; value: string }): Promise<JournalEntry | { unchanged: true }>;

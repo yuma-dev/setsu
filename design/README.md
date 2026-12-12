@@ -79,6 +79,8 @@ host/files.cjs        mockup, render and image frames from local/sources.json
 host/mcp.cjs          mcp server
 host/t3.cjs           the studio as an mcp client of T3 Code (sign in, tool calls, uploads)
 host/agent.cjs        the agent tab: this repo's T3 threads, messages with frame or comment context
+host/motion.cjs       motion editor writeback: finds the gsap call behind a tween, edits its arguments
+guest/motion.js       injected into an html frame opened in the motion editor, plays it and traces tweens
 backend/              cow-fs, guards, electron shim, fake clips, all loaded before main.js
 guest/picker.js       injected into every frame: hover and select boxes, inspector info, resize handles
 ui/                   the studio itself (App.tsx), pool.ts and GuestView.tsx for the running copies, panels/,
@@ -126,6 +128,18 @@ claude mcp add --transport http setsu-studio http://127.0.0.1:47830/mcp
 - demo_cast: on, self, rename. Returns ids and made up names only
 - scenarios: scenario_state, scenario_traits (what it starts from), reset_scenario, fake_clips (list, clips, add, generate, remove). evaluate_in_studio runs js in the studio window itself
 - studio_metrics: memory and cpu per running copy (with its frame), per backend and for the studio window
+
+### Motion editor
+
+Edit motion on an html frame opens our own timeline for it. It works on anything built from gsap, hyperframes compositions included:
+
+- the page loads with guest/motion.js first, which catches gsap as it loads, so every tween remembers the line of the call that made it, then holds the page still and plays it from the editor
+- the timeline is read from the live gsap timeline (window.__timelines, else the global one), so times are exact whatever code built them. clips are elements with data-start / data-duration (hyperframes clips, video, audio), packed into lanes. css animations show read only
+- dragging a bar or its right edge, or typing in the panel, rewrites that call: a literal is replaced, an expression keeps its shape and gets an offset (`b(3.5)` becomes `b(3.5) + 0.12`), a shared vars object becomes `{ ...pop, duration: 0.4 }` so other tweens using it stay. a line that makes several tweens (a loop) moves them all, the panel says so
+- clips edit their data-start, data-duration and data-track-index in the html
+- ctrl z undoes the last edits, space plays, arrows step a frame, a click on the stage selects what is under it
+
+The robot button points the agent tab at the selection. The agent tab's hyperframes skills switch tells the thread to read the skills in `~/.claude/skills/hyperframes*` (or STUDIO_SKILLS_DIR) for that message. It is on by default for mockups, promos and brand frames and for motion context, off elsewhere so code work doesn't carry them.
 
 ### Talking to T3 Code
 

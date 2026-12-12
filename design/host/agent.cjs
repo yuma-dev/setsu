@@ -3,10 +3,22 @@
 // the frame or comment it is about, as text the agent can act on plus the still or crop as an image
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const MESSAGE_TYPES = new Set(['user_message', 'assistant_message']);
 const norm = (p) => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+
+// the hyperframes skills live in the user's claude skills folder. threads get pointed at them only
+// when a message asks for it, so code work elsewhere doesn't carry them
+const SKILLS_DIR = process.env.STUDIO_SKILLS_DIR || path.join(os.homedir(), '.claude', 'skills');
+function skillDirs() {
+  try {
+    return fs.readdirSync(SKILLS_DIR).filter((d) => /^hyperframes/.test(d) && fs.existsSync(path.join(SKILLS_DIR, d, 'SKILL.md')));
+  } catch (_) {
+    return [];
+  }
+}
 
 function makeAgent({ t3, repo, capturesDir, frameById, comments }) {
   let projectId = null;
@@ -54,7 +66,7 @@ function makeAgent({ t3, repo, capturesDir, frameById, comments }) {
 
   // the text of a message plus what it points at. a comment brings its own prompt (element, source,
   // css), a bare frame its id so the agent can capture or drive it
-  async function compose({ text, frameId, commentId, shot }) {
+  async function compose({ text, frameId, commentId, shot, extra, skills }) {
     const parts = [String(text || '').trim()];
     const files = [];
     const c = commentId ? comments.get(commentId) : null;
@@ -65,6 +77,10 @@ function makeAgent({ t3, repo, capturesDir, frameById, comments }) {
     }
     const f = !c && frameId ? frameById(frameId) : null;
     if (f) parts.push('', ...frameLines(f));
+    if (extra) parts.push('', String(extra));
+    if (f && f.file) parts.push(`The file is ${f.file.path} in the folder the studio lists as ${f.file.source}. Keep the animation on a paused gsap timeline (window.__timelines, or gsap calls the page runs) so the studio's motion editor can play it and move its tweens.`);
+    const dirs = skills ? skillDirs() : [];
+    if (dirs.length) parts.push('', `Use the hyperframes skills for this: read ${path.join(SKILLS_DIR, dirs.includes('hyperframes') ? 'hyperframes' : dirs[0], 'SKILL.md').replace(/\\/g, '/')} first, the others next to it (${dirs.filter((d) => d !== 'hyperframes').join(', ')}) when the task needs them.`);
     const still = path.join(capturesDir, `${(c ? c.frameId : frameId) || ''}.png`);
     if (shot && (c || f) && fs.existsSync(still)) files.push({ file: still, name: `${c ? c.frameId : frameId}.png` });
     const attachments = [];
@@ -73,8 +89,8 @@ function makeAgent({ t3, repo, capturesDir, frameById, comments }) {
   }
 
   // no thread: a new one in this project, titled by T3 from the message
-  async function send({ threadId, text, frameId, commentId, shot }) {
-    const { message, attachments } = await compose({ text, frameId, commentId, shot });
+  async function send({ threadId, text, frameId, commentId, shot, extra, skills }) {
+    const { message, attachments } = await compose({ text, frameId, commentId, shot, extra, skills });
     if (!message) throw new Error('nothing to send');
     if (!threadId) {
       const title = message.split('\n')[0].slice(0, 60);
@@ -100,7 +116,7 @@ function makeAgent({ t3, repo, capturesDir, frameById, comments }) {
 
   const interrupt = (threadId) => t3.call('t3_thread_interrupt', { threadId });
 
-  return { threads, read, send, interrupt, localLink };
+  return { threads, read, send, interrupt, localLink, skills: skillDirs };
 }
 
 module.exports = { makeAgent };

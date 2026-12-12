@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { ExternalLink, Image, Plug, Plus, RefreshCw, Send, Square } from "lucide-react";
+import { ExternalLink, Film, Image, Plug, Plus, RefreshCw, Send, Sparkles, Square, X } from "lucide-react";
 import type { AgentItem, AgentThread, Frame, T3Status } from "../types";
+import type { MotionContext } from "../Motion";
 import { timeAgo } from "../fields";
 
 const BUSY = new Set(["preparing", "queued", "starting", "running", "waiting"]);
@@ -15,7 +16,10 @@ const inline = (text: string) =>
 
 // threads of this repo's T3 project. a message can be about the selected frame, the agent gets its
 // id (it can capture it over the setsu-studio mcp) and, when asked, its last still
-export default function AgentPanel({ frame, threadId, onThread, onNote }: { frame: Frame | null; threadId: string | null; onThread(id: string | null): void; onNote(t: string): void }) {
+// pages whose frames are animations we make, the hyperframes skills are on by default there
+const MOTION_PAGES = new Set(["mockups", "promos", "brand"]);
+
+export default function AgentPanel({ frame, context, onClearContext, threadId, onThread, onNote }: { frame: Frame | null; context: MotionContext | null; onClearContext(): void; threadId: string | null; onThread(id: string | null): void; onNote(t: string): void }) {
   const [status, setStatus] = useState<T3Status | null>(null);
   const [threads, setThreads] = useState<AgentThread[]>([]);
   const [items, setItems] = useState<AgentItem[]>([]);
@@ -25,12 +29,16 @@ export default function AgentPanel({ frame, threadId, onThread, onNote }: { fram
   const [about, setAbout] = useState(true);
   const [shot, setShot] = useState(true);
   const [sending, setSending] = useState(false);
+  const [skillList, setSkillList] = useState<string[]>([]);
+  const [skills, setSkills] = useState<boolean | null>(null);
+  const skillsOn = skills ?? Boolean(context || (frame?.file && MOTION_PAGES.has(frame.page)));
   const [err, setErr] = useState<string | null>(null);
   const log = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
 
   useEffect(() => {
     void window.studio.t3("status").then(setStatus);
+    void window.studio.agent("skills").then(setSkillList, () => setSkillList([]));
   }, []);
 
   const loadThreads = () =>
@@ -95,8 +103,9 @@ export default function AgentPanel({ frame, threadId, onThread, onNote }: { fram
     setSending(true);
     setErr(null);
     try {
-      const r = await window.studio.agent("send", { threadId, text, frameId: about && frame ? frame.id : null, shot: about && shot });
+      const r = await window.studio.agent("send", { threadId, text, frameId: about && frame ? frame.id : null, shot: about && shot, extra: context?.text ?? null, skills: skillsOn && skillList.length > 0 });
       setText("");
+      onClearContext();
       stick.current = true;
       if (r.threadId && r.threadId !== threadId) onThread(r.threadId);
       setThread((t) => (t ? { ...t, status: "running" } : { id: r.threadId, status: "running" }));
@@ -209,6 +218,23 @@ export default function AgentPanel({ frame, threadId, onThread, onNote }: { fram
             if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void send();
           }}
         />
+        {context && (
+          <div className="agent-about">
+            <span className="agent-ctx">
+              <Film size={11} /> {context.label}
+            </span>
+            <button className="icon tiny" title="Leave it out" onClick={onClearContext}>
+              <X size={10} />
+            </button>
+          </div>
+        )}
+        {skillList.length > 0 && (
+          <div className="agent-about">
+            <label title={`Point the agent at ${skillList.join(", ")} for this message. On by default for mockups, promos and brand frames`}>
+              <input type="checkbox" checked={skillsOn} onChange={(e) => setSkills(e.target.checked)} /> <Sparkles size={11} /> hyperframes skills
+            </label>
+          </div>
+        )}
         {frame && (
           <div className="agent-about">
             <label>
