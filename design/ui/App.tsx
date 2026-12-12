@@ -26,6 +26,8 @@ const PREFETCH_AFTER_MS = 400;
 // the camera counts as moving until it has been still this long; the live frame shows a picture
 // meanwhile, a moving webview costs a frame or more each paint
 const MOVE_SETTLE_MS = 160;
+// frames this far outside the view stay mounted, so their picture is decoded before it scrolls in
+const CULL_MARGIN = 300;
 // old captures are refreshed once the camera and the source have been still this long
 const IDLE_MS = 1200;
 const ZOOM_MIN = 0.05;
@@ -235,7 +237,9 @@ export default function App() {
     const ro = new ResizeObserver(() => setViewport({ w: el.clientWidth, h: el.clientHeight }));
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+    // the canvas only mounts once the doc is in, with [] this ran on the boot screen and the
+    // viewport stayed 1200x800, so frames past that were culled while still on screen
+  }, [!doc]);
 
   const worldOf = useCallback((f: Frame): Rect => (draft && draft[f.id]) || { x: f.x, y: f.y, w: f.w, h: f.h }, [draft]);
   const toScreen = useCallback((r: Rect): Rect => ({ x: r.x * cam.z + cam.x, y: r.y * cam.z + cam.y, w: r.w * cam.z, h: r.h * cam.z }), [cam]);
@@ -1160,7 +1164,7 @@ export default function App() {
         <div className="world">
           {frames.map((f) => {
             const r = screenRect(f);
-            if (r.x > viewport.w || r.y > viewport.h || r.x + r.w < 0 || r.y + r.h < 0) return null;
+            if (r.x > viewport.w + CULL_MARGIN || r.y > viewport.h + CULL_MARGIN || r.x + r.w < -CULL_MARGIN || r.y + r.h < -CULL_MARGIN) return null;
             const w = worldOf(f);
             const shown = w.w !== f.w || w.h !== f.h ? { ...f, w: w.w, h: w.h } : f;
             return (
