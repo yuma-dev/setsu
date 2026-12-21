@@ -1,0 +1,140 @@
+import "fonts/Inter.ttf";
+
+export enum ThemeMode { dark, light }
+
+export struct Palette {
+    bg: color,
+    surface: color,
+    recessed: color,
+    surface-2: color,
+    surface-3: color,
+    line: color,
+    line-strong: color,
+    text: color,
+    dim: color,
+    faint: color,
+    monitor: color,
+    monitor-soft: color,
+    stream: color,
+    stream-soft: color,
+    fader-fill: color,
+    fader-cap: color,
+    on-accent: color,
+    paper: color,
+    on-paper: color,
+    ok: color,
+    warn: color,
+    danger: color,
+    danger-soft: color,
+    scrim: color,
+    shadow: color,
+}
+
+export global Theme {
+    in-out property <ThemeMode> mode: ThemeMode.dark;
+    in-out property <bool> reduce-motion: false;
+
+    out property <Palette> dark: {
+        bg: #111112,
+        surface: #1c1c1e,
+        recessed: #131315,
+        surface-2: #262629,
+        surface-3: #333338,
+        line: #ffffff0e,
+        line-strong: #ffffff1c,
+        text: #ececef,
+        dim: #8e8e93,
+        faint: #58585e,
+        monitor: #3b82f6,
+        monitor-soft: #3b82f620,
+        stream: #d99b38,
+        stream-soft: #d99b3820,
+        fader-fill: #72727a,
+        fader-cap: #e4e4e7,
+        on-accent: #ffffff,
+        paper: #ececef,
+        on-paper: #111112,
+        ok: #22c55e,
+        warn: #eab308,
+        danger: #ef4444,
+        danger-soft: #ef444422,
+        scrim: #00000080,
+        shadow: #00000088,
+    };
+    out property <Palette> light: {
+        bg: #f2f2f4,
+        surface: #ffffff,
+        recessed: #ededf0,
+        surface-2: #e6e6ea,
+        surface-3: #d8d8de,
+        line: #00000010,
+        line-strong: #00000020,
+        text: #18181b,
+        dim: #63636e,
+        faint: #9898a3,
+        monitor: #2563eb,
+        monitor-soft: #2563eb18,
+        stream: #c27d12,
+        stream-soft: #c27d1218,
+        fader-fill: #8e8e98,
+        fader-cap: #27272a,
+        on-accent: #ffffff,
+        paper: #18181b,
+        on-paper: #ffffff,
+        ok: #16a34a,
+        warn: #ca8a04,
+        danger: #dc2626,
+        danger-soft: #dc262618,
+        scrim: #18181b44,
+        shadow: #18181b24,
+    };
+    out property <Palette> palette: mode == ThemeMode.light ? light : dark;
+
+    out property <color> bg: palette.bg;
+    out property <color> surface: palette.surface;
+    out property <color> recessed: palette.recessed;
+    out property <color> surface-2: palette.surface-2;
+    out property <color> surface-3: palette.surface-3;
+    out property <color> line: palette.line;
+    out property <color> line-strong: palette.line-strong;
+    out property <color> text: palette.text;
+    out property <color> dim: palette.dim;
+    out property <color> faint: palette.faint;
+    out property <color> monitor: palette.monitor;
+    out property <color> monitor-soft: palette.monitor-soft;
+    out property <color> stream: palette.stream;
+    out property <color> stream-soft: palette.stream-soft;
+    out property <color> fader-fill: palette.fader-fill;
+    out property <color> fader-cap: palette.fader-cap;
+    out property <color> on-accent: palette.on-accent;
+    out property <color> paper: palette.paper;
+    out property <color> on-paper: palette.on-paper;
+    out property <color> ok: palette.ok;
+    out property <color> warn: palette.warn;
+    out property <color> danger: palette.danger;
+    out property <color> danger-soft: palette.danger-soft;
+    out property <color> scrim: palette.scrim;
+    out property <color> shadow: palette.shadow;
+
+    out property <string> font-family: "Inter";
+
+    out property <length> gap: 8px;
+    out property <length> pad: 12px;
+
+    out property <length> r-chip: 4px;
+    out property <length> r-control: 5px;
+    out property <length> r-card: 6px;
+    out property <length> r-sheet: 8px;
+
+    out property <length> font-micro: 11px;
+    out property <length> font-small: 12px;
+    out property <length> font: 13px;
+    out property <length> font-value: 12px;
+    out property <length> font-xl: 15px;
+    out property <length> font-title: 19px;
+
+    out property <duration> press: reduce-motion ? 0ms : 90ms;
+    out property <duration> hover: reduce-motion ? 0ms : 70ms;
+    out property <duration> recolor: reduce-motion ? 0ms : 140ms;
+    out property <duration> sheet: reduce-motion ? 0ms : 220ms;
+}

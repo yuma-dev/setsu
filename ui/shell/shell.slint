@@ -1,0 +1,152 @@
+import { Theme } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { Ui, Page, WindowActions, MixerState } from "../state.slint";
+import { Icon, IconButton, Divider } from "../components/basics.slint";
+
+component Tab inherits Rectangle {
+    in property <string> label;
+    in property <bool> on;
+    callback clicked();
+    height: 36px;
+    min-width: lay.preferred-width;
+    background: transparent;
+    lay := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        alignment: center;
+        Text {
+            text: root.label;
+            color: root.on ? Theme.text : ta.has-hover ? Theme.text.with-alpha(0.8) : Theme.dim;
+            font-size: Theme.font;
+            font-weight: root.on ? 600 : 500;
+            vertical-alignment: center;
+        }
+    }
+    if root.on: Rectangle {
+        x: 10px;
+        y: parent.height - 2px;
+        width: parent.width - 20px;
+        height: 2px;
+        border-radius: 1px;
+        background: Theme.text;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component WinButton inherits Rectangle {
+    in property <image> icon;
+    in property <bool> close;
+    callback clicked();
+    width: 38px;
+    height: 36px;
+    background: ta.has-hover ? (close ? #c42b1c : Theme.surface-2) : transparent;
+    Icon { source: root.icon; tint: ta.has-hover && close ? #ffffff : Theme.dim; size: 13px; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component TitleBar inherits VerticalLayout {
+    height: 37px;
+    Rectangle {
+        height: 36px;
+        background: Theme.bg;
+        HorizontalLayout {
+            padding-left: 6px;
+            if !Ui.compact && Ui.page != Page.welcome: HorizontalLayout {
+                spacing: 2px;
+                Tab { label: @tr("OpenWave" => "Mixer"); on: Ui.page == Page.mixer; clicked => { Ui.page = Page.mixer; } }
+                Tab { label: @tr("OpenWave" => "Microphone"); on: Ui.page == Page.microphone; clicked => { Ui.page = Page.microphone; } }
+                Tab { label: @tr("OpenWave" => "Effects"); on: Ui.page == Page.effects; clicked => { Ui.page = Page.effects; } }
+                Tab { label: @tr("OpenWave" => "Apps"); on: Ui.page == Page.apps; clicked => { Ui.page = Page.apps; } }
+                Tab { label: @tr("OpenWave" => "Settings"); on: Ui.page == Page.settings; clicked => { Ui.page = Page.settings; } }
+            }
+            if Ui.compact: Tab { label: @tr("OpenWave" => "Full mixer"); clicked => { WindowActions.toggle-compact(); } }
+            if Ui.page == Page.welcome: Text {
+                text: "OpenWave";
+                color: Theme.text;
+                font-size: Theme.font;
+                font-weight: 600;
+                vertical-alignment: center;
+                horizontal-alignment: center;
+                width: 104px;
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                TouchArea {
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                            WindowActions.drag-move();
+                        }
+                    }
+                    double-clicked => { WindowActions.toggle-maximize(); }
+                }
+                HorizontalLayout {
+                    padding-right: 12px;
+                    Rectangle { horizontal-stretch: 1; }
+                    if MixerState.device-connected && !Ui.compact: Text {
+                        text: MixerState.device-label;
+                        color: Theme.faint;
+                        font-size: Theme.font-small;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            HorizontalLayout {
+                WinButton { icon: Icons.minus; clicked => { WindowActions.minimize(); } }
+                WinButton { icon: Icons.square; clicked => { WindowActions.toggle-maximize(); } }
+                WinButton { icon: Icons.x; close: true; clicked => { WindowActions.close(); } }
+            }
+        }
+    }
+    Divider { }
+}
+
+export component Banner inherits Rectangle {
+    in property <string> text;
+    height: 36px;
+    background: Theme.warn.with-alpha(0.10);
+    border-radius: Theme.r-control;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 6px;
+        spacing: 8px;
+        Icon { y: (parent.height - self.height) / 2; source: Icons.triangle-alert; tint: Theme.warn; size: 14px; }
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            color: Theme.text;
+            font-size: Theme.font-small;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        IconButton { y: 5px; icon: Icons.x; clicked => { Ui.banner-text = ""; } }
+    }
+}
+
+export component Toast inherits Rectangle {
+    in property <string> text;
+    in property <bool> is-error: false;
+    height: 34px;
+    width: lay.preferred-width;
+    border-radius: Theme.r-control;
+    background: Theme.surface-2;
+    border-width: 1px;
+    border-color: is-error ? Theme.danger : Theme.line-strong;
+    lay := HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 14px;
+        spacing: 8px;
+        Icon {
+            y: (parent.height - self.height) / 2;
+            source: root.is-error ? Icons.triangle-alert : Icons.circle-check;
+            tint: root.is-error ? Theme.danger : Theme.ok;
+            size: 14px;
+        }
+        Text { text: root.text; color: Theme.text; font-size: Theme.font-small; font-weight: 500; vertical-alignment: center; }
+    }
+}

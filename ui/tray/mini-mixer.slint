@@ -1,0 +1,157 @@
+import { Theme } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { MixerState, MicState } from "../state.slint";
+import { Icon, Seg, Slider, IconButton, Button, Divider } from "../components/basics.slint";
+
+export component CompactMixer inherits Rectangle {
+    in property <bool> embedded;
+    in-out property <bool> show-stream: false;
+    callback open-main-window();
+
+    VerticalLayout {
+        padding: 14px;
+        spacing: 10px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                horizontal-stretch: 1;
+                text: MixerState.device-connected ? MixerState.device-label : "OpenWave";
+                color: Theme.dim;
+                font-size: Theme.font-small;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Seg {
+                h: 26px;
+                selected: root.show-stream ? 1 : 0;
+                items: [{ text: "Mon" }, { text: "Str" }];
+                picked(i) => { root.show-stream = i == 1; }
+            }
+        }
+
+        Rectangle {
+            height: 32px;
+            border-radius: Theme.r-control;
+            background: MicState.mic-muted ? Theme.danger : mta.has-hover ? Theme.surface-3 : Theme.surface-2;
+            border-width: 1px;
+            border-color: MicState.mic-muted ? transparent : Theme.line;
+            HorizontalLayout {
+                alignment: center;
+                spacing: 7px;
+                Icon {
+                    y: (parent.height - self.height) / 2;
+                    source: MicState.mic-muted ? Icons.mic-off : Icons.mic;
+                    tint: MicState.mic-muted ? #ffffff : Theme.text;
+                    size: 14px;
+                }
+                Text {
+                    text: MicState.mic-muted ? @tr("OpenWave" => "Mic muted") : @tr("OpenWave" => "Mute mic");
+                    color: MicState.mic-muted ? #ffffff : Theme.text;
+                    font-size: Theme.font-small;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+            mta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { MicState.toggle-mic-mute(); }
+            }
+        }
+
+        Divider { }
+
+        Flickable {
+            vertical-stretch: 1;
+            content-height: list.preferred-height;
+            list := VerticalLayout {
+                spacing: 4px;
+                for ch in MixerState.channels: Rectangle {
+                    visible: !ch.hidden && ch.available;
+                    height: (!ch.hidden && ch.available) ? 30px : 0px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Icon {
+                            y: (parent.height - self.height) / 2;
+                            source: ch.icon;
+                            tint: Theme.dim;
+                            size: 14px;
+                        }
+                        Text {
+                            width: 76px;
+                            text: ch.name;
+                            color: Theme.text;
+                            font-size: Theme.font-small;
+                            font-weight: 500;
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+                        Slider {
+                            horizontal-stretch: 1;
+                            y: (parent.height - self.height) / 2;
+                            value: root.show-stream ? ch.stream : ch.monitor;
+                            fill: root.show-stream ? Theme.stream : Theme.monitor;
+                            changed(v) => { MixerState.channel-level-changed(ch.index, ch.virtual-id, root.show-stream, v); }
+                        }
+                        IconButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: (root.show-stream ? ch.stream-muted : ch.monitor-muted) ? Icons.volume-x : Icons.volume-2;
+                            on: root.show-stream ? ch.stream-muted : ch.monitor-muted;
+                            on-color: Theme.danger;
+                            size: 24px;
+                            icon-size: 13px;
+                            clicked => { MixerState.channel-mute-toggled(ch.index, ch.virtual-id, root.show-stream); }
+                        }
+                    }
+                }
+            }
+        }
+
+        Divider { }
+
+        VerticalLayout {
+            spacing: 4px;
+            HorizontalLayout {
+                spacing: 8px;
+                Rectangle { y: (parent.height - self.height) / 2; width: 3px; height: 12px; border-radius: 1.5px; background: Theme.monitor; }
+                Text { width: 58px; overflow: elide; text: MixerState.monitor-name == "" ? "Monitor" : MixerState.monitor-name; color: Theme.dim; font-size: Theme.font-small; font-weight: 600; vertical-alignment: center; }
+                Slider {
+                    horizontal-stretch: 1;
+                    value: MixerState.monitor-level;
+                    fill: Theme.monitor;
+                    changed(v) => { MixerState.master-level-changed(false, v); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Rectangle { y: (parent.height - self.height) / 2; width: 3px; height: 12px; border-radius: 1.5px; background: Theme.stream; }
+                Text { width: 58px; overflow: elide; text: MixerState.stream-name == "" ? "Stream" : MixerState.stream-name; color: Theme.dim; font-size: Theme.font-small; font-weight: 600; vertical-alignment: center; }
+                Slider {
+                    horizontal-stretch: 1;
+                    value: MixerState.stream-level;
+                    fill: Theme.stream;
+                    changed(v) => { MixerState.master-level-changed(true, v); }
+                }
+            }
+        }
+
+        if !root.embedded: Button {
+            text: @tr("OpenWave" => "Open OpenWave");
+            trailing-icon: Icons.arrow-right;
+            clicked => { root.open-main-window(); }
+        }
+    }
+}
+
+export component MiniMixerWindow inherits Window {
+    title: "OpenWave Quick Mixer";
+    icon: @image-url("../../assets/icon.png");
+    width: 340px;
+    height: 416px;
+    background: Theme.surface;
+    default-font-family: Theme.font-family;
+
+    callback open-main-window();
+    CompactMixer { open-main-window => { root.open-main-window(); } }
+}

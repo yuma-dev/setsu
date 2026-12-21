@@ -1,0 +1,202 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.1.0). Leave empty to use v<Cargo.toml version>.'
+        required: false
+        type: string
+      draft:
+        description: 'Create release as draft'
+        required: false
+        default: false
+        type: boolean
+      prerelease:
+        description: 'Mark release as prerelease'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.99.0
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: x64
+      - name: Verify formatting, clippy, and tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+
+  build-windows:
+    runs-on: windows-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.99.0
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-x64
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Resolve release tag and verify Cargo.toml version
+        id: version
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+          $pkg = $metadata.packages | Where-Object name -EQ 'openwave' | Select-Object -First 1
+          $cargoVersion = $pkg.version
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $tag = $env:GITHUB_REF_NAME
+          } elseif (-not [string]::IsNullOrWhiteSpace('${{ inputs.tag }}')) {
+            $tag = '${{ inputs.tag }}'.Trim()
+          } else {
+            $tag = "v$cargoVersion"
+          }
+          if ($tag -notmatch '^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
+            throw "Invalid release tag '$tag'. Expected format vX.Y.Z."
+          }
+          $tagVersion = $tag.TrimStart('v').Split('-')[0]
+          if ($tagVersion -ne $cargoVersion) {
+            throw "Tag '$tag' does not match Cargo.toml version '$cargoVersion'."
+          }
+          $isPrerelease = if ('${{ inputs.prerelease }}' -eq 'true' -or $tag.Contains('-')) { 'true' } else { 'false' }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "version=$cargoVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "prerelease=$isPrerelease" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Building OpenWave $cargoVersion for release tag $tag"
+
+      - name: Install WiX Toolset
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet tool install --global wix --version 4.0.6
+          "$env:USERPROFILE\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          & "$env:USERPROFILE\.dotnet\tools\wix.exe" extension add -g WixToolset.UI.wixext/4.0.6
+
+      - name: Validate and package Stream Deck plugin
+        shell: pwsh
+        run: pwsh -File streamdeck-plugin/pack.ps1
+
+      - name: Build Windows x64 MSI and portable ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $hashes = pwsh -File packaging/build-windows.ps1 -Platform x64
+          $releaseDir = Join-Path (Get-Location) 'target/windows-release'
+          $artifacts = @(
+            (Join-Path $releaseDir "OpenWave-${{ steps.version.outputs.version }}-win-x64.msi"),
+            (Join-Path $releaseDir "OpenWave-${{ steps.version.outputs.version }}-win-x64-portable.zip"),
+            (Join-Path $releaseDir 'OpenWave.streamDeckPlugin')
+          )
+          $lines = foreach ($file in $artifacts) {
+            $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $(Split-Path -Leaf $file)"
+          }
+          $sumFile = Join-Path $releaseDir 'SHA256SUMS.txt'
+          [System.IO.File]::WriteAllLines($sumFile, $lines, [System.Text.UTF8Encoding]::new($false))
+          Get-Content -LiteralPath $sumFile
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-x64
+          path: |
+            target/windows-release/OpenWave-${{ steps.version.outputs.version }}-win-x64.msi
+            target/windows-release/OpenWave-${{ steps.version.outputs.version }}-win-x64-portable.zip
+            target/windows-release/OpenWave.streamDeckPlugin
+            target/windows-release/SHA256SUMS.txt
+          if-no-files-found: error
+
+  publish:
+    runs-on: ubuntu-latest
+    needs: [verify, build-windows]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-windows-x64
+          path: release-artifacts
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = '${{ needs.build-windows.outputs.tag }}'
+          $version = '${{ needs.build-windows.outputs.version }}'
+          $prerelease = '${{ needs.build-windows.outputs.prerelease }}'
+          $releaseDir = Join-Path (Get-Location) 'release-artifacts'
+          $files = @(
+            (Join-Path $releaseDir "OpenWave-$version-win-x64.msi"),
+            (Join-Path $releaseDir "OpenWave-$version-win-x64-portable.zip"),
+            (Join-Path $releaseDir 'OpenWave.streamDeckPlugin'),
+            (Join-Path $releaseDir 'SHA256SUMS.txt')
+          )
+
+          $notesFile = Join-Path $releaseDir 'RELEASE_NOTES.md'
+          git fetch --force origin "refs/tags/${tag}:refs/tags/${tag}"
+          $tagBody = (git tag -l --format='%(contents)' $tag | Out-String)
+          $tagBody = ($tagBody -replace '(?s)\r?\n?-----BEGIN PGP SIGNATURE-----.*-----END PGP SIGNATURE-----\s*$', '').Trim()
+          $hasCustomNotes = (-not [string]::IsNullOrWhiteSpace($tagBody)) -and ($tagBody -notmatch '^Release v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$')
+          if ($hasCustomNotes) {
+            [System.IO.File]::WriteAllText($notesFile, $tagBody, [System.Text.UTF8Encoding]::new($false))
+          }
+
+          $exists = $false
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) { $exists = $true }
+
+          if ($exists) {
+            gh release upload $tag @files --clobber
+            if ($hasCustomNotes) {
+              gh release edit $tag --notes-file $notesFile
+            }
+          } else {
+            $args = @('release', 'create', $tag) + $files + @(
+              '--title', "OpenWave $tag",
+              '--target', $env:GITHUB_SHA
+            )
+            if ($hasCustomNotes) {
+              $args += @('--notes-file', $notesFile)
+            } else {
+              $args += '--generate-notes'
+            }
+            if ('${{ inputs.draft }}' -eq 'true') { $args += '--draft' }
+            if ($prerelease -eq 'true') { $args += '--prerelease' }
+            gh @args
+          }

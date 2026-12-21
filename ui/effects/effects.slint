@@ -1,0 +1,552 @@
+import { LineEdit } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { Ui, Page, SettingsState, EffectModule, EffectParam, EffectBus, MixerState, MicState, EffectsState, VstRow } from "../state.slint";
+import { Icon, Panel, Chip, Toggle, Seg, Slider, Button, ButtonKind, Divider } from "../components/basics.slint";
+import { HMeter } from "../components/audio.slint";
+
+component EffectCard inherits Rectangle {
+    in property <string> name;
+    in property <image> icon;
+    in property <bool> on;
+    in property <bool> selected;
+    callback pick();
+    callback toggled(bool);
+    width: 132px;
+    height: 86px;
+    border-radius: Theme.r-card;
+    background: selected ? Theme.surface-2 : Theme.surface;
+    border-width: 1px;
+    border-color: selected ? Theme.line-strong : transparent;
+    opacity: on ? 1.0 : 0.55;
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.pick(); }
+    }
+    VerticalLayout {
+        padding: 10px;
+        spacing: 6px;
+        HorizontalLayout {
+            Icon { y: (parent.height - self.height) / 2; source: root.icon; tint: root.selected ? Theme.text : Theme.dim; size: 15px; }
+            Rectangle { horizontal-stretch: 1; }
+            Toggle { on: root.on; toggled(v) => { root.toggled(v); } }
+        }
+        Text { text: root.name; color: Theme.text; font-size: Theme.font; font-weight: 600; overflow: elide; }
+        @children
+    }
+}
+
+component BuiltinCard inherits EffectCard {
+    in property <string> summary;
+    Text { text: root.on ? root.summary : @tr("OpenWave" => "Bypassed"); color: Theme.dim; font-size: Theme.font-small; overflow: elide; }
+}
+
+component BusBadge inherits Rectangle {
+    in property <bool> active;
+    in property <string> label;
+    width: 22px;
+    height: 17px;
+    border-radius: 3px;
+    background: active ? Theme.ok.with-alpha(0.2) : Theme.recessed;
+    Text { text: root.label; color: root.active ? Theme.ok : Theme.faint; font-size: Theme.font-micro; font-weight: 600; }
+}
+
+component VstCard inherits EffectCard {
+    in property <VstRow> vst;
+    in property <int> idx;
+    width: 136px;
+    name: vst.name;
+    icon: Icons.puzzle;
+    on: vst.enabled;
+    toggled(v) => { EffectsState.vst-toggle(root.idx, v); }
+    HorizontalLayout {
+        spacing: 4px;
+        BusBadge { label: "M"; active: root.vst.in-monitor; }
+        BusBadge { label: "S"; active: root.vst.in-stream; }
+        BusBadge { label: "Fx"; active: root.vst.in-micfx; }
+        Rectangle { horizontal-stretch: 1; }
+        Icon { y: 2px; source: Icons.external-link; tint: Theme.dim; size: 13px; }
+    }
+}
+
+component EqGraph inherits Rectangle {
+    in property <float> low-gain: 0.5;
+    in property <float> mid-gain: 0.5;
+    in property <float> high-gain: 0.5;
+    in property <bool> hpf-on: false;
+    min-height: 180px;
+    border-radius: Theme.r-control;
+    background: Theme.recessed;
+    clip: true;
+
+    private property <length> plot-x: 38px;
+    private property <length> plot-y: 12px;
+    private property <length> plot-w: max(1px, self.width - 54px);
+    private property <length> plot-h: max(1px, self.height - 34px);
+
+    for row[i] in [0.12, 0.5, 0.88]: Rectangle {
+        x: root.plot-x;
+        y: root.plot-y + root.plot-h * row;
+        width: root.plot-w;
+        height: 1px;
+        background: i == 1 ? Theme.line-strong : Theme.line;
+    }
+    for lbl[i] in ["+12", "0 dB", "−12"]: Text {
+        x: 8px;
+        y: root.plot-y + root.plot-h * (i == 0 ? 0.12 : i == 1 ? 0.5 : 0.88) - 7px;
+        text: lbl;
+        color: Theme.faint;
+        font-size: Theme.font-micro;
+    }
+    for col in [0.12, 0.27, 0.42, 0.56, 0.72, 0.86]: Rectangle {
+        x: root.plot-x + root.plot-w * col;
+        y: root.plot-y;
+        width: 1px;
+        height: root.plot-h;
+        background: Theme.line;
+    }
+    for f[i] in ["50", "120", "500", "1k", "4k", "16k"]: Text {
+        x: root.plot-x + root.plot-w * (i == 0 ? 0.12 : i == 1 ? 0.27 : i == 2 ? 0.42 : i == 3 ? 0.56 : i == 4 ? 0.72 : 0.86) - 10px;
+        y: parent.height - 17px;
+        text: f;
+        color: Theme.faint;
+        font-size: Theme.font-micro;
+    }
+
+    private property <float> pw: plot-w / 1px;
+    private property <float> ph: plot-h / 1px;
+    private property <float> x-hpf: pw * 0.16;
+    private property <float> y-hpf: ph * 0.50;
+    private property <float> x-low: pw * 0.27;
+    private property <float> y-low: ph * (0.88 - root.low-gain * 0.76);
+    private property <float> x-mid: pw * 0.56;
+    private property <float> y-mid: ph * (0.88 - root.mid-gain * 0.76);
+    private property <float> x-high: pw * 0.81;
+    private property <float> y-high: ph * (0.88 - root.high-gain * 0.76);
+    private property <float> y-start: root.hpf-on ? root.ph * 0.92 : root.y-low;
+
+    Path {
+        x: root.plot-x;
+        y: root.plot-y;
+        width: root.plot-w;
+        height: root.plot-h;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: root.pw;
+        viewbox-height: root.ph;
+        stroke: Theme.ok;
+        stroke-width: 2px;
+        MoveTo { x: 0; y: root.y-start; }
+        LineTo { x: root.pw * 0.07; y: root.y-start; }
+        CubicTo {
+            control-1-x: root.pw * 0.11; control-1-y: root.y-start;
+            control-2-x: root.pw * 0.12; control-2-y: root.hpf-on ? root.y-hpf : root.y-low;
+            x: root.x-hpf; y: root.hpf-on ? root.y-hpf : root.y-low;
+        }
+        CubicTo {
+            control-1-x: root.pw * 0.20; control-1-y: root.hpf-on ? root.y-hpf : root.y-low;
+            control-2-x: root.pw * 0.22; control-2-y: root.y-low;
+            x: root.x-low; y: root.y-low;
+        }
+        CubicTo {
+            control-1-x: root.pw * 0.37; control-1-y: root.y-low;
+            control-2-x: root.pw * 0.46; control-2-y: root.y-mid;
+            x: root.x-mid; y: root.y-mid;
+        }
+        CubicTo {
+            control-1-x: root.pw * 0.66; control-1-y: root.y-mid;
+            control-2-x: root.pw * 0.72; control-2-y: root.y-high;
+            x: root.x-high; y: root.y-high;
+        }
+        LineTo { x: root.pw; y: root.y-high; }
+    }
+
+    for pt in [
+        { x: root.x-low, y: root.y-low },
+        { x: root.x-mid, y: root.y-mid },
+        { x: root.x-high, y: root.y-high },
+    ]: Rectangle {
+        x: root.plot-x + pt.x * 1px - 5px;
+        y: root.plot-y + pt.y * 1px - 5px;
+        width: 10px;
+        height: 10px;
+        border-radius: 5px;
+        background: Theme.recessed;
+        border-width: 2px;
+        border-color: Theme.ok;
+    }
+}
+
+component BandControl inherits VerticalLayout {
+    in property <string> label;
+    in property <string> freq;
+    in property <string> readout;
+    in property <float> value;
+    callback changed(float);
+    vertical-stretch: 0;
+    spacing: 4px;
+    HorizontalLayout {
+        height: 16px;
+        Text { horizontal-stretch: 1; text: root.label + ", " + root.freq; color: Theme.dim; font-size: Theme.font-small; vertical-alignment: center; }
+        Text { text: root.readout; color: Theme.text; font-size: Theme.font-value; font-weight: 600; vertical-alignment: center; }
+    }
+    Slider { value: root.value; bipolar: true; changed(v) => { root.changed(v); } }
+}
+
+export component EffectsPage inherits Rectangle {
+    private property <bool> library;
+    private property <float> voice-strength: EffectsState.virtual-channel ? EffectsState.virtual-strength : MicState.voice-strength;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 12px;
+
+        HorizontalLayout {
+            vertical-stretch: 0;
+            spacing: 6px;
+            height: 28px;
+            Flickable {
+                horizontal-stretch: 1;
+                content-width: max(self.width, ch-row.preferred-width);
+                ch-row := HorizontalLayout {
+                    spacing: 6px;
+                    for ch in MixerState.channels: Chip {
+                        text: ch.name;
+                        icon: ch.icon;
+                        on: Ui.effects-channel == ch.index;
+                        toggles: false;
+                        h: 28px;
+                        clicked => {
+                            Ui.select-effects-channel(ch.index, ch.virtual-id);
+                            EffectsState.select-channel(ch.index, ch.virtual-id);
+                        }
+                    }
+                }
+            }
+            Chip {
+                text: @tr("OpenWave" => "Bypass all");
+                on: EffectsState.bypass-all;
+                toggles: false;
+                accent: Theme.warn;
+                accent-soft: Theme.warn.with-alpha(0.18);
+                h: 28px;
+                clicked => { EffectsState.toggle-bypass-all(!EffectsState.bypass-all); }
+            }
+        }
+
+        Flickable {
+            vertical-stretch: 0;
+            height: 88px;
+            content-width: max(self.width, chain-row.preferred-width);
+            chain-row := HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                BuiltinCard {
+                    name: @tr("OpenWave" => "Noise Gate");
+                    summary: EffectsState.gate-open ? @tr("OpenWave" => "Open") + ", " + EffectsState.gate-thresh-label : EffectsState.gate-thresh-label;
+                    icon: Icons.activity;
+                    on: EffectsState.gate-on;
+                    selected: Ui.effects-module == EffectModule.gate;
+                    pick => { Ui.effects-module = EffectModule.gate; }
+                    toggled(v) => { EffectsState.toggle-module(EffectModule.gate, v); }
+                }
+                Icon { y: 36px; source: Icons.chevron-right; tint: Theme.faint; size: 14px; }
+                BuiltinCard {
+                    name: "EQ";
+                    summary: EffectsState.hpf-on ? @tr("OpenWave" => "3-Band") + ", HPF" : @tr("OpenWave" => "3-Band");
+                    icon: Icons.sliders-horizontal;
+                    on: EffectsState.eq-on;
+                    selected: Ui.effects-module == EffectModule.equalizer;
+                    pick => { Ui.effects-module = EffectModule.equalizer; }
+                    toggled(v) => { EffectsState.toggle-module(EffectModule.equalizer, v); }
+                }
+                Icon { y: 36px; source: Icons.chevron-right; tint: Theme.faint; size: 14px; }
+                BuiltinCard {
+                    name: @tr("OpenWave" => "Compressor");
+                    summary: EffectsState.comp-thresh-label;
+                    icon: Icons.gauge;
+                    on: EffectsState.comp-on;
+                    selected: Ui.effects-module == EffectModule.compressor;
+                    pick => { Ui.effects-module = EffectModule.compressor; }
+                    toggled(v) => { EffectsState.toggle-module(EffectModule.compressor, v); }
+                }
+                if Ui.effects-channel == 0 || EffectsState.virtual-channel: HorizontalLayout {
+                    spacing: 6px;
+                    Icon { y: 36px; source: Icons.chevron-right; tint: Theme.faint; size: 14px; }
+                    BuiltinCard {
+                        name: "Voice Focus";
+                        summary: round(root.voice-strength * 100) + "%";
+                        icon: Icons.audio-waveform;
+                        on: EffectsState.virtual-channel ? EffectsState.virtual-voice : MicState.voice-focus;
+                        selected: Ui.effects-module == EffectModule.voice;
+                        pick => { Ui.effects-module = EffectModule.voice; }
+                        toggled(v) => {
+                            if EffectsState.virtual-channel { EffectsState.set-virtual-voice(v, root.voice-strength); }
+                            else { MicState.toggle-voice-focus(v); }
+                        }
+                    }
+                }
+                for vst[i] in EffectsState.vsts: HorizontalLayout {
+                    spacing: 6px;
+                    Icon { y: 36px; source: Icons.chevron-right; tint: Theme.faint; size: 14px; }
+                    VstCard {
+                        vst: vst;
+                        idx: i;
+                        selected: Ui.effects-module == EffectModule.vst && EffectsState.selected-vst == i;
+                        pick => {
+                            EffectsState.selected-vst = i;
+                            Ui.effects-module = EffectModule.vst;
+                        }
+                    }
+                }
+                Icon { y: 36px; source: Icons.chevron-right; tint: Theme.faint; size: 14px; }
+                Rectangle {
+                    width: 92px;
+                    height: 86px;
+                    border-radius: Theme.r-card;
+                    background: add-ta.has-hover ? Theme.surface-2 : Theme.surface;
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 4px;
+                        HorizontalLayout { alignment: center; Icon { source: Icons.plus; tint: Theme.dim; size: 16px; } }
+                        Text { text: @tr("OpenWave" => "Add VST"); color: Theme.dim; font-size: Theme.font-small; horizontal-alignment: center; }
+                    }
+                    add-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { EffectsState.vst-add(); }
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 6px;
+            vertical-stretch: 0;
+            Button { text: @tr("OpenWave" => "Show plugins"); icon: Icons.puzzle; clicked => { root.library = true; } }
+            Button { text: @tr("OpenWave" => "Append rack"); enabled: !EffectsState.busy; clicked => { EffectsState.rack-file(false); } }
+            Button { text: @tr("OpenWave" => "Export rack"); enabled: !EffectsState.busy && EffectsState.vsts.length > 0; clicked => { EffectsState.rack-file(true); } }
+            Rectangle { horizontal-stretch: 1; }
+            Button { text: @tr("OpenWave" => "Paste effect"); enabled: EffectsState.can-paste && !EffectsState.busy; clicked => { EffectsState.vst-paste(); } }
+        }
+
+        Panel {
+            vertical-stretch: 1;
+
+            if Ui.effects-module == EffectModule.equalizer: VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+                HorizontalLayout {
+                    vertical-stretch: 0;
+                    spacing: 6px;
+                    Text { text: @tr("OpenWave" => "3-Band EQ"); color: Theme.text; font-size: Theme.font-xl; font-weight: 600; vertical-alignment: center; }
+                    Rectangle { width: 8px; }
+                    for p[i] in [@tr("OpenWave" => "Flat"), @tr("OpenWave" => "Broadcast"), @tr("OpenWave" => "Warmth"), @tr("OpenWave" => "Presence"), "Podcast"]: Chip {
+                        text: p;
+                        on: EffectsState.eq-preset == i;
+                        toggles: false;
+                        clicked => { EffectsState.set-eq-preset(i); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Text { text: @tr("OpenWave" => "High-pass 80 Hz"); color: Theme.dim; font-size: Theme.font-small; vertical-alignment: center; }
+                    Toggle { y: 4px; on: EffectsState.hpf-on; toggled(v) => { EffectsState.toggle-hpf(v); } }
+                }
+
+                EqGraph {
+                    vertical-stretch: 1;
+                    low-gain: EffectsState.low-gain;
+                    mid-gain: EffectsState.mid-gain;
+                    high-gain: EffectsState.high-gain;
+                    hpf-on: EffectsState.hpf-on;
+                }
+
+                HorizontalLayout {
+                    vertical-stretch: 0;
+                    spacing: 24px;
+                    BandControl { horizontal-stretch: 1; label: @tr("OpenWave" => "Low"); freq: "120 Hz"; readout: EffectsState.low-label; value: EffectsState.low-gain; changed(v) => { EffectsState.set-parameter(EffectParam.low-gain, v); } }
+                    BandControl { horizontal-stretch: 1; label: @tr("OpenWave" => "Mid"); freq: "1.0 kHz"; readout: EffectsState.mid-label; value: EffectsState.mid-gain; changed(v) => { EffectsState.set-parameter(EffectParam.mid-gain, v); } }
+                    BandControl { horizontal-stretch: 1; label: @tr("OpenWave" => "High"); freq: "8.0 kHz"; readout: EffectsState.high-label; value: EffectsState.high-gain; changed(v) => { EffectsState.set-parameter(EffectParam.high-gain, v); } }
+                }
+            }
+
+            if Ui.effects-module == EffectModule.gate: VerticalLayout {
+                padding: 16px;
+                spacing: 14px;
+                alignment: start;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text { text: @tr("OpenWave" => "Noise Gate"); color: Theme.text; font-size: Theme.font-xl; font-weight: 600; vertical-alignment: center; }
+                    Text { text: EffectsState.gate-open ? @tr("OpenWave" => "Open") : @tr("OpenWave" => "Closed"); color: EffectsState.gate-open ? Theme.ok : Theme.dim; font-size: Theme.font-small; font-weight: 600; vertical-alignment: center; }
+                }
+                VerticalLayout {
+                    spacing: 6px;
+                    HorizontalLayout {
+                        Text { horizontal-stretch: 1; text: @tr("OpenWave" => "Threshold"); color: Theme.dim; font-size: Theme.font; }
+                        Text { text: EffectsState.gate-thresh-label; color: Theme.text; font-size: Theme.font-value; font-weight: 600; }
+                    }
+                    HMeter { left: EffectsState.gate-input-l; right: EffectsState.gate-input-r; bar-h: 5px; }
+                    Slider { value: EffectsState.gate-thresh; changed(v) => { EffectsState.set-parameter(EffectParam.gate-threshold, v); } }
+                }
+                HorizontalLayout {
+                    spacing: 24px;
+                    VerticalLayout { horizontal-stretch: 1; spacing: 4px; Text { text: @tr("OpenWave" => "Attack") + ", " + EffectsState.gate-attack-label; color: Theme.dim; font-size: Theme.font-small; } Slider { value: EffectsState.gate-attack; changed(v) => { EffectsState.set-parameter(EffectParam.gate-attack, v); } } }
+                    VerticalLayout { horizontal-stretch: 1; spacing: 4px; Text { text: @tr("OpenWave" => "Hold") + ", " + EffectsState.gate-hold-label; color: Theme.dim; font-size: Theme.font-small; } Slider { value: EffectsState.gate-hold; changed(v) => { EffectsState.set-parameter(EffectParam.gate-hold, v); } } }
+                    VerticalLayout { horizontal-stretch: 1; spacing: 4px; Text { text: @tr("OpenWave" => "Release") + ", " + EffectsState.gate-release-label; color: Theme.dim; font-size: Theme.font-small; } Slider { value: EffectsState.gate-release; changed(v) => { EffectsState.set-parameter(EffectParam.gate-release, v); } } }
+                }
+            }
+
+            if Ui.effects-module == EffectModule.compressor: VerticalLayout {
+                padding: 16px;
+                spacing: 14px;
+                alignment: start;
+                HorizontalLayout {
+                    spacing: 12px;
+                    Text { horizontal-stretch: 1; text: @tr("OpenWave" => "Compressor"); color: Theme.text; font-size: Theme.font-xl; font-weight: 600; vertical-alignment: center; }
+                    Text { text: "GR " + EffectsState.comp-gr-label; color: EffectsState.comp-gr-norm > 0.05 ? Theme.warn : Theme.dim; font-size: Theme.font-small; font-weight: 600; vertical-alignment: center; }
+                    Seg {
+                        h: 26px;
+                        selected: EffectsState.comp-peak-mode ? 1 : 0;
+                        items: [{ text: "RMS" }, { text: @tr("OpenWave" => "Peak") }];
+                        picked(i) => { EffectsState.set-comp-peak-mode(i == 1); }
+                    }
+                }
+                Rectangle {
+                    height: 6px;
+                    border-radius: 3px;
+                    background: Theme.recessed;
+                    clip: true;
+                    Rectangle {
+                        x: parent.width * (1.0 - clamp(EffectsState.comp-gr-norm, 0, 1));
+                        width: parent.width * clamp(EffectsState.comp-gr-norm, 0, 1);
+                        height: parent.height;
+                        border-radius: 3px;
+                        background: Theme.warn;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 24px;
+                    VerticalLayout { horizontal-stretch: 1; spacing: 4px; Text { text: @tr("OpenWave" => "Threshold") + ", " + EffectsState.comp-thresh-label; color: Theme.dim; font-size: Theme.font-small; } Slider { value: EffectsState.comp-thresh; changed(v) => { EffectsState.set-parameter(EffectParam.compressor-threshold, v); } } }
+                    VerticalLayout { horizontal-stretch: 1; spacing: 4px; Text { text: @tr("OpenWave" => "Ratio") + ", " + EffectsState.comp-ratio-label; color: Theme.dim; font-size: Theme.font-small; } Slider { value: EffectsState.comp-ratio; changed(v) => { EffectsState.set-parameter(EffectParam.compressor-ratio, v); } } }
+                    VerticalLayout { horizontal-stretch: 1; spacing: 4px; Text { text: @tr("OpenWave" => "Makeup") + ", " + EffectsState.comp-makeup-label; color: Theme.dim; font-size: Theme.font-small; } Slider { value: EffectsState.comp-makeup; changed(v) => { EffectsState.set-parameter(EffectParam.compressor-makeup, v); } } }
+                }
+            }
+
+            if Ui.effects-module == EffectModule.voice: VerticalLayout {
+                padding: 16px;
+                spacing: 14px;
+                alignment: start;
+                Text { text: EffectsState.virtual-channel ? "Voice Focus, Stream and MicrophoneFX" : "Voice Focus"; color: Theme.text; font-size: Theme.font-xl; font-weight: 600; }
+                HorizontalLayout {
+                    spacing: 12px;
+                    Slider {
+                        horizontal-stretch: 1;
+                        value: root.voice-strength;
+                        changed(v) => {
+                            if EffectsState.virtual-channel { EffectsState.set-virtual-voice(EffectsState.virtual-voice, v); }
+                            else { MicState.set-voice-strength(v); }
+                        }
+                    }
+                    Text { text: round(root.voice-strength * 100) + "%"; color: Theme.text; font-size: Theme.font-xl; font-weight: 600; vertical-alignment: center; }
+                }
+                HorizontalLayout {
+                    spacing: 24px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 4px;
+                        Text { text: @tr("OpenWave" => "Dereverb (shared)") + ", " + round(EffectsState.voice-dereverb * 100) + "%"; color: Theme.dim; font-size: Theme.font-small; }
+                        Slider {
+                            value: EffectsState.voice-dereverb;
+                            changed(v) => { EffectsState.set-voice-tuning(v, EffectsState.voice-noise, EffectsState.voice-auto-makeup); }
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 4px;
+                        Text { text: @tr("OpenWave" => "Noise floor") + ", " + round(EffectsState.voice-noise * 100) + "%"; color: Theme.dim; font-size: Theme.font-small; }
+                        Slider {
+                            value: EffectsState.voice-noise;
+                            changed(v) => { EffectsState.set-voice-tuning(EffectsState.voice-dereverb, v, EffectsState.voice-auto-makeup); }
+                        }
+                    }
+                    VerticalLayout {
+                        spacing: 6px;
+                        alignment: center;
+                        Text { text: @tr("OpenWave" => "Auto-makeup"); color: Theme.dim; font-size: Theme.font-small; }
+                        Toggle {
+                            on: EffectsState.voice-auto-makeup;
+                            toggled(v) => { EffectsState.set-voice-tuning(EffectsState.voice-dereverb, EffectsState.voice-noise, v); }
+                        }
+                    }
+                }
+            }
+
+            if Ui.effects-module == EffectModule.vst && EffectsState.vsts.length > EffectsState.selected-vst: VerticalLayout {
+                padding: 16px;
+                spacing: 14px;
+                alignment: start;
+                private property <int> effect-id: EffectsState.vsts[EffectsState.selected-vst].id;
+                changed effect-id => { rename.text = EffectsState.vsts[EffectsState.selected-vst].name; }
+                HorizontalLayout {
+                    spacing: 12px;
+                    rename := LineEdit { horizontal-stretch: 1; text: EffectsState.vsts[EffectsState.selected-vst].name; accepted => { EffectsState.vst-rename(EffectsState.selected-vst, self.text); } }
+                    Button { text: @tr("OpenWave" => "Rename"); clicked => { EffectsState.vst-rename(EffectsState.selected-vst, rename.text); } }
+                    Button { text: @tr("OpenWave" => "Open editor"); icon: Icons.external-link; kind: ButtonKind.primary; clicked => { EffectsState.vst-open-editor(EffectsState.selected-vst); } }
+                    Button { text: @tr("OpenWave" => "Remove"); icon: Icons.trash-2; kind: ButtonKind.danger; clicked => { EffectsState.vst-remove(EffectsState.selected-vst); } }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    Button { text: @tr("OpenWave" => "Move left"); enabled: EffectsState.selected-vst > 0; clicked => { EffectsState.vst-move(EffectsState.selected-vst, -1); } }
+                    Button { text: @tr("OpenWave" => "Move right"); enabled: EffectsState.selected-vst + 1 < EffectsState.vsts.length; clicked => { EffectsState.vst-move(EffectsState.selected-vst, 1); } }
+                    Button { text: @tr("OpenWave" => "Copy effect"); enabled: !EffectsState.busy; clicked => { EffectsState.vst-copy(EffectsState.selected-vst); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    if EffectsState.vsts[EffectsState.selected-vst].vst3: Button { text: @tr("OpenWave" => "Load preset"); clicked => { EffectsState.vst-preset(EffectsState.selected-vst, false); } }
+                    if EffectsState.vsts[EffectsState.selected-vst].vst3: Button { text: @tr("OpenWave" => "Save preset"); clicked => { EffectsState.vst-preset(EffectsState.selected-vst, true); } }
+                }
+                Divider { }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text { text: @tr("OpenWave" => "Active in mixes") + ":"; color: Theme.dim; font-size: Theme.font; vertical-alignment: center; }
+                    Chip { text: "Monitor"; on: EffectsState.vsts[EffectsState.selected-vst].in-monitor; toggles: false; clicked => { EffectsState.vst-bus-toggle(EffectsState.selected-vst, EffectBus.monitor); } }
+                    Chip { text: "Stream"; on: EffectsState.vsts[EffectsState.selected-vst].in-stream; toggles: false; clicked => { EffectsState.vst-bus-toggle(EffectsState.selected-vst, EffectBus.stream); } }
+                    Chip { text: "MicrophoneFX"; on: EffectsState.vsts[EffectsState.selected-vst].in-micfx; toggles: false; clicked => { EffectsState.vst-bus-toggle(EffectsState.selected-vst, EffectBus.microphone-fx); } }
+                }
+            }
+        }
+    }
+    if root.library: Rectangle {
+        background: Theme.scrim.with-alpha(0.55);
+        TouchArea { clicked => { root.library = false; } }
+        Panel {
+            width: min(parent.width - 40px, 560px);
+            height: parent.height - 48px;
+            x: (parent.width - self.width) / 2;
+            y: 24px;
+            TouchArea { }
+            VerticalLayout {
+                padding: 16px;
+                spacing: 10px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text { horizontal-stretch: 1; text: @tr("OpenWave" => "Available plugins"); font-size: Theme.font-xl; color: Theme.text; vertical-alignment: center; }
+                    Button { text: @tr("OpenWave" => "Manage"); clicked => { Ui.settings-page = 8; Ui.page = Page.settings; } }
+                    Button { text: @tr("OpenWave" => "Close"); clicked => { root.library = false; } }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Button { text: SettingsState.can-resume ? @tr("OpenWave" => "Continue scanning") : @tr("OpenWave" => "Scan folders"); enabled: !SettingsState.scanning; clicked => { SettingsState.scan-plugins(SettingsState.can-resume); } }
+                    Text { horizontal-stretch: 1; text: SettingsState.scan-status; font-size: Theme.font-small; color: Theme.dim; vertical-alignment: center; overflow: elide; }
+                }
+                Flickable {
+                    vertical-stretch: 1;
+                    content-height: list.preferred-height;
+                    list := VerticalLayout {
+                        for plugin[i] in SettingsState.plugins: HorizontalLayout {
+                            height: plugin.status == "Available" ? 36px : 0px;
+                            visible: plugin.status == "Available";
+                            Text { horizontal-stretch: 1; text: plugin.name; font-size: Theme.font; color: Theme.text; overflow: elide; vertical-alignment: center; }
+                            Button { text: @tr("OpenWave" => "Add"); icon: Icons.plus; clicked => { SettingsState.add-plugin(i); root.library = false; } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

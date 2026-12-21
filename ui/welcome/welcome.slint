@@ -1,0 +1,199 @@
+import { Theme } from "../theme.slint";
+import { SettingsState } from "../state.slint";
+import { Button, ButtonKind } from "../components/basics.slint";
+
+component WelcomeButton inherits Button {
+    forward-focus: focus;
+    accessible-action-default => {
+        if root.enabled { root.clicked(); }
+    }
+    border-width: focus.has-focus ? 1px : 0px;
+    border-color: Theme.monitor;
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+component PresetOption inherits Rectangle {
+    in property <string> label;
+    in property <string> description;
+    in property <bool> selected;
+    in property <bool> enabled;
+    callback picked();
+    forward-focus: focus;
+    accessible-role: radio-button;
+    accessible-label: root.label;
+    accessible-description: root.description;
+    accessible-checked: root.selected;
+    accessible-action-default => {
+        if root.enabled { root.picked(); }
+    }
+    min-height: 56px;
+    border-radius: Theme.r-card;
+    border-width: root.selected || focus.has-focus ? 1px : 0px;
+    border-color: focus.has-focus ? Theme.monitor : Theme.monitor.with-alpha(0.65);
+    background: root.selected ? Theme.monitor-soft : touch.has-hover ? Theme.surface-2 : transparent;
+    animate background { duration: Theme.hover; }
+
+    HorizontalLayout {
+        padding-left: 13px;
+        padding-right: 13px;
+        spacing: 12px;
+        Rectangle {
+            width: 16px;
+            height: 16px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: root.selected ? Theme.monitor : Theme.dim;
+            if root.selected: Rectangle {
+                width: 8px;
+                height: 8px;
+                x: 4px;
+                y: 4px;
+                border-radius: 4px;
+                background: Theme.monitor;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 4px;
+            padding-top: 8px;
+            padding-bottom: 8px;
+            Text { text: root.label; color: Theme.text; font-size: 15px; font-weight: 600; }
+            Text { text: root.description; color: Theme.dim; font-size: Theme.font; wrap: word-wrap; }
+        }
+    }
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.picked();
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            focus.focus();
+            root.picked();
+        }
+    }
+}
+
+export component WelcomePage inherits Rectangle {
+    private property <int> preset: 1;
+    private property <bool> busy: SettingsState.virtual-busy || SettingsState.elgato-install-busy;
+    private property <bool> choosing: SettingsState.virtual-setup && !root.busy;
+
+    Flickable {
+        content-width: self.width;
+        content-height: max(self.height, panel.preferred-height + 56px);
+
+        panel := VerticalLayout {
+            width: min(root.width - 64px, 520px);
+            height: self.preferred-height;
+            x: (root.width - self.width) / 2;
+            y: max(28px, (root.height - self.height) / 2);
+            spacing: 14px;
+
+            Text {
+                text: SettingsState.elgato-install-available ? "Elgato Wave detected" : "Audio setup";
+                color: Theme.text;
+                font-size: 30px;
+                font-weight: 700;
+            }
+            if SettingsState.elgato-install-available: HorizontalLayout {
+                alignment: start;
+                WelcomeButton {
+                    h: 38px;
+                    text: "Install Elgato driver";
+                    kind: ButtonKind.primary;
+                    enabled: !root.busy;
+                    clicked => { SettingsState.install-elgato-driver(); }
+                }
+            }
+            if SettingsState.elgato-install-status != "": Text {
+                text: SettingsState.elgato-install-status;
+                color: Theme.text;
+                font-size: Theme.font;
+                wrap: word-wrap;
+            }
+            if SettingsState.elgato-install-available && SettingsState.virtual-setup: Text {
+                text: "OpenWave presets";
+                color: Theme.text;
+                font-size: Theme.font;
+                font-weight: 600;
+            }
+            if SettingsState.virtual-setup: Rectangle {
+                background: Theme.surface;
+                border-radius: Theme.r-card;
+                border-width: 1px;
+                border-color: Theme.line;
+                min-height: choices.preferred-height;
+                choices := VerticalLayout {
+                    padding: 5px;
+                    spacing: 3px;
+                    PresetOption {
+                        label: "Streamer";
+                        description: "5 channels - Stream, Monitor, MicrophoneFX";
+                        enabled: root.choosing;
+                        selected: root.preset == 0;
+                        picked => { root.preset = 0; }
+                    }
+                    PresetOption {
+                        label: "Minimal";
+                        description: "System, Game - Stream mix";
+                        enabled: root.choosing;
+                        selected: root.preset == 1;
+                        picked => { root.preset = 1; }
+                    }
+                    PresetOption {
+                        label: "Custom";
+                        description: "Microphone only";
+                        enabled: root.choosing;
+                        selected: root.preset == 2;
+                        picked => { root.preset = 2; }
+                    }
+                }
+            }
+            if SettingsState.virtual-status != "": Text {
+                text: SettingsState.virtual-status;
+                color: Theme.text;
+                font-size: Theme.font;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                WelcomeButton {
+                    h: 36px;
+                    text: SettingsState.virtual-setup ? "Set up later" : "Open mixer";
+                    kind: ButtonKind.ghost;
+                    enabled: !root.busy;
+                    clicked => { SettingsState.skip-virtual-setup(); }
+                }
+                if SettingsState.virtual-setup: WelcomeButton {
+                    h: 36px;
+                    text: SettingsState.elgato-install-available ? "Use OpenWave preset" : "Continue";
+                    kind: SettingsState.elgato-install-available ? ButtonKind.secondary : ButtonKind.primary;
+                    enabled: root.choosing;
+                    clicked => { SettingsState.virtual-preset(root.preset); }
+                }
+            }
+        }
+    }
+}

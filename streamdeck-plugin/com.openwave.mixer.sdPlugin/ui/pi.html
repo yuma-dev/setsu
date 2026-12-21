@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>OpenWave Property Inspector</title>
+  <style>
+    :root {
+      --bg: #2d2d2d;
+      --surface: #363636;
+      --border: #4a4a4a;
+      --text: #e5e5e5;
+      --muted: #9b9b9b;
+      --accent: #dc2626;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 10px 14px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 12px;
+      line-height: 1.4;
+    }
+    .status-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 8px;
+      margin-bottom: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+    }
+    .status-left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--warn);
+      flex-shrink: 0;
+    }
+    .dot.online { background: var(--ok); }
+    .btn {
+      background: #444;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      padding: 3px 8px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .btn:hover { background: #525252; }
+    .row {
+      display: grid;
+      grid-template-columns: 92px 1fr;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .row.hidden { display: none; }
+    label {
+      color: var(--muted);
+      text-align: right;
+      font-size: 11px;
+      user-select: none;
+    }
+    select, input[type="number"] {
+      width: 100%;
+      padding: 4px 6px;
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      font-size: 12px;
+      outline: none;
+    }
+    select:focus, input[type="number"]:focus {
+      border-color: var(--accent);
+    }
+    .hint {
+      margin-left: 100px;
+      margin-top: -4px;
+      margin-bottom: 8px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .hint.hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="status-bar">
+    <div class="status-left">
+      <span id="statusDot" class="dot"></span>
+      <span id="statusText">Connecting to OpenWave…</span>
+    </div>
+    <button id="refreshBtn" class="btn" type="button">Refresh</button>
+  </div>
+
+  <div id="rowChannel" class="row hidden">
+    <label for="channel">Channel</label>
+    <select id="channel"></select>
+  </div>
+
+  <div id="rowMixer" class="row hidden">
+    <label for="mixerID">Mix</label>
+    <select id="mixerID">
+      <option value="com.elgato.mix.local">Monitor Mix</option>
+      <option value="com.elgato.mix.stream">Stream Mix</option>
+      <option value="com.elgato.mix.all">Both Mixes</option>
+    </select>
+  </div>
+
+  <div id="rowMuteMode" class="row hidden">
+    <label for="muteMode">Action</label>
+    <select id="muteMode">
+      <option value="toggle">Toggle</option>
+      <option value="mute">Mute</option>
+      <option value="unmute">Unmute</option>
+    </select>
+  </div>
+
+  <div id="rowVolMode" class="row hidden">
+    <label for="volMode">Key Mode</label>
+    <select id="volMode">
+      <option value="adjust">Adjust (+/- Step)</option>
+      <option value="set">Set Fixed Level</option>
+    </select>
+  </div>
+
+  <div id="rowStep" class="row hidden">
+    <label for="step">Step (%)</label>
+    <input id="step" type="number" min="-50" max="50" step="1" value="5" />
+  </div>
+  <div id="hintStep" class="hint hidden">Use negative values (e.g. -5) for a Keypad volume-down button.</div>
+
+  <div id="rowSetValue" class="row hidden">
+    <label for="setValue">Level (%)</label>
+    <input id="setValue" type="number" min="0" max="100" step="1" value="75" />
+  </div>
+
+  <div id="rowMicControl" class="row hidden">
+    <label for="micControl">Control</label>
+    <select id="micControl">
+      <option value="mute">Hardware Mute</option>
+      <option value="clipguard">Clipguard</option>
+      <option value="gain">Mic Gain</option>
+      <option value="lowcut">Low Cut Filter</option>
+      <option value="speech">Speech Enhancement</option>
+    </select>
+  </div>
+
+  <div id="rowEffectTarget" class="row hidden">
+    <label for="effectTarget">Target</label>
+    <select id="effectTarget">
+      <option value="bypass">Bypass All Channel Effects</option>
+      <option value="filter">Specific Effect / Filter</option>
+    </select>
+  </div>
+
+  <div id="rowFilter" class="row hidden">
+    <label for="filterID">Effect</label>
+    <select id="filterID"></select>
+  </div>
+
+  <div id="rowBehavior" class="row hidden">
+    <label for="behavior">Behavior</label>
+    <select id="behavior"><option value="toggle">Toggle</option><option value="hold">Press and hold</option></select>
+  </div>
+  <div id="rowOutputA" class="row hidden"><label for="outputA">Output A</label><select id="outputA"></select></div>
+  <div id="rowOutputB" class="row hidden"><label for="outputB">Output B</label><select id="outputB"></select></div>
+
+  <div id="hintSwitch" class="hint hidden" style="margin-left:0;">
+    Pressing this key switches headphone audition between Monitor Mix and Stream Mix.
+  </div>
+
+  <script>
+    const FALLBACK_CHANNELS = [
+      { identifier: "Wave Link Mic In 1", name: "Mic In" },
+      { identifier: "Wave Link System", name: "System" },
+      { identifier: "Wave Link Music", name: "Music" },
+      { identifier: "Wave Link Browser", name: "Browser" },
+      { identifier: "Wave Link Voice Chat", name: "Voice Chat" },
+      { identifier: "Wave Link SFX", name: "SFX" },
+      { identifier: "Wave Link Game", name: "Game" },
+      { identifier: "Wave Link Aux 1", name: "Aux 1" },
+      { identifier: "Wave Link Aux 2", name: "Aux 2" }
+    ];
+
+    let websocket = null;
+    let uuid = "";
+    let action = "";
+    let settings = {};
+    let openwaveState = { connected: false, inputs: [] };
+
+    const $ = (id) => document.getElementById(id);
+
+    function show(id, visible) {
+      $(id).classList.toggle("hidden", !visible);
+    }
+
+    function populateChannels() {
+      const list = openwaveState.inputs && openwaveState.inputs.length
+        ? openwaveState.inputs
+        : FALLBACK_CHANNELS;
+      const select = $("channel");
+      const current = settings.channel || list[0]?.identifier || "Wave Link Mic In 1";
+      select.innerHTML = "";
+      for (const item of list) {
+        const opt = document.createElement("option");
+        opt.value = item.identifier;
+        opt.textContent = item.name || item.identifier;
+        select.appendChild(opt);
+      }
+      select.value = current;
+      if (!select.value && list.length) {
+        select.value = list[0].identifier;
+        settings.channel = select.value;
+      }
+    }
+
+    function populateFilters() {
+      const list = openwaveState.inputs || [];
+      const selectedChannel = $("channel").value || settings.channel;
+      const input = list.find((i) => i.identifier === selectedChannel);
+      const filters = input?.filters || [];
+      const select = $("filterID");
+      select.innerHTML = "";
+      if (!filters.length) {
+        const opt = document.createElement("option");
+        opt.value = "";
+        opt.textContent = "(No effects on this channel)";
+        select.appendChild(opt);
+        return;
+      }
+      for (const f of filters) {
+        const opt = document.createElement("option");
+        opt.value = f.filterID;
+        opt.textContent = f.name || f.filterID;
+        select.appendChild(opt);
+      }
+      select.value = settings.filterID || filters[0].filterID;
+    }
+
+    function updateVisibility() {
+      const isInputMute = action === "com.openwave.mixer.input-mute";
+      const isInputVol = action === "com.openwave.mixer.input-volume";
+      const isOutputMute = action === "com.openwave.mixer.output-mute";
+      const isOutputVol = action === "com.openwave.mixer.output-volume";
+      const isSwitch = action === "com.openwave.mixer.switch-output";
+      const isMic = action === "com.openwave.mixer.mic-control";
+      const isEffect = action === "com.openwave.mixer.effect-toggle";
+
+      const isMicGain = isMic && (settings.control || "mute") === "gain";
+      const volMode = settings.mode || "adjust";
+      const effectTarget = settings.target || "bypass";
+
+      show("rowChannel", isInputMute || isInputVol || isEffect);
+      show("rowMixer", isInputMute || isInputVol || isOutputMute || isOutputVol || (isEffect && effectTarget === "bypass"));
+      show("rowMuteMode", isInputMute || isOutputMute);
+      show("rowVolMode", isInputVol || isOutputVol || isMicGain);
+      show("rowStep", (isInputVol || isOutputVol || isMicGain) && volMode === "adjust");
+      show("hintStep", (isInputVol || isOutputVol || isMicGain) && volMode === "adjust");
+      show("rowSetValue", (isInputVol || isOutputVol || isMicGain) && volMode === "set");
+      show("rowMicControl", isMic);
+      show("rowEffectTarget", isEffect);
+      show("rowFilter", isEffect && effectTarget === "filter");
+      show("rowBehavior", isEffect && effectTarget === "filter");
+      show("rowOutputA", action === "com.openwave.mixer.switch-device");
+      show("rowOutputB", action === "com.openwave.mixer.switch-device");
+      show("hintSwitch", isSwitch);
+
+      const allOpt = $("mixerID").querySelector('option[value="com.elgato.mix.all"]');
+      if (allOpt) allOpt.disabled = isEffect;
+    }
+
+    function syncControlsFromSettings() {
+      populateChannels();
+      $("behavior").value = settings.mode || "toggle";
+      for (const id of ["outputA", "outputB"]) {
+        const outputs = openwaveState.outputs?.outputs?.localMixer || [];
+        $(id).replaceChildren(new Option("Choose output", ""));
+        for (const item of outputs) $(id).add(new Option(item.name, item.identifier));
+        if (settings[id] && !outputs.some((item) => item.identifier === settings[id])) {
+          $(id).add(new Option("Unavailable", settings[id]));
+        }
+        $(id).value = settings[id] || "";
+      }
+      $("mixerID").value = settings.mixerID || "com.elgato.mix.local";
+      $("muteMode").value = settings.mode || "toggle";
+      $("volMode").value = settings.mode === "set" ? "set" : "adjust";
+      $("step").value = settings.step ?? 5;
+      $("setValue").value = settings.setValue ?? 75;
+      $("micControl").value = settings.control || "mute";
+      $("effectTarget").value = settings.target || "bypass";
+      populateFilters();
+      updateVisibility();
+    }
+
+    function saveSettings() {
+      const isInputMute = action === "com.openwave.mixer.input-mute";
+      const isOutputMute = action === "com.openwave.mixer.output-mute";
+      const isInputVol = action === "com.openwave.mixer.input-volume";
+      const isOutputVol = action === "com.openwave.mixer.output-volume";
+      const isMic = action === "com.openwave.mixer.mic-control";
+      const isEffect = action === "com.openwave.mixer.effect-toggle";
+
+      const next = { ...settings };
+      if (isInputMute || isInputVol || isEffect) next.channel = $("channel").value;
+      if (isInputMute || isInputVol || isOutputMute || isOutputVol || isEffect) {
+        next.mixerID = $("mixerID").value;
+      }
+      if (isInputMute || isOutputMute) next.mode = $("muteMode").value;
+      if (isInputVol || isOutputVol || (isMic && $("micControl").value === "gain")) {
+        next.mode = $("volMode").value;
+        next.step = Number($("step").value || 5);
+        next.setValue = Number($("setValue").value || 75);
+      }
+      if (isMic) next.control = $("micControl").value;
+      if (action === "com.openwave.mixer.switch-device") {
+        next.outputA = $("outputA").value;
+        next.outputB = $("outputB").value;
+      }
+      if (isEffect) {
+        next.mode = $("behavior").value;
+        next.target = $("effectTarget").value;
+        next.filterID = $("filterID").value;
+      }
+      settings = next;
+      updateVisibility();
+
+      if (websocket && websocket.readyState === 1) {
+        websocket.send(JSON.stringify({
+          event: "setSettings",
+          context: uuid,
+          payload: settings
+        }));
+      }
+    }
+
+    function requestState() {
+      if (websocket && websocket.readyState === 1) {
+        websocket.send(JSON.stringify({
+          event: "sendToPlugin",
+          action,
+          context: uuid,
+          payload: { command: "getState" }
+        }));
+      }
+    }
+
+    function updateStatus() {
+      const online = Boolean(openwaveState.connected);
+      $("statusDot").classList.toggle("online", online);
+      $("statusText").textContent = online
+        ? `Connected to ${openwaveState.appInfo?.appName || "OpenWave"} (:${openwaveState.port})`
+        : "Waiting for OpenWave…";
+    }
+
+    for (const id of ["channel", "mixerID", "muteMode", "volMode", "step", "setValue", "micControl", "effectTarget", "filterID", "behavior", "outputA", "outputB"]) {
+      $(id).addEventListener("change", () => {
+        if (id === "channel") populateFilters();
+        saveSettings();
+      });
+    }
+    $("refreshBtn").addEventListener("click", requestState);
+
+    window.connectElgatoStreamDeckSocket = function (inPort, inUUID, inRegisterEvent, _inInfo, inActionInfo) {
+      uuid = inUUID;
+      let actionInfo = {};
+      try { actionInfo = JSON.parse(inActionInfo || "{}"); } catch { actionInfo = {}; }
+      action = actionInfo.action || "";
+      settings = actionInfo.payload?.settings || {};
+      syncControlsFromSettings();
+
+      websocket = new WebSocket(`ws://127.0.0.1:${inPort}`);
+      websocket.onopen = () => {
+        websocket.send(JSON.stringify({ event: inRegisterEvent, uuid }));
+        requestState();
+      };
+      websocket.onerror = () => {
+        openwaveState = { connected: false, inputs: [] };
+        updateStatus();
+      };
+      websocket.onclose = () => {
+        openwaveState = { connected: false, inputs: [] };
+        updateStatus();
+      };
+      websocket.onmessage = (evt) => {
+        let msg;
+        try { msg = JSON.parse(evt.data); } catch { return; }
+        if (msg.event === "sendToPropertyInspector" && msg.payload?.type === "state") {
+          openwaveState = msg.payload.state || { connected: false, inputs: [] };
+          updateStatus();
+          const active = document.activeElement?.id;
+          if (active !== "step" && active !== "setValue") {
+            syncControlsFromSettings();
+          }
+        } else if (msg.event === "didReceiveSettings") {
+          settings = msg.payload?.settings || {};
+          syncControlsFromSettings();
+        }
+      };
+    };
+  </script>
+</body>
+</html>

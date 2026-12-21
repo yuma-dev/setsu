@@ -1,0 +1,517 @@
+use std::io;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use windows::Win32::Foundation::{
+    ERROR_FILE_NOT_FOUND, ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED,
+    ERROR_SERVICE_DOES_NOT_EXIST, HANDLE, HLOCAL, LocalFree, WAIT_TIMEOUT,
+};
+use windows::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
+use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+use windows::Win32::Storage::FileSystem::{
+    CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, FILE_SHARE_MODE,
+    OPEN_EXISTING, PIPE_ACCESS_DUPLEX, ReadFile, SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
+    WriteFile,
+};
+use windows::Win32::System::IO::{
+    CancelIoEx, GetOverlappedResult, GetOverlappedResultEx, OVERLAPPED,
+};
+use windows::Win32::System::Pipes::{
+    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeClientProcessId,
+    GetNamedPipeServerProcessId, PIPE_READMODE_MESSAGE, PIPE_REJECT_REMOTE_CLIENTS,
+    PIPE_TYPE_MESSAGE, PeekNamedPipe, SetNamedPipeHandleState, TransactNamedPipe, WaitNamedPipeW,
+};
+use windows::Win32::System::Services::{
+    CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx,
+    RegisterServiceCtrlHandlerExW, SC_HANDLE, SC_MANAGER_CONNECT, SC_STATUS_PROCESS_INFO,
+    SERVICE_ACCEPT_STOP, SERVICE_CONTROL_STOP, SERVICE_QUERY_STATUS, SERVICE_RUNNING,
+    SERVICE_START_PENDING, SERVICE_STATUS, SERVICE_STATUS_CURRENT_STATE, SERVICE_STATUS_HANDLE,
+    SERVICE_STATUS_PROCESS, SERVICE_STOP_PENDING, SERVICE_STOPPED, SERVICE_TABLE_ENTRYW,
+    SERVICE_WIN32_OWN_PROCESS, SetServiceStatus, StartServiceCtrlDispatcherW,
+};
+use windows::Win32::System::Threading::{
+    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+};
+use windows::core::{HSTRING, PCWSTR, PWSTR, w};
+
+use super::ipc::{self, Attach};
+
+const NAME: PCWSTR = w!("OpenWaveVdev");
+const PIPE: PCWSTR = w!(r"\\.\pipe\OpenWaveVdev");
+const HEADER: [u8; 4] = *b"OW\x01\x01";
+const PIPE_ACCESS: u32 = 0x0012_0183;
+const PIPE_BUFFER: usize = 64;
+const POLL: Duration = Duration::from_millis(25);
+static STOPPING: AtomicBool = AtomicBool::new(false);
+
+fn mixer_path() -> Result<PathBuf, String> {
+    let path = ipc::program_files()?.join("OpenWave").join("openwave.exe");
+    path.canonicalize().map_err(|error| error.to_string())
+}
+
+pub(super) fn use_service() -> Result<bool, String> {
+    let path = std::env::current_exe().map_err(|error| error.to_string())?;
+    let path = path.canonicalize().map_err(|error| error.to_string())?;
+    Ok(mixer_path().is_ok_and(|installed| installed == path)
+        && !service_pid().is_err_and(|error| matches_error(&error, ERROR_SERVICE_DOES_NOT_EXIST.0)))
+}
+
+fn encode(request: Attach) -> [u8; 8] {
+    let mut packet = [0; 8];
+    packet[..4].copy_from_slice(&HEADER);
+    packet[4..6].copy_from_slice(&request.port.to_le_bytes());
+    packet[6..8].copy_from_slice(&request.device.to_le_bytes());
+    packet
+}
+
+fn decode(packet: [u8; 8]) -> Result<Attach, String> {
+    let [a, b, version, action, port_low, port_high, id_low, id_high] = packet;
+    if [a, b, version, action] != HEADER {
+        return Err("Unknown virtual device service request".into());
+    }
+    Attach::new(u16::from_le_bytes([port_low, port_high]), u16::from_le_bytes([id_low, id_high]))
+}
+
+struct ServiceHandle(SC_HANDLE);
+
+impl Drop for ServiceHandle {
+    fn drop(&mut self) {
+        let _ = unsafe { CloseServiceHandle(self.0) };
+    }
+}
+
+fn service_pid() -> windows::core::Result<u32> {
+    let manager = ServiceHandle(unsafe {
+        OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CONNECT)?
+    });
+    let service = ServiceHandle(unsafe { OpenServiceW(manager.0, NAME, SERVICE_QUERY_STATUS)? });
+    let mut status = SERVICE_STATUS_PROCESS::default();
+    let buffer = unsafe {
+        std::slice::from_raw_parts_mut(
+            (&mut status as *mut SERVICE_STATUS_PROCESS).cast(),
+            size_of::<SERVICE_STATUS_PROCESS>(),
+        )
+    };
+    unsafe { QueryServiceStatusEx(service.0, SC_STATUS_PROCESS_INFO, Some(buffer), &mut 0)? };
+    if status.dwCurrentState != SERVICE_RUNNING || status.dwProcessId == 0 {
+        return Err(windows::core::Error::from_hresult(windows::core::HRESULT::from_win32(1062)));
+    }
+    Ok(status.dwProcessId)
+}
+
+pub(super) fn attach(request: Attach) -> Result<(), String> {
+    request_attach(request).map_err(|error| format!("OpenWave virtual device service: {error}"))
+}
+
+fn open_pipe(name: PCWSTR) -> windows::core::Result<OwnedHandle> {
+    let pipe = unsafe {
+        CreateFileW(
+            name,
+            PIPE_ACCESS,
+            FILE_SHARE_MODE(0),
+            None,
+            OPEN_EXISTING,
+            SECURITY_IDENTIFICATION | SECURITY_SQOS_PRESENT | FILE_FLAG_OVERLAPPED,
+            None,
+        )?
+    };
+    Ok(unsafe { OwnedHandle::from_raw_handle(pipe.0) })
+}
+
+fn request_attach(request: Attach) -> Result<(), Box<dyn std::error::Error>> {
+    let expected = service_pid()?;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let pipe = loop {
+        match open_pipe(PIPE) {
+            Ok(pipe) => break pipe,
+            Err(error) if matches_error(&error, ERROR_PIPE_BUSY.0) && Instant::now() < deadline => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                let _ = unsafe { WaitNamedPipeW(PIPE, remaining.as_millis().max(1) as u32) };
+            }
+            Err(error)
+                if Instant::now() < deadline && matches_error(&error, ERROR_FILE_NOT_FOUND.0) =>
+            {
+                std::thread::sleep(POLL);
+            }
+            Err(error) => return Err(error.into()),
+        }
+    };
+    let pipe_handle = HANDLE(pipe.as_raw_handle());
+    let mut actual = 0;
+    unsafe { GetNamedPipeServerProcessId(pipe_handle, &mut actual)? };
+    if actual != expected || service_pid()? != actual {
+        return Err("The named pipe is owned by a different process".into());
+    }
+    match transact(pipe_handle, &encode(request), 13_000)? {
+        0 => Ok(()),
+        _ => Err("The service could not attach the USB/IP device".into()),
+    }
+}
+
+fn pipe_io(
+    pipe: HANDLE,
+    timeout_ms: u32,
+    start: impl FnOnce(*mut OVERLAPPED) -> windows::core::Result<()>,
+) -> windows::core::Result<u32> {
+    let mut op = OVERLAPPED::default();
+    if let Err(error) = start(&mut op)
+        && !matches_error(&error, ERROR_IO_PENDING.0)
+    {
+        return Err(error);
+    }
+    let mut size = 0;
+    unsafe {
+        if let Err(error) = GetOverlappedResultEx(pipe, &op, &mut size, timeout_ms, false) {
+            let _ = CancelIoEx(pipe, Some(&op));
+            let _ = GetOverlappedResult(pipe, &op, &mut size, true);
+            return Err(error);
+        }
+    }
+    Ok(size)
+}
+
+fn transact(pipe: HANDLE, request: &[u8; 8], timeout_ms: u32) -> io::Result<u8> {
+    let mut reply = 0u8;
+    let mut bytes = 0;
+    unsafe { SetNamedPipeHandleState(pipe, Some(&PIPE_READMODE_MESSAGE), None, None)? };
+    let result = pipe_io(pipe, timeout_ms, |op| unsafe {
+        TransactNamedPipe(
+            pipe,
+            Some(request.as_ptr().cast()),
+            8,
+            Some(std::ptr::addr_of_mut!(reply).cast()),
+            1,
+            &mut bytes,
+            Some(op),
+        )
+    });
+    match result {
+        Ok(1) => Ok(reply),
+        Ok(_) => Err(io::Error::new(io::ErrorKind::InvalidData, "Invalid virtual device reply")),
+        Err(e) if matches_error(&e, WAIT_TIMEOUT.0) => {
+            Err(io::Error::new(io::ErrorKind::TimedOut, "Virtual device service timed out"))
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn matches_error(error: &windows::core::Error, code: u32) -> bool {
+    error.code() == windows::core::HRESULT::from_win32(code)
+}
+
+fn pipe_available(pipe: HANDLE) -> windows::core::Result<u32> {
+    let mut available = 0;
+    unsafe { PeekNamedPipe(pipe, None, 0, None, Some(&mut available), None)? };
+    Ok(available)
+}
+
+fn receive<const N: usize>(pipe: HANDLE) -> Option<[u8; N]> {
+    let mut packet = [0; PIPE_BUFFER];
+    let size =
+        pipe_io(pipe, 1000, |op| unsafe { ReadFile(pipe, Some(&mut packet), None, Some(op)) })
+            .ok()?;
+    if pipe_available(pipe).ok()? != 0 {
+        return None;
+    }
+    packet[..size as usize].try_into().ok()
+}
+
+fn write(pipe: HANDLE, bytes: &[u8]) -> io::Result<()> {
+    let size = pipe_io(pipe, 1000, |op| unsafe { WriteFile(pipe, Some(bytes), None, Some(op)) })?;
+    if size as usize != bytes.len() {
+        return Err(io::Error::new(io::ErrorKind::WriteZero, "Incomplete service message"));
+    }
+    Ok(())
+}
+
+fn account_sid(sid: &str) -> bool {
+    let Some(parts) = sid.strip_prefix("S-1-5-21-").or_else(|| sid.strip_prefix("S-1-12-1-"))
+    else {
+        return false;
+    };
+    parts.split('-').count() == 4 && parts.split('-').all(|part| part.parse::<u32>().is_ok())
+}
+
+struct PipeSecurity(PSECURITY_DESCRIPTOR);
+
+impl Drop for PipeSecurity {
+    fn drop(&mut self) {
+        let _ = unsafe { LocalFree(Some(HLOCAL(self.0.0))) };
+    }
+}
+
+fn listen(name: PCWSTR, sid: &str) -> Result<OwnedHandle, Box<dyn std::error::Error>> {
+    if !account_sid(sid) {
+        return Err("The installer did not provide an owner account SID".into());
+    }
+    let sddl = HSTRING::from(format!("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x{PIPE_ACCESS:x};;;{sid})"));
+    let mut descriptor = PipeSecurity(PSECURITY_DESCRIPTOR::default());
+    unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(&sddl, 1, &mut descriptor.0, None)?;
+    }
+    let attributes = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: descriptor.0.0,
+        ..Default::default()
+    };
+    let pipe = unsafe {
+        CreateNamedPipeW(
+            name,
+            PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE | FILE_FLAG_OVERLAPPED,
+            PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_REJECT_REMOTE_CLIENTS,
+            1,
+            PIPE_BUFFER as u32,
+            PIPE_BUFFER as u32,
+            0,
+            Some(&attributes),
+        )
+    };
+    if pipe.is_invalid() {
+        return Err(windows::core::Error::from_thread().into());
+    }
+    Ok(unsafe { OwnedHandle::from_raw_handle(pipe.0) })
+}
+
+fn client_is_mixer(pipe: HANDLE, installed: &std::path::Path) -> bool {
+    let path = || -> Result<PathBuf, Box<dyn std::error::Error>> {
+        let mut pid = 0;
+        unsafe { GetNamedPipeClientProcessId(pipe, &mut pid)? };
+        let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)? };
+        let process = unsafe { OwnedHandle::from_raw_handle(process.0) };
+        let mut path = vec![0_u16; 32_768];
+        let mut size = path.len() as u32;
+        unsafe {
+            QueryFullProcessImageNameW(
+                HANDLE(process.as_raw_handle()),
+                PROCESS_NAME_WIN32,
+                PWSTR(path.as_mut_ptr()),
+                &mut size,
+            )?;
+        }
+        use std::os::windows::ffi::OsStringExt;
+        Ok(PathBuf::from(std::ffi::OsString::from_wide(&path[..size as usize])).canonicalize()?)
+    };
+    path().is_ok_and(|path| path == installed)
+}
+
+fn request_stop(stop: &AtomicBool, name: PCWSTR) {
+    stop.store(true, Ordering::Release);
+    drop(open_pipe(name));
+}
+
+fn serve(
+    pipe: &OwnedHandle,
+    installed: &std::path::Path,
+    stop: &AtomicBool,
+) -> windows::core::Result<()> {
+    let stopping = || stop.load(Ordering::Acquire);
+    let pipe = HANDLE(pipe.as_raw_handle());
+    while !stopping() {
+        match pipe_io(pipe, u32::MAX, |op| unsafe { ConnectNamedPipe(pipe, Some(op)) }) {
+            Ok(_) => {}
+            Err(error) if matches_error(&error, ERROR_PIPE_CONNECTED.0) => {}
+            Err(error) if matches_error(&error, ERROR_NO_DATA.0) => {
+                let _ = unsafe { DisconnectNamedPipe(pipe) };
+                continue;
+            }
+            Err(error) => return Err(error),
+        }
+        if !stopping() && client_is_mixer(pipe, installed) {
+            let result =
+                receive(pipe).and_then(|packet| decode(packet).ok()).is_some_and(|request| {
+                    !stopping()
+                        && ipc::driver_path()
+                            .and_then(|driver| ipc::invoke(request, &driver))
+                            .is_ok()
+                });
+            if write(pipe, &[u8::from(!result)]).is_ok() && !stopping() {
+                let _ = receive::<1>(pipe);
+            }
+        }
+        let _ = unsafe { DisconnectNamedPipe(pipe) };
+    }
+    Ok(())
+}
+
+fn status(handle: SERVICE_STATUS_HANDLE, state: SERVICE_STATUS_CURRENT_STATE, code: u32) {
+    let pending = state == SERVICE_START_PENDING || state == SERVICE_STOP_PENDING;
+    let _ = unsafe {
+        SetServiceStatus(
+            handle,
+            &SERVICE_STATUS {
+                dwServiceType: SERVICE_WIN32_OWN_PROCESS,
+                dwCurrentState: state,
+                dwControlsAccepted: if state == SERVICE_RUNNING { SERVICE_ACCEPT_STOP } else { 0 },
+                dwWin32ExitCode: code,
+                dwWaitHint: if pending { 15_000 } else { 0 },
+                dwCheckPoint: u32::from(pending),
+                ..Default::default()
+            },
+        )
+    };
+}
+
+unsafe extern "system" fn control(
+    command: u32,
+    _: u32,
+    _: *mut std::ffi::c_void,
+    _: *mut std::ffi::c_void,
+) -> u32 {
+    if command == SERVICE_CONTROL_STOP {
+        request_stop(&STOPPING, PIPE);
+    }
+    0
+}
+
+unsafe extern "system" fn service_main(_: u32, _: *mut PWSTR) {
+    let Ok(handle) = (unsafe { RegisterServiceCtrlHandlerExW(NAME, Some(control), None) }) else {
+        return;
+    };
+    status(handle, SERVICE_START_PENDING, 0);
+    let result = (|| {
+        let owner = std::env::args().nth(1).ok_or("Missing service owner SID")?;
+        let installed = mixer_path()?;
+        let pipe = listen(PIPE, &owner)?;
+        status(handle, SERVICE_RUNNING, 0);
+        serve(&pipe, &installed, &STOPPING)?;
+        status(handle, SERVICE_STOP_PENDING, 0);
+        Ok::<(), Box<dyn std::error::Error>>(())
+    })();
+    status(handle, SERVICE_STOPPED, if result.is_ok() { 0 } else { 31 });
+}
+
+pub fn run() -> windows::core::Result<()> {
+    let table = [
+        SERVICE_TABLE_ENTRYW {
+            lpServiceName: PWSTR(NAME.0.cast_mut()),
+            lpServiceProc: Some(service_main),
+        },
+        SERVICE_TABLE_ENTRYW::default(),
+    ];
+    unsafe { StartServiceCtrlDispatcherW(table.as_ptr()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_only_versioned_local_attach_requests() {
+        let request = Attach::new(50_002, 2).unwrap();
+        let packet = encode(request);
+        assert_eq!(decode(packet).unwrap().port, 50_002);
+        assert_eq!(decode(packet).unwrap().device, 2);
+        let mut invalid = packet;
+        invalid[3] = 9;
+        assert!(decode(invalid).is_err());
+        let mut invalid = packet;
+        invalid[4..6].copy_from_slice(&80_u16.to_le_bytes());
+        assert!(decode(invalid).is_err());
+        let mut invalid = packet;
+        invalid[6..8].copy_from_slice(&31_u16.to_le_bytes());
+        assert!(decode(invalid).is_err());
+    }
+
+    #[test]
+    fn owner_must_be_an_account_sid() {
+        assert!(account_sid("S-1-5-21-1-2-3-1001"));
+        assert!(account_sid("S-1-12-1-1-2-3-1001"));
+        assert!(!account_sid("S-1-1-0"));
+        assert!(!account_sid("S-1-5-21-1-2-3-1001)(A;;GA;;;WD"));
+    }
+
+    #[test]
+    fn local_pipe_transfers_requests_with_restricted_client_access()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let account = std::process::Command::new("whoami.exe")
+            .args(["/user", "/fo", "csv", "/nh"])
+            .output()?;
+        let account = String::from_utf8_lossy(&account.stdout);
+        let sid = account.trim().split(',').next_back().ok_or("Missing test SID")?;
+        let name = HSTRING::from(format!(r"\\.\pipe\OpenWaveVdev-test-{}", std::process::id()));
+        let name = PCWSTR(name.as_ptr());
+        let server = listen(name, sid.trim_matches('"'))?;
+        let peer = open_pipe(name)?;
+        let client_pipe = HANDLE(peer.as_raw_handle());
+        let server_pipe = HANDLE(server.as_raw_handle());
+        let mut client_pid = 0;
+        unsafe { GetNamedPipeClientProcessId(server_pipe, &mut client_pid)? };
+        assert_eq!(client_pid, std::process::id());
+        write(client_pipe, &[0; 9])?;
+        assert_eq!(receive::<8>(server_pipe), None);
+        assert_eq!(pipe_available(server_pipe)?, 0);
+
+        let packet = encode(Attach::new(54_000, 1)?);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let pipe = HANDLE(server.as_raw_handle());
+                let timer = crate::realtime::HighResTimer::new();
+                for _ in 0..10 {
+                    assert_eq!(receive(pipe), Some(packet));
+                    timer.sleep(Duration::from_millis(2));
+                    write(pipe, &[0]).unwrap();
+                }
+                assert_eq!(receive(pipe), Some(packet));
+                write(pipe, &[0, 0]).unwrap();
+            });
+            for _ in 0..10 {
+                assert_eq!(transact(client_pipe, &packet, 1000).unwrap(), 0);
+            }
+            assert!(transact(client_pipe, &packet, 1000).is_err());
+            drop(peer);
+        });
+        unsafe { DisconnectNamedPipe(server_pipe)? };
+
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let worker_stop = stop.clone();
+        let (done, result) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let _ = done.send(serve(&server, std::path::Path::new("unused"), &worker_stop));
+        });
+        assert!(unsafe { WaitNamedPipeW(name, 1000) }.as_bool());
+        for _ in 0..100 {
+            let peer = open_pipe(name)?;
+            assert!(unsafe { WaitNamedPipeW(name, 1000) }.as_bool());
+            assert!(pipe_available(HANDLE(peer.as_raw_handle())).is_err());
+        }
+        request_stop(&stop, name);
+        result.recv_timeout(Duration::from_secs(2))??;
+        worker.join().unwrap();
+
+        let server = listen(name, sid.trim_matches('"'))?;
+        let installed = std::env::current_exe()?.canonicalize()?;
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let worker_stop = stop.clone();
+        let worker = std::thread::spawn(move || serve(&server, &installed, &worker_stop));
+        assert!(unsafe { WaitNamedPipeW(name, 1000) }.as_bool());
+        for _ in 0..10 {
+            let peer = open_pipe(name)?;
+            assert_eq!(transact(HANDLE(peer.as_raw_handle()), &[0; 8], 1000)?, 1);
+            drop(peer);
+            assert!(unsafe { WaitNamedPipeW(name, 1500) }.as_bool());
+        }
+        for invalid in [&packet[..7], &[0; 9][..]] {
+            let peer = open_pipe(name)?;
+            let handle = HANDLE(peer.as_raw_handle());
+            write(handle, invalid)?;
+            assert_eq!(receive::<1>(handle), Some([1]), "{}-byte request", invalid.len());
+            drop(peer);
+            assert!(unsafe { WaitNamedPipeW(name, 1500) }.as_bool());
+        }
+        let stalled = open_pipe(name)?;
+        assert_eq!(transact(HANDLE(stalled.as_raw_handle()), &[0; 8], 1000)?, 1);
+        assert!(unsafe { WaitNamedPipeW(name, 2000) }.as_bool());
+        assert!(pipe_available(HANDLE(stalled.as_raw_handle())).is_err());
+        drop(stalled);
+        request_stop(&stop, name);
+        worker.join().unwrap()?;
+
+        let _silent_server = listen(name, sid.trim_matches('"'))?;
+        let peer = open_pipe(name)?;
+        let error = transact(HANDLE(peer.as_raw_handle()), &packet, 10).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        Ok(())
+    }
+}

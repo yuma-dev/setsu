@@ -1,0 +1,122 @@
+import { Theme, ThemeMode } from "theme.slint";
+import { Ui, Page, EffectModule, EffectBus, EffectParam, WindowActions, TrayCommand, MixerState, MicState, EffectsState, AppsState, SettingsState, ChannelRow, AppIconItem, VstRow, AppSessionRow, AppColumnRow } from "state.slint";
+import { Icons } from "icons.slint";
+import { TitleBar, Banner, Toast } from "shell/shell.slint";
+import { MixerPage } from "mixer/mixer.slint";
+import { MicrophonePage } from "microphone/microphone.slint";
+import { EffectsPage } from "effects/effects.slint";
+import { AppsPage } from "apps/apps.slint";
+import { SettingsPage } from "settings/settings.slint";
+import { WelcomePage } from "welcome/welcome.slint";
+import { MiniMixerWindow, CompactMixer } from "tray/mini-mixer.slint";
+import { Button, ButtonKind } from "components/basics.slint";
+
+export {
+    Theme, ThemeMode,
+    Ui, Page, EffectModule, EffectBus, EffectParam, WindowActions, TrayCommand, Icons,
+    MixerState, MicState, EffectsState, AppsState, SettingsState,
+    ChannelRow, AppIconItem, VstRow, AppSessionRow, AppColumnRow,
+    MiniMixerWindow,
+}
+
+export component MainWindow inherits Window {
+    title: "OpenWave";
+    icon: @image-url("../assets/icon.png");
+    no-frame: true;
+    preferred-width: 1080px;
+    preferred-height: 680px;
+    min-width: Ui.compact ? 340px : 820px;
+    min-height: Ui.compact ? 320px : 540px;
+    background: Theme.bg;
+    default-font-family: Theme.font-family;
+
+    FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape && Ui.sheet-open {
+                Ui.sheet-open = false;
+                return accept;
+            }
+            if Ui.page == Page.effects && !EffectsState.busy && event.modifiers.control {
+                if (event.text == "c" || event.text == "C") && Ui.effects-module == EffectModule.vst {
+                    EffectsState.vst-copy(EffectsState.selected-vst);
+                    return accept;
+                }
+                if (event.text == "v" || event.text == "V") && EffectsState.can-paste {
+                    EffectsState.vst-paste();
+                    return accept;
+                }
+            }
+            if event.text == "m" || event.text == "M" {
+                WindowActions.shortcut-mute-mic();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            TitleBar { }
+            if Ui.double-monitoring && !Ui.compact && Ui.banner-text == "": Text {
+                text: "Mic monitored twice. Set headphone balance to 100% PC or mute the mic in the mix you’re listening to.";
+                color: Theme.warn;
+                font-size: Theme.font-small;
+                horizontal-alignment: center;
+                height: 28px;
+            }
+            if Ui.banner-text != "": HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 8px;
+                Banner { text: Ui.banner-text; }
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                if Ui.compact: CompactMixer { embedded: true; open-main-window => { WindowActions.toggle-compact(); } }
+                if !Ui.compact && Ui.page == Page.mixer: MixerPage { }
+                if Ui.page == Page.microphone: MicrophonePage { }
+                if Ui.page == Page.effects: EffectsPage { }
+                if Ui.page == Page.apps: AppsPage { }
+                if Ui.page == Page.settings: SettingsPage { }
+                if Ui.page == Page.welcome: WelcomePage { }
+            }
+        }
+
+        if Ui.toast-visible: Toast {
+            x: (parent.width - self.width) / 2;
+            y: parent.height - self.height - 16px;
+            text: Ui.toast-text;
+            is-error: Ui.toast-is-error;
+        }
+
+        if SettingsState.modal-open: Rectangle {
+            background: Theme.scrim;
+            TouchArea { }
+            Rectangle {
+                width: 380px;
+                height: mcol.preferred-height;
+                border-radius: Theme.r-sheet;
+                background: Theme.surface;
+                border-width: 1px;
+                border-color: Theme.line-strong;
+                mcol := VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+                    Text { text: SettingsState.modal-title; color: Theme.text; font-size: Theme.font-xl; font-weight: 600; }
+                    Text { text: SettingsState.modal-body; color: Theme.dim; font-size: Theme.font; wrap: word-wrap; }
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 8px;
+                        if !SettingsState.modal-busy: Button {
+                            text: SettingsState.modal-confirm-label != "" ? @tr("OpenWave" => "Cancel") : @tr("OpenWave" => "Close");
+                            clicked => { SettingsState.modal-close(); }
+                        }
+                        if SettingsState.modal-confirm-label != "" && !SettingsState.modal-busy: Button {
+                            text: SettingsState.modal-confirm-label;
+                            kind: ButtonKind.primary;
+                            clicked => { SettingsState.modal-confirm(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

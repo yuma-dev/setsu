@@ -1,0 +1,300 @@
+import { Theme } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { AppsState, AppSessionRow, AppColumnRow } from "../state.slint";
+import { Icon, AppIcon, Divider } from "../components/basics.slint";
+
+component BoardCard inherits Rectangle {
+    in property <AppSessionRow> app;
+    in property <bool> being-dragged;
+    callback drag-started(AppSessionRow, length, length);
+    callback drag-moved(length, length);
+    callback drag-ended(length, length);
+
+    height: 38px;
+    border-radius: Theme.r-control;
+    background: ta.has-hover ? Theme.surface-2 : Theme.recessed;
+    opacity: being-dragged ? 0.35 : 1.0;
+    animate background { duration: Theme.hover; }
+
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 10px;
+        spacing: 9px;
+        Rectangle {
+            width: 18px;
+            height: 18px;
+            y: 10px;
+            if root.app.has-icon: AppIcon { source: root.app.icon; size: 18px; live: root.app.live; }
+            if !root.app.has-icon: Icon { source: Icons.app-window; tint: root.app.live ? Theme.text : Theme.dim; size: 15px; }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.app.name;
+            color: root.app.live ? Theme.text : Theme.dim;
+            font-size: Theme.font-small;
+            font-weight: 500;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        if root.app.column > 0: Rectangle {
+            width: 22px;
+            height: 22px;
+            y: 8px;
+            border-radius: 4px;
+            background: root.app.auto-route ? Theme.surface-3 : pta.has-hover ? Theme.surface-3 : transparent;
+            Icon {
+                source: Icons.route;
+                tint: root.app.auto-route ? Theme.ok : Theme.faint;
+                size: 12px;
+            }
+            pta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { AppsState.toggle-auto-route(root.app.index, !root.app.auto-route); }
+            }
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: self.pressed ? grabbing : grab;
+        changed has-hover => {
+            AppsState.routing-hint = self.has-hover ? root.app.hint : "";
+        }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                root.drag-started(
+                    root.app,
+                    self.absolute-position.x + self.mouse-x,
+                    self.absolute-position.y + self.mouse-y
+                );
+            } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                root.drag-ended(
+                    self.absolute-position.x + self.mouse-x,
+                    self.absolute-position.y + self.mouse-y
+                );
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.drag-moved(
+                    self.absolute-position.x + self.mouse-x,
+                    self.absolute-position.y + self.mouse-y
+                );
+            }
+        }
+    }
+}
+
+component BoardColumn inherits Rectangle {
+    in property <AppColumnRow> column;
+    in property <int> dragging-app;
+    in property <bool> is-drop-target;
+    callback drag-started(AppSessionRow, length, length);
+    callback drag-moved(length, length);
+    callback drag-ended(length, length);
+
+    width: 156px;
+    background: is-drop-target ? Theme.surface-2 : Theme.surface;
+    border-radius: Theme.r-card;
+    border-width: is-drop-target ? 1px : 0px;
+    border-color: Theme.line-strong;
+    animate background { duration: Theme.hover; }
+
+    VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+        HorizontalLayout {
+            vertical-stretch: 0;
+            spacing: 7px;
+            height: 22px;
+            Icon { y: (parent.height - self.height) / 2; source: root.column.icon; tint: Theme.dim; size: 15px; }
+            Text {
+                horizontal-stretch: 1;
+                text: root.column.name;
+                color: Theme.text;
+                font-size: Theme.font;
+                font-weight: 500;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+        }
+        Divider { }
+        VerticalLayout {
+            spacing: 0px;
+            for app in AppsState.apps: VerticalLayout {
+                if app.column == root.column.col-index: VerticalLayout {
+                    padding-bottom: 6px;
+                    BoardCard {
+                        app: app;
+                        being-dragged: root.dragging-app == app.index;
+                        drag-started(a, x, y) => { root.drag-started(a, x, y); }
+                        drag-moved(x, y) => { root.drag-moved(x, y); }
+                        drag-ended(x, y) => { root.drag-ended(x, y); }
+                    }
+                }
+            }
+        }
+        Rectangle { vertical-stretch: 1; }
+    }
+}
+
+export component AppsPage inherits Rectangle {
+    private property <int> dragging-app: -1;
+    private property <int> dragging-source-col: -1;
+    private property <AppSessionRow> dragging-data;
+    private property <length> drag-abs-x: 0px;
+    private property <length> drag-abs-y: 0px;
+    private property <length> col-stride: 164px;
+
+    private property <int> hover-visual: dragging-app >= 0 && AppsState.columns.length > 0
+        ? clamp(floor((drag-abs-x - flick.absolute-position.x - flick.content-x) / col-stride), 0, AppsState.columns.length - 1)
+        : -1;
+
+    function start-drag(app: AppSessionRow, abs-x: length, abs-y: length) {
+        root.dragging-app = app.index;
+        root.dragging-source-col = app.column;
+        root.dragging-data = app;
+        root.drag-abs-x = abs-x;
+        root.drag-abs-y = abs-y;
+        AppsState.dragging = true;
+    }
+
+    function move-drag(abs-x: length, abs-y: length) {
+        root.drag-abs-x = abs-x;
+        root.drag-abs-y = abs-y;
+        if flick.content-width > flick.width {
+            if abs-x > flick.absolute-position.x + flick.width - 72px {
+                flick.content-x = max(-(flick.content-width - flick.width), flick.content-x - 18px);
+            } else if abs-x < flick.absolute-position.x + 72px {
+                flick.content-x = min(0px, flick.content-x + 18px);
+            }
+        }
+    }
+
+    function end-drag(abs-x: length, abs-y: length) {
+        if root.dragging-app >= 0 && AppsState.columns.length > 0 {
+            let vcol = clamp(
+                floor((abs-x - flick.absolute-position.x - flick.content-x) / root.col-stride),
+                0,
+                AppsState.columns.length - 1
+            );
+            let target-col = AppsState.columns[vcol].col-index;
+            if target-col != root.dragging-source-col {
+                AppsState.route-app(root.dragging-app, target-col);
+            }
+        }
+        root.dragging-app = -1;
+        root.dragging-source-col = -1;
+        AppsState.dragging = false;
+    }
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+
+        board-wrap := Rectangle {
+            vertical-stretch: 1;
+            TouchArea {
+                scroll-event(e) => {
+                    if flick.content-width > flick.width {
+                        flick.content-x = clamp(
+                            flick.content-x + (e.delta-x != 0px ? e.delta-x : e.delta-y),
+                            -(flick.content-width - flick.width),
+                            0px
+                        );
+                        return accept;
+                    }
+                    reject
+                }
+            }
+            flick := Flickable {
+                width: parent.width;
+                height: parent.height;
+                interactive: false;
+                content-width: max(self.width, cols.preferred-width);
+                cols := HorizontalLayout {
+                    height: parent.height;
+                    spacing: 8px;
+                    for col[vidx] in AppsState.columns: BoardColumn {
+                        column: col;
+                        dragging-app: root.dragging-app;
+                        is-drop-target: root.dragging-app >= 0 && vidx == root.hover-visual;
+                        drag-started(a, x, y) => { root.start-drag(a, x, y); }
+                        drag-moved(x, y) => { root.move-drag(x, y); }
+                        drag-ended(x, y) => { root.end-drag(x, y); }
+                    }
+                }
+            }
+        }
+
+        if flick.content-width > flick.width + 1px: Rectangle {
+            height: 8px;
+            border-radius: 4px;
+            background: Theme.recessed;
+            property <length> max-scroll: max(1px, flick.content-width - flick.width);
+            property <length> thumb-w: max(48px, self.width * (flick.width / flick.content-width));
+            property <length> track-w: max(1px, self.width - thumb-w);
+            Rectangle {
+                x: parent.track-w * clamp(-flick.content-x / parent.max-scroll, 0, 1);
+                width: parent.thumb-w;
+                height: parent.height;
+                border-radius: 4px;
+                background: sb-ta.pressed ? Theme.dim : sb-ta.has-hover ? Theme.faint.brighter(0.25) : Theme.surface-3;
+            }
+            sb-ta := TouchArea {
+                mouse-cursor: pointer;
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                        flick.content-x = -parent.max-scroll * clamp((self.mouse-x - parent.thumb-w / 2) / parent.track-w, 0, 1);
+                    }
+                }
+                moved => {
+                    if self.pressed {
+                        flick.content-x = -parent.max-scroll * clamp((self.mouse-x - parent.thumb-w / 2) / parent.track-w, 0, 1);
+                    }
+                }
+            }
+        }
+
+        if AppsState.routing-hint != "": Text {
+            text: AppsState.routing-hint;
+            color: Theme.dim;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+    }
+
+    if root.dragging-app >= 0: Rectangle {
+        x: root.drag-abs-x - root.absolute-position.x - 74px;
+        y: root.drag-abs-y - root.absolute-position.y - 19px;
+        width: 148px;
+        height: 38px;
+        border-radius: Theme.r-control;
+        background: Theme.surface-3;
+        border-width: 1px;
+        border-color: Theme.line-strong;
+        drop-shadow-blur: 14px;
+        drop-shadow-offset-y: 4px;
+        drop-shadow-color: Theme.shadow;
+        HorizontalLayout {
+            padding-left: 9px;
+            padding-right: 10px;
+            spacing: 9px;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                y: 10px;
+                if root.dragging-data.has-icon: AppIcon { source: root.dragging-data.icon; size: 18px; live: true; }
+                if !root.dragging-data.has-icon: Icon { source: Icons.app-window; tint: Theme.text; size: 15px; }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.dragging-data.name;
+                color: Theme.text;
+                font-size: Theme.font-small;
+                font-weight: 600;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

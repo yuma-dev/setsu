@@ -1,0 +1,588 @@
+msgid ""
+msgstr ""
+"Language: zh\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgctxt "OpenWave"
+msgid "Mixer"
+msgstr "混音器"
+
+msgctxt "OpenWave"
+msgid "Microphone"
+msgstr "麦克风"
+
+msgctxt "OpenWave"
+msgid "Effects"
+msgstr "效果"
+
+msgctxt "OpenWave"
+msgid "Apps"
+msgstr "应用"
+
+msgctxt "OpenWave"
+msgid "Settings"
+msgstr "设置"
+
+msgctxt "OpenWave"
+msgid "General"
+msgstr "常规"
+
+msgctxt "OpenWave"
+msgid "Appearance"
+msgstr "外观"
+
+msgctxt "OpenWave"
+msgid "Audio"
+msgstr "音频"
+
+msgctxt "OpenWave"
+msgid "Plugins"
+msgstr "插件"
+
+msgctxt "OpenWave"
+msgid "Hardware & Firmware"
+msgstr "硬件和固件"
+
+msgctxt "OpenWave"
+msgid "Virtual Devices"
+msgstr "虚拟设备"
+
+msgctxt "OpenWave"
+msgid "Backups"
+msgstr "备份"
+
+msgctxt "OpenWave"
+msgid "About"
+msgstr "关于"
+
+msgctxt "OpenWave"
+msgid "Language"
+msgstr "语言"
+
+msgctxt "OpenWave"
+msgid "Theme"
+msgstr "主题"
+
+msgctxt "OpenWave"
+msgid "Dark"
+msgstr "深色"
+
+msgctxt "OpenWave"
+msgid "Light"
+msgstr "浅色"
+
+msgctxt "OpenWave"
+msgid "Reduce motion"
+msgstr "减少动态效果"
+
+msgctxt "OpenWave"
+msgid "Channels"
+msgstr "通道"
+
+msgctxt "OpenWave"
+msgid "Matrix"
+msgstr "矩阵"
+
+msgctxt "OpenWave"
+msgid "Add mix"
+msgstr "添加混音"
+
+msgctxt "OpenWave"
+msgid "Compact"
+msgstr "精简模式"
+
+msgctxt "OpenWave"
+msgid "Full mixer"
+msgstr "完整混音器"
+
+msgctxt "OpenWave"
+msgid "Profiles"
+msgstr "配置文件"
+
+msgctxt "OpenWave"
+msgid "Automatic backups"
+msgstr "自动备份"
+
+msgctxt "OpenWave"
+msgid "Save profile"
+msgstr "保存配置"
+
+msgctxt "OpenWave"
+msgid "Rename"
+msgstr "重命名"
+
+msgctxt "OpenWave"
+msgid "Remove"
+msgstr "移除"
+
+msgctxt "OpenWave"
+msgid "Cancel"
+msgstr "取消"
+
+msgctxt "OpenWave"
+msgid "Close"
+msgstr "关闭"
+
+msgctxt "OpenWave"
+msgid "Add"
+msgstr "添加"
+
+msgctxt "OpenWave"
+msgid "Delete"
+msgstr "删除"
+
+msgctxt "OpenWave"
+msgid "Refresh"
+msgstr "刷新"
+
+msgctxt "OpenWave"
+msgid "Scan folders"
+msgstr "扫描文件夹"
+
+msgctxt "OpenWave"
+msgid "Show plugins"
+msgstr "显示插件"
+
+msgctxt "OpenWave"
+msgid "Copy effect"
+msgstr "复制效果"
+
+msgctxt "OpenWave"
+msgid "Paste effect"
+msgstr "粘贴效果"
+
+msgctxt "OpenWave"
+msgid "48 V phantom power"
+msgstr "48 V 幻象电源"
+
+msgctxt "OpenWave"
+msgid "Check microphone compatibility first."
+msgstr "请先确认麦克风是否兼容。"
+
+msgctxt "OpenWave"
+msgid "Enable 48 V"
+msgstr "启用 48 V"
+
+msgctxt "OpenWave"
+msgid "Low impedance headphones"
+msgstr "低阻抗耳机"
+
+msgctxt "OpenWave"
+msgid "Mute LED brightness"
+msgstr "静音灯亮度"
+
+msgctxt "OpenWave"
+msgid "Onboard DSP"
+msgstr "内置 DSP"
+
+msgctxt "OpenWave"
+msgid "Onboard low cut"
+msgstr "内置低切滤波器"
+
+msgctxt "OpenWave"
+msgid "Expander"
+msgstr "扩展器"
+
+msgctxt "OpenWave"
+msgid "Compressor"
+msgstr "压缩器"
+
+msgctxt "OpenWave"
+msgid "Voice Tune strength"
+msgstr "Voice Tune 强度"
+
+msgctxt "OpenWave"
+msgid "Ring brightness"
+msgstr "灯环亮度"
+
+msgctxt "OpenWave"
+msgid "Meter brightness"
+msgstr "电平表亮度"
+
+msgctxt "OpenWave"
+msgid "Gain color"
+msgstr "增益颜色"
+
+msgctxt "OpenWave"
+msgid "Headphone color"
+msgstr "耳机颜色"
+
+msgctxt "OpenWave"
+msgid "Mix color"
+msgstr "混音颜色"
+
+msgctxt "OpenWave"
+msgid "Headphones"
+msgstr "耳机"
+
+msgctxt "OpenWave"
+msgid "Low cut"
+msgstr "低切"
+
+msgctxt "OpenWave"
+msgid "Gain Lock"
+msgstr "增益锁定"
+
+msgctxt "OpenWave"
+msgid "Muted"
+msgstr "已静音"
+
+msgctxt "OpenWave"
+msgid "Mute mic"
+msgstr "麦克风静音"
+
+msgctxt "OpenWave"
+msgid "Mic muted"
+msgstr "麦克风已静音"
+
+msgctxt "OpenWave"
+msgid "Mute"
+msgstr "静音"
+
+msgctxt "OpenWave"
+msgid "Unavailable"
+msgstr "不可用"
+
+msgctxt "OpenWave"
+msgid "Name"
+msgstr "名称"
+
+msgctxt "OpenWave"
+msgid "Capture device"
+msgstr "录音设备"
+
+msgctxt "OpenWave"
+msgid "Link Monitor & Stream"
+msgstr "关联监听与直播"
+
+msgctxt "OpenWave"
+msgid "Show in Windows"
+msgstr "在 Windows 中显示"
+
+msgctxt "OpenWave"
+msgid "Edit in Effects"
+msgstr "在效果中编辑"
+
+msgctxt "OpenWave"
+msgid "Hide channel"
+msgstr "隐藏通道"
+
+msgctxt "OpenWave"
+msgid "Remove from Windows"
+msgstr "从 Windows 移除"
+
+msgctxt "OpenWave"
+msgid "Remove channel"
+msgstr "移除通道"
+
+msgctxt "OpenWave"
+msgid "Add playback channel"
+msgstr "添加播放通道"
+
+msgctxt "OpenWave"
+msgid "Add channel"
+msgstr "添加通道"
+
+msgctxt "OpenWave"
+msgid "Virtual output"
+msgstr "虚拟输出"
+
+msgctxt "OpenWave"
+msgid "Device name"
+msgstr "设备名称"
+
+msgctxt "OpenWave"
+msgid "Confirm removal"
+msgstr "确认移除"
+
+msgctxt "OpenWave"
+msgid "Save"
+msgstr "保存"
+
+msgctxt "OpenWave"
+msgid "Input"
+msgstr "输入"
+
+msgctxt "OpenWave"
+msgid "Master"
+msgstr "主音量"
+
+msgctxt "OpenWave"
+msgid "Show hidden"
+msgstr "显示已隐藏项"
+
+msgctxt "OpenWave"
+msgid "Opening audio inputs…"
+msgstr "正在打开音频输入…"
+
+msgctxt "OpenWave"
+msgid "Add virtual output…"
+msgstr "添加虚拟输出…"
+
+msgctxt "OpenWave"
+msgid "Add custom mix"
+msgstr "添加自定义混音"
+
+msgctxt "OpenWave"
+msgid "Add Monitor Mix output"
+msgstr "添加监听混音输出"
+
+msgctxt "OpenWave"
+msgid "Add Stream Mix output"
+msgstr "添加直播混音输出"
+
+msgctxt "OpenWave"
+msgid "Windows default"
+msgstr "Windows 默认设备"
+
+msgctxt "OpenWave"
+msgid "Off"
+msgstr "关闭"
+
+msgctxt "OpenWave"
+msgid "None"
+msgstr "无"
+
+msgctxt "OpenWave"
+msgid "In use"
+msgstr "使用中"
+
+msgctxt "OpenWave"
+msgid "Open OpenWave"
+msgstr "打开 OpenWave"
+
+msgctxt "OpenWave"
+msgid "Monitor Mix"
+msgstr "监听混音"
+
+msgctxt "OpenWave"
+msgid "Stream Mix"
+msgstr "直播混音"
+
+msgctxt "OpenWave"
+msgid "Bypassed"
+msgstr "已旁通"
+
+msgctxt "OpenWave"
+msgid "Bypass all"
+msgstr "全部旁通"
+
+msgctxt "OpenWave"
+msgid "Add VST"
+msgstr "添加 VST"
+
+msgctxt "OpenWave"
+msgid "Append rack"
+msgstr "追加效果链"
+
+msgctxt "OpenWave"
+msgid "Export rack"
+msgstr "导出效果链"
+
+msgctxt "OpenWave"
+msgid "High-pass 80 Hz"
+msgstr "高通 80 Hz"
+
+msgctxt "OpenWave"
+msgid "Low"
+msgstr "低频"
+
+msgctxt "OpenWave"
+msgid "Mid"
+msgstr "中频"
+
+msgctxt "OpenWave"
+msgid "High"
+msgstr "高频"
+
+msgctxt "OpenWave"
+msgid "Noise Gate"
+msgstr "噪声门"
+
+msgctxt "OpenWave"
+msgid "Open"
+msgstr "开启"
+
+msgctxt "OpenWave"
+msgid "Closed"
+msgstr "关闭"
+
+msgctxt "OpenWave"
+msgid "Threshold"
+msgstr "阈值"
+
+msgctxt "OpenWave"
+msgid "Attack"
+msgstr "启动"
+
+msgctxt "OpenWave"
+msgid "Hold"
+msgstr "保持"
+
+msgctxt "OpenWave"
+msgid "Release"
+msgstr "释放"
+
+msgctxt "OpenWave"
+msgid "Peak"
+msgstr "峰值"
+
+msgctxt "OpenWave"
+msgid "Ratio"
+msgstr "比率"
+
+msgctxt "OpenWave"
+msgid "Makeup"
+msgstr "增益补偿"
+
+msgctxt "OpenWave"
+msgid "Dereverb (shared)"
+msgstr "去混响（共享）"
+
+msgctxt "OpenWave"
+msgid "Noise floor"
+msgstr "底噪"
+
+msgctxt "OpenWave"
+msgid "Auto-makeup"
+msgstr "自动补偿"
+
+msgctxt "OpenWave"
+msgid "Open editor"
+msgstr "打开编辑器"
+
+msgctxt "OpenWave"
+msgid "Move left"
+msgstr "左移"
+
+msgctxt "OpenWave"
+msgid "Move right"
+msgstr "右移"
+
+msgctxt "OpenWave"
+msgid "Load preset"
+msgstr "加载预设"
+
+msgctxt "OpenWave"
+msgid "Save preset"
+msgstr "保存预设"
+
+msgctxt "OpenWave"
+msgid "Active in mixes"
+msgstr "启用效果的混音"
+
+msgctxt "OpenWave"
+msgid "Available plugins"
+msgstr "可用插件"
+
+msgctxt "OpenWave"
+msgid "Manage"
+msgstr "管理"
+
+msgctxt "OpenWave"
+msgid "Continue scanning"
+msgstr "继续扫描"
+
+msgctxt "OpenWave"
+msgid "Flat"
+msgstr "平直"
+
+msgctxt "OpenWave"
+msgid "Broadcast"
+msgstr "广播"
+
+msgctxt "OpenWave"
+msgid "Warmth"
+msgstr "温暖"
+
+msgctxt "OpenWave"
+msgid "Presence"
+msgstr "临场感"
+
+msgctxt "OpenWave"
+msgid "3-Band"
+msgstr "三段"
+
+msgctxt "OpenWave"
+msgid "3-Band EQ"
+msgstr "三段均衡器"
+
+msgctxt "OpenWave"
+msgid "VST2 folder"
+msgstr "VST2 文件夹"
+
+msgctxt "OpenWave"
+msgid "VST3 folder"
+msgstr "VST3 文件夹"
+
+msgctxt "OpenWave"
+msgid "Standard folders only"
+msgstr "仅标准文件夹"
+
+msgctxt "OpenWave"
+msgid "Clear"
+msgstr "清除"
+
+msgctxt "OpenWave"
+msgid "Choose…"
+msgstr "选择…"
+
+msgctxt "OpenWave"
+msgid "Inform on new plugins"
+msgstr "新插件通知"
+
+msgctxt "OpenWave"
+msgid "Available"
+msgstr "可用"
+
+msgctxt "OpenWave"
+msgid "Broken"
+msgstr "已损坏"
+
+msgctxt "OpenWave"
+msgid "Instrument"
+msgstr "乐器"
+
+msgctxt "OpenWave"
+msgid "Incompatible"
+msgstr "不兼容"
+
+msgctxt "OpenWave"
+msgid "Wave Link 2 settings"
+msgstr "Wave Link 2 设置"
+
+msgctxt "OpenWave"
+msgid "Import"
+msgstr "导入"
+
+msgctxt "OpenWave"
+msgid "OpenWave backup"
+msgstr "OpenWave 备份"
+
+msgctxt "OpenWave"
+msgid "Save…"
+msgstr "保存…"
+
+msgctxt "OpenWave"
+msgid "Restore…"
+msgstr "恢复…"
+
+msgctxt "OpenWave"
+msgid "Saved effects"
+msgstr "已保存的效果"
+
+msgctxt "OpenWave"
+msgid "Forget all"
+msgstr "全部清除"
+
+msgctxt "OpenWave"
+msgid "New profile name"
+msgstr "新配置名称"
+
+msgctxt "OpenWave"
+msgid "Restore"
+msgstr "恢复"
+
+msgctxt "OpenWave"
+msgid "Confirm delete"
+msgstr "确认删除"

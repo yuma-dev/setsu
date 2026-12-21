@@ -1,0 +1,114 @@
+import { Theme } from "../theme.slint";
+
+export component Fader inherits Rectangle {
+    in property <float> value: 0.8;
+    in property <color> accent: Theme.fader-fill;
+    in property <bool> muted: false;
+    callback changed(float);
+    accessible-role: slider;
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 100;
+    accessible-value: round(root.v * 100) + "%";
+    width: 28px;
+    min-height: 120px;
+    private property <bool> dragging: false;
+    private property <float> drag-v: 0.8;
+    private property <float> v: clamp(dragging ? drag-v : value, 0, 1);
+    private property <length> thumb-h: 7px;
+    private property <length> usable: max(1px, self.height - thumb-h);
+    private property <float> drag-start-v;
+    private property <length> drag-start-y;
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: root.thumb-h / 2;
+        width: 4px;
+        height: root.usable;
+        border-radius: 2px;
+        background: Theme.recessed;
+        Rectangle {
+            y: parent.height * (1 - root.v);
+            height: parent.height * root.v;
+            border-radius: 2px;
+            background: root.muted ? Theme.faint.with-alpha(0.45) : root.accent;
+            animate background { duration: Theme.recolor; }
+        }
+    }
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: root.usable * (1 - root.v);
+        width: 22px;
+        height: root.thumb-h;
+        border-radius: 2px;
+        background: root.muted ? Theme.dim : Theme.fader-cap;
+    }
+    ta := TouchArea {
+        mouse-cursor: ns-resize;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                root.dragging = true;
+                root.drag-v = clamp(root.value, 0, 1);
+                root.drag-start-v = root.drag-v;
+                root.drag-start-y = self.mouse-y;
+                if abs(self.mouse-y - (root.usable * (1 - root.drag-v) + root.thumb-h / 2)) > root.thumb-h * 2 {
+                    root.drag-v = clamp(1 - (self.mouse-y - root.thumb-h / 2) / root.usable, 0, 1);
+                    root.drag-start-v = root.drag-v;
+                    root.changed(root.drag-v);
+                }
+            } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                root.changed(root.drag-v);
+                root.dragging = false;
+            }
+        }
+        moved => {
+            if root.dragging {
+                root.drag-v = clamp(root.drag-start-v - (self.mouse-y - root.drag-start-y) / root.usable, 0, 1);
+                root.changed(root.drag-v);
+            }
+        }
+        double-clicked => {
+            root.drag-v = 1.0;
+            root.changed(1.0);
+        }
+        scroll-event(e) => {
+            root.drag-v = clamp(root.v + (e.delta-y > 0 ? 0.02 : -0.02), 0, 1);
+            root.changed(root.drag-v);
+            accept
+        }
+    }
+}
+
+export component HMeter inherits Rectangle {
+    in property <float> left;
+    in property <float> right;
+    in property <float> peak;
+    in property <bool> dim: false;
+    in property <length> bar-h: 4px;
+    height: bar-h * 2 + 2px;
+    opacity: dim ? 0.35 : 1.0;
+    for lvl[i] in [root.left, root.right]: Rectangle {
+        y: i * (root.bar-h + 2px);
+        height: root.bar-h;
+        border-radius: 1.5px;
+        background: Theme.recessed;
+        clip: true;
+        Rectangle {
+            x: 0px;
+            width: parent.width * clamp(lvl, 0, 1);
+            clip: true;
+            border-radius: 1.5px;
+            Rectangle {
+                x: 0px;
+                width: root.width;
+                background: @linear-gradient(90deg, Theme.ok 0%, Theme.ok 72%, Theme.warn 88%, Theme.danger 100%);
+            }
+        }
+        if root.peak > 0.02: Rectangle {
+            x: max(0px, parent.width * clamp(root.peak, 0, 1) - 2px);
+            width: 2px;
+            height: parent.height;
+            background: root.peak > 0.88 ? Theme.danger : Theme.text;
+            opacity: 0.8;
+        }
+    }
+}
