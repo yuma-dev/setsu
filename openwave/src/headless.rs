@@ -348,6 +348,9 @@ impl Health {
             (used.as_secs_f64() / wall.as_secs_f64().max(0.001) * 1000.0).round() / 10.0
         });
         let unix = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs());
+        let late = openwave::vdev::host::lateness(
+            mixer.virtual_graph.iter().flat_map(|graph| graph.pcm.iter().map(|(_, pcm)| &**pcm)),
+        );
         json!({
             "t": unix,
             "uptime_s": STARTED.get().map_or(0, |t| t.elapsed().as_secs()),
@@ -359,8 +362,9 @@ impl Health {
             "playback_glitches": glitches,
             "cushion_ms": cushion,
             "render_underflows": render_underflows,
-            "usbip_late": openwave::health::USBIP_LATE.load(std::sync::atomic::Ordering::Relaxed),
-            "usbip_late_max_ms": openwave::health::USBIP_LATE_MAX_US.load(std::sync::atomic::Ordering::Relaxed) / 1000,
+            // from the rings, the service serves the urbs once devices are hosted there
+            "usbip_late": late.0,
+            "usbip_late_max_ms": late.1 / 1000,
             "mic_chains": mixer.capture_hosts.len(),
             "stream_deck": mixer.deck.is_some(),
         })

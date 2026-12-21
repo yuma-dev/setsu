@@ -19,27 +19,83 @@ const MAX_TRANSFER: usize = 128 * 1024;
 const MAX_ISO_PACKETS: usize = 1024;
 const RING_FRAMES: u32 = 4096;
 
-pub struct Pcm {
-    slots: Box<[AtomicU64]>,
+// the ring as it sits in a section shared by the service and the engine. atomics only, either
+// side may die mid write and the other just sees an old or missing frame
+#[repr(C)]
+pub struct PcmShared {
+    slots: [AtomicU64; RING_FRAMES as usize],
     published: AtomicU32,
     transfer_frames: AtomicU32,
-    low_latency: AtomicBool,
+    low_latency: AtomicU32,
+    // urbs a full period or more behind schedule, kept here so the engine can log what the
+    // service saw
+    late: AtomicU32,
+    late_max_us: AtomicU32,
+}
+
+pub const PCM_BYTES: usize = size_of::<PcmShared>();
+
+pub struct Pcm {
+    shared: std::ptr::NonNull<PcmShared>,
+    _backing: Backing,
+}
+
+enum Backing {
+    Heap(#[allow(dead_code)] Box<PcmShared>),
+    Section(#[allow(dead_code)] super::shm::Section),
+}
+
+// PcmShared is atomics only
+unsafe impl Send for Pcm {}
+unsafe impl Sync for Pcm {}
+
+impl std::ops::Deref for Pcm {
+    type Target = PcmShared;
+    fn deref(&self) -> &PcmShared {
+        unsafe { self.shared.as_ref() }
+    }
 }
 
 impl Default for Pcm {
     fn default() -> Self {
-        Self {
-            slots: (0..RING_FRAMES).map(|_| AtomicU64::new(u64::MAX)).collect(),
-            published: AtomicU32::new(0),
-            transfer_frames: AtomicU32::new(0),
-            low_latency: AtomicBool::new(false),
-        }
+        // all zero is a valid PcmShared, and 32 KB is too much for the stack in a test thread
+        let mut heap: Box<PcmShared> = unsafe { Box::new_zeroed().assume_init() };
+        let shared = std::ptr::NonNull::from(&mut *heap);
+        let pcm = Self { shared, _backing: Backing::Heap(heap) };
+        pcm.clear();
+        pcm
     }
 }
 
 impl Pcm {
+    /// a new ring in a named section, for the service
+    pub(crate) fn create_section(name: &str, owner: Option<&str>) -> io::Result<Self> {
+        let section = super::shm::Section::create(name, PCM_BYTES, owner)?;
+        let pcm =
+            Self { shared: section.as_ptr().cast(), _backing: Backing::Section(section) };
+        pcm.clear();
+        Ok(pcm)
+    }
+
+    /// a ring the service already made, for the engine
+    pub(crate) fn open_section(name: &str) -> io::Result<Self> {
+        let section = super::shm::Section::open(name, PCM_BYTES)?;
+        Ok(Self { shared: section.as_ptr().cast(), _backing: Backing::Section(section) })
+    }
+
+    fn clear(&self) {
+        for slot in &self.slots {
+            slot.store(u64::MAX, Ordering::Relaxed);
+        }
+    }
+
     pub fn set_low_latency(&self, enabled: bool) {
-        self.low_latency.store(enabled, Ordering::Relaxed);
+        self.low_latency.store(u32::from(enabled), Ordering::Relaxed);
+    }
+
+    /// late urbs and the worst lateness in microseconds seen on this device
+    pub fn lateness(&self) -> (u32, u32) {
+        (self.late.load(Ordering::Relaxed), self.late_max_us.load(Ordering::Relaxed))
     }
 
     pub fn transfer_frames(&self) -> Option<usize> {
@@ -173,7 +229,7 @@ impl Pcm {
 
     fn read_capture<const N: usize>(&self, cursor: &mut u32, out: &mut [[u8; N]], rate: u32) {
         let end = self.cursor();
-        let block = if self.low_latency.load(Ordering::Relaxed) { rate / 250 } else { rate / 100 };
+        let block = if self.low_latency.load(Ordering::Relaxed) != 0 { rate / 250 } else { rate / 100 };
         let requested = out.len() as u32;
         let mut available = end.wrapping_sub(*cursor);
         if available > requested + 4 * block {
@@ -200,13 +256,22 @@ pub(crate) struct Export {
 
 impl Export {
     pub fn new(bus: u16, spec: VirtualDeviceSpec) -> Self {
+        Self::with_pcm(bus, spec, Arc::new(Pcm::default()))
+    }
+
+    pub fn with_pcm(bus: u16, spec: VirtualDeviceSpec, pcm: Arc<Pcm>) -> Self {
         Self {
             bus,
             spec: Mutex::new(spec),
-            pcm: Arc::new(Pcm::default()),
+            pcm,
             connection: Mutex::new(None),
             removed: AtomicBool::new(false),
         }
+    }
+
+    /// windows has the device, its usbip connection is up
+    pub fn is_connected(&self) -> bool {
+        self.connection.lock().is_ok_and(|connection| connection.is_some())
     }
 
     pub fn bus_id(&self) -> String {
@@ -447,7 +512,7 @@ fn transfers(
             && (direction == 1) == (spec.direction == VirtualDirection::Output)
         {
             let period = Duration::from_micros(u64::from(packet_count) * 125);
-            let next = next_iso_deadline(deadline, Instant::now(), period);
+            let next = next_iso_deadline(deadline, Instant::now(), period, Some(pcm));
             deadline = Some(next);
             let bytes = usize::from(spec.channels) * 2;
             let nominal = spec.sample_rate as usize / 8000 * bytes;
@@ -514,12 +579,19 @@ fn get_u32(bytes: &[u8]) -> u32 {
 // late by less than this keeps the schedule and the next urbs catch up, longer is a real pause
 const ISO_RESYNC: Duration = Duration::from_millis(100);
 
-fn next_iso_deadline(previous: Option<Instant>, now: Instant, period: Duration) -> Instant {
+fn next_iso_deadline(
+    previous: Option<Instant>,
+    now: Instant,
+    period: Duration,
+    pcm: Option<&Pcm>,
+) -> Instant {
     let Some(deadline) = previous else { return now + period };
     let late = now.saturating_duration_since(deadline);
     if late >= period {
-        crate::health::bump(&crate::health::USBIP_LATE);
-        crate::health::raise(&crate::health::USBIP_LATE_MAX_US, late.as_micros() as u64);
+        if let Some(pcm) = pcm {
+            pcm.late.fetch_add(1, Ordering::Relaxed);
+            pcm.late_max_us.fetch_max(late.as_micros() as u32, Ordering::Relaxed);
+        }
     }
     if late < ISO_RESYNC.max(period) { deadline + period } else { now + period }
 }
@@ -540,18 +612,18 @@ mod tests {
     fn isochronous_deadline_catches_up_after_a_stall_and_restarts_after_a_pause() {
         let start = Instant::now();
         let period = Duration::from_millis(1);
-        let first = next_iso_deadline(None, start, period);
+        let first = next_iso_deadline(None, start, period, None);
         assert_eq!(first, start + period);
 
         let late = first + Duration::from_micros(300);
-        let second = next_iso_deadline(Some(first), late, period);
+        let second = next_iso_deadline(Some(first), late, period, None);
         assert_eq!(second, first + period);
 
         let stalled = second + Duration::from_millis(25);
-        assert_eq!(next_iso_deadline(Some(second), stalled, period), second + period);
+        assert_eq!(next_iso_deadline(Some(second), stalled, period, None), second + period);
 
         let resumed = second + Duration::from_millis(250);
-        assert_eq!(next_iso_deadline(Some(second), resumed, period), resumed + period);
+        assert_eq!(next_iso_deadline(Some(second), resumed, period, None), resumed + period);
     }
 
     #[test]

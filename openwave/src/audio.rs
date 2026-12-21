@@ -3075,7 +3075,7 @@ pub fn probe_vdev() -> Result<(), Box<dyn std::error::Error>> {
         let sentinel = crate::config::config_path()
             .ok_or("App data folder unavailable")?
             .with_file_name("vdev-probe-session.json");
-        let _defaults = crate::vdev_failsafe::SessionDefaults::begin(sentinel, true)?;
+        let _defaults = crate::vdev_failsafe::SessionDefaults::begin(sentinel, true, true)?;
         let spec = |direction, name: &str| -> windows::core::Result<_> {
             let id = unsafe { windows::Win32::System::Com::CoCreateGuid()? };
             Ok(VirtualDeviceSpec {
@@ -3191,7 +3191,7 @@ pub fn bench_vdev(
         let sentinel = crate::config::config_path()
             .ok_or("App data folder unavailable")?
             .with_file_name("vdev-bench-session.json");
-        let _defaults = crate::vdev_failsafe::SessionDefaults::begin(sentinel, true)?;
+        let _defaults = crate::vdev_failsafe::SessionDefaults::begin(sentinel, true, true)?;
         let spec = |direction, name: String| -> windows::core::Result<_> {
             let id = unsafe { windows::Win32::System::Com::CoCreateGuid()? };
             Ok(VirtualDeviceSpec {

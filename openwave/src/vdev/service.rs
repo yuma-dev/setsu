@@ -39,6 +39,7 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::Shell::GetUserProfileDirectoryW;
 use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
+use super::host::{Host, Request as HostRequest};
 use super::ipc::{self, Attach};
 
 // setsu's own service, so an upstream openwave install next to it keeps its OpenWaveVdev
@@ -57,7 +58,11 @@ const UPDATABLE: [&str; 2] = [ENGINE_EXE, "openwave-vst-worker.exe"];
 // service at a file only system may read
 pub const UPDATE_DIR: &str = r"AppData\Local\Setsu Audio\update";
 const PIPE_ACCESS: u32 = 0x0012_0183;
-const PIPE_BUFFER: usize = 64;
+// device rings. only system and admins may create global names, so a user process can not
+// put a ring of its own under a name the engine will open
+const RING_PREFIX: &str = r"Global\SetsuMix-";
+// json requests from the device host protocol, a list of 30 devices is about 5 KB
+const PIPE_BUFFER: usize = 16 * 1024;
 const POLL: Duration = Duration::from_millis(25);
 static STOPPING: AtomicBool = AtomicBool::new(false);
 
@@ -174,6 +179,24 @@ fn request(
     level: FILE_FLAGS_AND_ATTRIBUTES,
     timeout_ms: u32,
 ) -> Result<u8, Box<dyn std::error::Error>> {
+    let reply = request_bytes(packet, level, timeout_ms)?;
+    match reply.as_slice() {
+        [code] => Ok(*code),
+        _ => Err("Invalid virtual device reply".into()),
+    }
+}
+
+/// one device host request to the installed service, the reply as it came
+pub(crate) fn host_request(message: &[u8]) -> Result<Vec<u8>, String> {
+    request_bytes(message, SECURITY_IDENTIFICATION, 13_000)
+        .map_err(|error| format!("Setsu Mix virtual device service: {error}"))
+}
+
+fn request_bytes(
+    packet: &[u8],
+    level: FILE_FLAGS_AND_ATTRIBUTES,
+    timeout_ms: u32,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let expected = service_pid()?;
     let deadline = Instant::now() + Duration::from_secs(3);
     let pipe = loop {
@@ -197,7 +220,7 @@ fn request(
     if actual != expected || service_pid()? != actual {
         return Err("The named pipe is owned by a different process".into());
     }
-    Ok(transact(pipe_handle, packet, timeout_ms)?)
+    Ok(transact_bytes(pipe_handle, packet, timeout_ms)?)
 }
 
 fn read_staged(pipe: HANDLE) -> Result<Vec<(&'static str, Vec<u8>)>, Box<dyn std::error::Error>> {
@@ -286,24 +309,35 @@ fn pipe_io(
     Ok(size)
 }
 
+#[cfg(test)]
 fn transact(pipe: HANDLE, request: &[u8; 8], timeout_ms: u32) -> io::Result<u8> {
-    let mut reply = 0u8;
+    match transact_bytes(pipe, request, timeout_ms)?.as_slice() {
+        [code] => Ok(*code),
+        _ => Err(io::Error::new(io::ErrorKind::InvalidData, "Invalid virtual device reply")),
+    }
+}
+
+fn transact_bytes(pipe: HANDLE, request: &[u8], timeout_ms: u32) -> io::Result<Vec<u8>> {
+    let mut reply = vec![0u8; PIPE_BUFFER];
     let mut bytes = 0;
     unsafe { SetNamedPipeHandleState(pipe, Some(&PIPE_READMODE_MESSAGE), None, None)? };
     let result = pipe_io(pipe, timeout_ms, |op| unsafe {
         TransactNamedPipe(
             pipe,
             Some(request.as_ptr().cast()),
-            8,
-            Some(std::ptr::addr_of_mut!(reply).cast()),
-            1,
+            request.len() as u32,
+            Some(reply.as_mut_ptr().cast()),
+            PIPE_BUFFER as u32,
             &mut bytes,
             Some(op),
         )
     });
     match result {
-        Ok(1) => Ok(reply),
-        Ok(_) => Err(io::Error::new(io::ErrorKind::InvalidData, "Invalid virtual device reply")),
+        Ok(0) => Err(io::Error::new(io::ErrorKind::InvalidData, "Invalid virtual device reply")),
+        Ok(size) => {
+            reply.truncate(size as usize);
+            Ok(reply)
+        }
         Err(e) if matches_error(&e, WAIT_TIMEOUT.0) => {
             Err(io::Error::new(io::ErrorKind::TimedOut, "Virtual device service timed out"))
         }
@@ -322,14 +356,19 @@ fn pipe_available(pipe: HANDLE) -> windows::core::Result<u32> {
 }
 
 fn receive<const N: usize>(pipe: HANDLE) -> Option<[u8; N]> {
-    let mut packet = [0; PIPE_BUFFER];
+    receive_message(pipe)?.try_into().ok()
+}
+
+fn receive_message(pipe: HANDLE) -> Option<Vec<u8>> {
+    let mut packet = vec![0; PIPE_BUFFER];
     let size =
         pipe_io(pipe, 1000, |op| unsafe { ReadFile(pipe, Some(&mut packet), None, Some(op)) })
             .ok()?;
     if pipe_available(pipe).ok()? != 0 {
         return None;
     }
-    packet[..size as usize].try_into().ok()
+    packet.truncate(size as usize);
+    Some(packet)
 }
 
 fn write(pipe: HANDLE, bytes: &[u8]) -> io::Result<()> {
@@ -419,6 +458,7 @@ fn serve(
     pipe: &OwnedHandle,
     installed: &std::path::Path,
     stop: &AtomicBool,
+    host: Option<&Host>,
 ) -> windows::core::Result<()> {
     let stopping = || stop.load(Ordering::Acquire);
     let pipe = HANDLE(pipe.as_raw_handle());
@@ -433,18 +473,27 @@ fn serve(
             Err(error) => return Err(error),
         }
         if !stopping() && client_is_mixer(pipe, installed) {
-            let packet = receive::<8>(pipe);
-            let result = if packet == Some(UPDATE) {
-                install_staged(pipe, installed).is_ok()
+            let message = receive_message(pipe).unwrap_or_default();
+            let hosted = host.zip(super::host::decode::<HostRequest>(&message));
+            let reply = if let Some((host, request)) = hosted {
+                let mut client = 0;
+                let _ = unsafe { GetNamedPipeClientProcessId(pipe, &mut client) };
+                super::host::encode(&host.handle(request, client))
             } else {
-                packet.and_then(|packet| decode(packet).ok()).is_some_and(|request| {
-                    !stopping()
-                        && ipc::driver_path()
-                            .and_then(|driver| ipc::invoke(request, &driver))
-                            .is_ok()
-                })
+                let packet = <[u8; 8]>::try_from(message.as_slice()).ok();
+                let result = if packet == Some(UPDATE) {
+                    install_staged(pipe, installed).is_ok()
+                } else {
+                    packet.and_then(|packet| decode(packet).ok()).is_some_and(|request| {
+                        !stopping()
+                            && ipc::driver_path()
+                                .and_then(|driver| ipc::invoke(request, &driver))
+                                .is_ok()
+                    })
+                };
+                vec![u8::from(!result)]
             };
-            if write(pipe, &[u8::from(!result)]).is_ok() && !stopping() {
+            if write(pipe, &reply).is_ok() && !stopping() {
                 let _ = receive::<1>(pipe);
             }
         }
@@ -492,8 +541,28 @@ unsafe extern "system" fn service_main(_: u32, _: *mut PWSTR) {
         let owner = std::env::args().nth(1).ok_or("Missing service owner SID")?;
         let installed = mixer_path()?;
         let pipe = listen(PIPE, &owner)?;
+        let host = std::sync::Arc::new(Host::new(
+            RING_PREFIX.into(),
+            Some(owner.clone()),
+            Box::new(|request| ipc::driver_path().and_then(|driver| ipc::invoke(request, &driver))),
+            Box::new({
+                let (owner, installed) = (owner.clone(), installed.clone());
+                move || launch_engine(&owner, &installed)
+            }),
+        ));
+        let watchdog = std::thread::spawn({
+            let host = host.clone();
+            move || {
+                while !STOPPING.load(Ordering::Acquire) {
+                    host.watch(Instant::now());
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+            }
+        });
         status(handle, SERVICE_RUNNING, 0);
-        serve(&pipe, &installed, &STOPPING)?;
+        let served = serve(&pipe, &installed, &STOPPING, Some(&host));
+        let _ = watchdog.join();
+        served?;
         status(handle, SERVICE_STOP_PENDING, 0);
         Ok::<(), Box<dyn std::error::Error>>(())
     })();
@@ -509,6 +578,91 @@ pub fn run() -> windows::core::Result<()> {
         SERVICE_TABLE_ENTRYW::default(),
     ];
     unsafe { StartServiceCtrlDispatcherW(table.as_ptr()) }
+}
+
+/// the engine runs as the owner in their session, never as system. only an active session of
+/// the account the service was installed for gets one
+fn launch_engine(owner: &str, exe: &std::path::Path) -> Result<(), String> {
+    use windows::Win32::Security::{GetTokenInformation, TOKEN_USER, TokenUser};
+    use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock};
+    use windows::Win32::System::RemoteDesktop::{
+        WTS_CURRENT_SERVER_HANDLE, WTS_SESSION_INFOW, WTSActive, WTSEnumerateSessionsW,
+        WTSFreeMemory, WTSQueryUserToken,
+    };
+    use windows::Win32::System::Threading::{
+        CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW, PROCESS_INFORMATION, STARTUPINFOW,
+    };
+
+    let token_sid = |token: HANDLE| -> Option<String> {
+        let mut size = 0;
+        let _ = unsafe { GetTokenInformation(token, TokenUser, None, 0, &mut size) };
+        let mut buffer = vec![0u8; size as usize];
+        unsafe { GetTokenInformation(token, TokenUser, Some(buffer.as_mut_ptr().cast()), size, &mut size) }.ok()?;
+        let user = unsafe { &*buffer.as_ptr().cast::<TOKEN_USER>() };
+        let mut text = PWSTR::null();
+        unsafe { ConvertSidToStringSidW(user.User.Sid, &mut text) }.ok()?;
+        let sid = unsafe { text.to_string() }.ok();
+        let _ = unsafe { LocalFree(Some(HLOCAL(text.0.cast()))) };
+        sid
+    };
+
+    let mut sessions: *mut WTS_SESSION_INFOW = std::ptr::null_mut();
+    let mut count = 0;
+    unsafe { WTSEnumerateSessionsW(Some(WTS_CURRENT_SERVER_HANDLE), 0, 1, &mut sessions, &mut count) }
+        .map_err(|e| e.to_string())?;
+    let ids: Vec<u32> = unsafe { std::slice::from_raw_parts(sessions, count as usize) }
+        .iter()
+        .filter(|session| session.State == WTSActive)
+        .map(|session| session.SessionId)
+        .collect();
+    unsafe { WTSFreeMemory(sessions.cast()) };
+
+    let token = ids
+        .into_iter()
+        .find_map(|id| {
+            let mut token = HANDLE::default();
+            unsafe { WTSQueryUserToken(id, &mut token) }.ok()?;
+            let token = unsafe { OwnedHandle::from_raw_handle(token.0) };
+            (token_sid(HANDLE(token.as_raw_handle())).as_deref() == Some(owner)).then_some(token)
+        })
+        .ok_or("the owner has no active session")?;
+    let token = HANDLE(token.as_raw_handle());
+
+    let mut environment = std::ptr::null_mut();
+    unsafe { CreateEnvironmentBlock(&mut environment, Some(token), false) }.map_err(|e| e.to_string())?;
+    let mut command: Vec<u16> =
+        format!("\"{}\" --headless", exe.display()).encode_utf16().chain([0]).collect();
+    let mut desktop: Vec<u16> = "winsta0\\default".encode_utf16().chain([0]).collect();
+    let folder = HSTRING::from(exe.parent().unwrap_or(exe).as_os_str());
+    let startup = STARTUPINFOW {
+        cb: size_of::<STARTUPINFOW>() as u32,
+        lpDesktop: PWSTR(desktop.as_mut_ptr()),
+        ..Default::default()
+    };
+    let mut process = PROCESS_INFORMATION::default();
+    let result = unsafe {
+        CreateProcessAsUserW(
+            Some(token),
+            &HSTRING::from(exe.as_os_str()),
+            Some(PWSTR(command.as_mut_ptr())),
+            None,
+            None,
+            false,
+            CREATE_UNICODE_ENVIRONMENT,
+            Some(environment),
+            &folder,
+            &startup,
+            &mut process,
+        )
+    };
+    let _ = unsafe { DestroyEnvironmentBlock(environment) };
+    result.map_err(|e| e.to_string())?;
+    unsafe {
+        let _ = windows::Win32::Foundation::CloseHandle(process.hThread);
+        let _ = windows::Win32::Foundation::CloseHandle(process.hProcess);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -602,7 +756,7 @@ mod tests {
         let worker_stop = stop.clone();
         let (done, result) = std::sync::mpsc::channel();
         let worker = std::thread::spawn(move || {
-            let _ = done.send(serve(&server, std::path::Path::new("unused"), &worker_stop));
+            let _ = done.send(serve(&server, std::path::Path::new("unused"), &worker_stop, None));
         });
         assert!(unsafe { WaitNamedPipeW(name, 1000) }.as_bool());
         for _ in 0..100 {
@@ -618,7 +772,7 @@ mod tests {
         let installed = std::env::current_exe()?.canonicalize()?;
         let stop = std::sync::Arc::new(AtomicBool::new(false));
         let worker_stop = stop.clone();
-        let worker = std::thread::spawn(move || serve(&server, &installed, &worker_stop));
+        let worker = std::thread::spawn(move || serve(&server, &installed, &worker_stop, None));
         assert!(unsafe { WaitNamedPipeW(name, 1000) }.as_bool());
         for _ in 0..10 {
             let peer = open_pipe(name)?;
@@ -646,6 +800,90 @@ mod tests {
         let peer = open_pipe(name)?;
         let error = transact(HANDLE(peer.as_raw_handle()), &packet, 10).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        Ok(())
+    }
+
+    #[test]
+    fn devices_and_their_audio_outlive_an_engine_through_the_pipe()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use super::super::host::{Client, Host};
+        let account = std::process::Command::new("whoami.exe")
+            .args(["/user", "/fo", "csv", "/nh"])
+            .output()?;
+        let account = String::from_utf8_lossy(&account.stdout);
+        let sid = account.trim().split(',').next_back().ok_or("Missing test SID")?.trim_matches('"').to_owned();
+        let pid = std::process::id();
+        let pipe_name = format!(r"\\.\pipe\OpenWaveVdev-test-host-{pid}");
+        let name = HSTRING::from(&pipe_name);
+        let server = listen(PCWSTR(name.as_ptr()), &sid)?;
+        let attached = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let host = std::sync::Arc::new(Host::new(
+            format!(r"Local\SetsuMixTest-{pid}-pipe-"),
+            None,
+            Box::new({
+                let attached = attached.clone();
+                move |request: Attach| {
+                    attached.lock().unwrap().push(request.device);
+                    Ok(())
+                }
+            }),
+            Box::new(|| Ok(())),
+        ));
+        let installed = std::env::current_exe()?.canonicalize()?;
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let worker = std::thread::spawn({
+            let (host, stop) = (host.clone(), stop.clone());
+            move || serve(&server, &installed, &stop, Some(&host))
+        });
+        let client = || {
+            let pipe_name = pipe_name.clone();
+            Client::new(Box::new(move |bytes: &[u8]| {
+                let name = HSTRING::from(&pipe_name);
+                let _ = unsafe { WaitNamedPipeW(PCWSTR(name.as_ptr()), 2000) };
+                let pipe = open_pipe(PCWSTR(name.as_ptr())).map_err(|e| e.to_string())?;
+                transact_bytes(HANDLE(pipe.as_raw_handle()), bytes, 2000).map_err(|e| e.to_string())
+            }))
+        };
+        let id = "2a5e0147-f90f-4bb3-96f8-34f299603f4f";
+        let spec = |channels| super::super::VirtualDeviceSpec {
+            id: id.into(),
+            name: "Music".into(),
+            direction: super::super::VirtualDirection::Input,
+            sample_rate: 48_000,
+            channels,
+        };
+
+        let mut first = client();
+        assert!(first.hello()?.is_empty());
+        let ring = first.ensure(spec(2))?;
+        assert_eq!(attached.lock().unwrap().len(), 1);
+        let mut cursor = ring.cursor();
+        ring.push_frames([[7, 7], [8, 8]]);
+        // the engine dies without a word, nothing reaches the service
+        drop(first);
+
+        let mut second = client();
+        assert_eq!(second.hello()?, vec![spec(2)], "the device survived the engine");
+        let again = second.ensure(spec(2))?;
+        // the stub attach never connects, so a kept device looks dropped by windows
+        assert_eq!(attached.lock().unwrap().len(), 2, "a kept but disconnected device is attached again");
+        assert_eq!(again.pop(&mut cursor), Some([7, 7]), "the ring kept its audio");
+        assert_eq!(again.pop(&mut cursor), Some([8, 8]));
+
+        second.rename(id, "Songs")?;
+        assert_eq!(second.list()?[0].name, "Songs");
+        second.ensure(spec(1))?;
+        assert_eq!(attached.lock().unwrap().len(), 3, "a new format means a new device");
+        assert_eq!(second.list()?[0].channels, 1);
+        second.release()?;
+        assert!(second.list()?.is_empty());
+
+        // a service from before hosting answers with one byte, the engine falls back
+        let legacy = Client::new(Box::new(|_: &[u8]| Ok(vec![1])));
+        assert!(legacy.hello().is_err());
+
+        request_stop(&stop, PCWSTR(name.as_ptr()));
+        worker.join().unwrap()?;
         Ok(())
     }
 }

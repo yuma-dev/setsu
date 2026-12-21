@@ -92,10 +92,13 @@ impl Controller {
                                 let sentinel = crate::config::config_path()
                                     .ok_or("App data folder unavailable")?
                                     .with_file_name("active_session.json");
+                                // devices the service kept through a restart are meant to be the
+                                // defaults, only a crash without hosting leaves a stale default
                                 defaults = Some(
                                     crate::vdev_failsafe::SessionDefaults::begin(
                                         sentinel,
                                         request.restore_default,
+                                        !started.hosted(),
                                     )
                                     .map_err(|error| error.to_string())?,
                                 );
@@ -193,6 +196,7 @@ fn apply(
 ) -> Result<(), ApplyError> {
     let previous = backend.list_devices();
     let mut created = Vec::<(String, std::sync::Arc<openwave::vdev::Pcm>)>::new();
+    let mut reopened = Vec::<(String, std::sync::Arc<openwave::vdev::Pcm>)>::new();
     let mut renamed = Vec::<&VirtualDeviceSpec>::new();
     let change = (|| {
         // attach everything first and wait for the endpoints after. windows takes ~1.2 s to
@@ -210,6 +214,11 @@ fn apply(
                         "An existing virtual device has a different audio format or direction"
                             .into(),
                     ));
+                }
+                if !pcm.iter().any(|(id, _)| *id == spec.id) {
+                    // the service kept this device through an engine restart, only map its ring
+                    let ring = backend.create_device(spec.clone()).map_err(ApplyError::Attach)?;
+                    reopened.push((spec.id.clone(), ring));
                 }
                 if old.name != spec.name {
                     backend.rename_device(&spec.id, &spec.name)?;
@@ -258,6 +267,7 @@ fn apply(
             pcm.retain(|(id, _)| id != &spec.id);
         }
     }
+    pcm.extend(reopened);
     pcm.extend(created);
     Ok(())
 }

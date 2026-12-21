@@ -68,13 +68,14 @@ impl SessionDefaults {
     pub(crate) fn begin(
         sentinel: PathBuf,
         restore: bool,
+        recover: bool,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let enumerator = DeviceEnumerator::new()?;
         let previous: SavedRoles = std::fs::read(&sentinel)
             .ok()
             .and_then(|bytes| decode_roles(&bytes))
             .unwrap_or_default();
-        if restore {
+        if restore && recover {
             restore_non_openwave_defaults(&enumerator, &previous);
         }
         let snapshot = |direction, previous: &Defaults| {

@@ -13,9 +13,6 @@ pub static PLAYBACK_GLITCHES: AtomicU64 = AtomicU64::new(0);
 // biggest extra buffering any app path grew to after glitches, ms
 pub static MAX_CUSHION_MS: AtomicU64 = AtomicU64::new(0);
 
-// a usbip urb went out a full period or more behind its schedule, the stream catches up after
-pub static USBIP_LATE: AtomicU64 = AtomicU64::new(0);
-pub static USBIP_LATE_MAX_US: AtomicU64 = AtomicU64::new(0);
 
 pub fn raise(counter: &AtomicU64, value: u64) {
     counter.fetch_max(value, Ordering::Relaxed);
