@@ -1,0 +1,458 @@
+import { Theme } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { VirtualDeviceRow } from "../state.slint";
+
+export component Icon inherits Rectangle {
+    in property <image> source;
+    in property <color> tint: Theme.text;
+    in property <length> size: 16px;
+    width: size;
+    height: size;
+    Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.source;
+        colorize: root.tint;
+    }
+}
+
+export component AppIcon inherits Rectangle {
+    in property <image> source;
+    in property <length> size: 20px;
+    in property <bool> live: true;
+    width: size;
+    height: size;
+    opacity: live ? 1.0 : 0.55;
+    Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.source;
+        image-fit: contain;
+    }
+}
+
+export component SectionLabel inherits Text {
+    color: Theme.dim;
+    font-size: Theme.font-small;
+    font-weight: 600;
+    vertical-alignment: center;
+}
+
+export component Panel inherits Rectangle {
+    in property <bool> outlined: false;
+    in property <color> outline: Theme.line-strong;
+    background: Theme.surface;
+    border-radius: Theme.r-card;
+    border-width: outlined ? 1px : 0px;
+    border-color: outline;
+}
+
+export enum ButtonKind { primary, secondary, ghost, danger }
+
+export component Button inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <image> trailing-icon;
+    in property <ButtonKind> kind: ButtonKind.secondary;
+    in property <bool> enabled: true;
+    in property <length> h: 28px;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: root.text;
+    private property <color> fg: kind == ButtonKind.primary ? Theme.on-paper
+        : kind == ButtonKind.danger ? Theme.danger
+        : kind == ButtonKind.ghost ? Theme.dim : Theme.text;
+    height: h;
+    min-width: lay.preferred-width;
+    border-radius: Theme.r-control;
+    opacity: enabled ? 1 : 0.45;
+    background: kind == ButtonKind.primary ? (ta.pressed ? Theme.paper.darker(0.1) : ta.has-hover ? Theme.paper.darker(0.05) : Theme.paper)
+        : kind == ButtonKind.danger ? (ta.has-hover ? Theme.danger-soft : transparent)
+        : kind == ButtonKind.ghost ? (ta.has-hover ? Theme.surface-2 : transparent)
+        : (ta.pressed ? Theme.surface-3 : ta.has-hover ? Theme.surface-3.mix(Theme.surface-2, 0.4) : Theme.surface-2);
+    animate background { duration: Theme.hover; }
+    lay := HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 11px;
+        spacing: 6px;
+        alignment: center;
+        if root.icon.width > 0: Icon { source: root.icon; tint: root.fg; size: 14px; y: (parent.height - self.height) / 2; }
+        Text {
+            text: root.text;
+            color: root.fg;
+            font-size: Theme.font-small;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+        if root.trailing-icon.width > 0: Icon { source: root.trailing-icon; tint: root.fg; size: 14px; y: (parent.height - self.height) / 2; }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component IconButton inherits Rectangle {
+    in property <image> icon;
+    in property <length> size: 26px;
+    in property <length> icon-size: 15px;
+    in property <bool> on: false;
+    in property <color> on-color: Theme.text;
+    in property <color> on-bg: Theme.surface-3;
+    in property <color> tint: Theme.dim;
+    in property <bool> filled: false;
+    callback clicked();
+    width: size;
+    height: size;
+    border-radius: Theme.r-control;
+    background: on ? on-bg : ta.has-hover ? Theme.surface-2 : filled ? Theme.surface-2 : transparent;
+    animate background { duration: Theme.hover; }
+    Icon {
+        source: root.icon;
+        tint: root.on ? root.on-color : ta.has-hover ? Theme.text : root.tint;
+        size: root.icon-size;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component Chip inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in-out property <bool> on;
+    in property <color> accent: Theme.text;
+    in property <color> accent-soft: Theme.surface-3;
+    in property <length> h: 26px;
+    in property <bool> toggles: true;
+    callback clicked();
+    height: h;
+    min-width: lay.preferred-width;
+    border-radius: Theme.r-chip;
+    background: on ? accent-soft : ta.has-hover ? Theme.surface-3 : Theme.surface-2;
+    animate background { duration: Theme.hover; }
+    lay := HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 9px;
+        spacing: 5px;
+        alignment: center;
+        if root.icon.width > 0: Icon { source: root.icon; tint: root.on ? root.accent : Theme.dim; size: 13px; y: (parent.height - self.height) / 2; }
+        Text {
+            text: root.text;
+            color: root.on ? root.accent : Theme.dim;
+            font-size: Theme.font-small;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            if root.toggles { root.on = !root.on; }
+            root.clicked();
+        }
+    }
+}
+
+export component Toggle inherits Rectangle {
+    in property <bool> on;
+    in property <color> accent: Theme.ok;
+    callback toggled(bool);
+    accessible-role: switch;
+    accessible-checked: root.on;
+    width: 32px;
+    height: 18px;
+    border-radius: 9px;
+    background: on ? accent : Theme.surface-3;
+    animate background { duration: Theme.press; }
+    Rectangle {
+        x: root.on ? 16px : 2px;
+        y: 2px;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: #ffffff;
+        animate x { duration: Theme.press; easing: ease-out; }
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.toggled(!root.on);
+        }
+    }
+}
+
+export struct SegItem { text: string, icon: image, color: color, soft: color }
+
+export component Seg inherits Rectangle {
+    in property <[SegItem]> items;
+    in property <int> selected: 0;
+    in property <length> h: 28px;
+    in property <bool> enabled: true;
+    callback picked(int);
+    height: h;
+    border-radius: Theme.r-control;
+    background: Theme.recessed;
+    opacity: enabled ? 1 : 0.45;
+    min-width: lay.preferred-width;
+    lay := HorizontalLayout {
+        padding: 2px;
+        spacing: 2px;
+        for item[i] in root.items: Rectangle {
+            property <bool> on: i == root.selected;
+            property <color> seg-color: item.color == transparent ? Theme.text : item.color;
+            border-radius: Theme.r-chip;
+            min-width: inner.preferred-width + 20px;
+            background: on ? (item.soft == transparent ? Theme.surface-2 : item.soft) : sta.has-hover ? Theme.surface : transparent;
+            animate background { duration: Theme.hover; }
+            inner := HorizontalLayout {
+                alignment: center;
+                spacing: 6px;
+                if item.icon.width > 0: Icon {
+                    y: (parent.height - self.height) / 2;
+                    source: item.icon;
+                    size: 13px;
+                    tint: on ? seg-color : Theme.dim;
+                }
+                Text {
+                    text: item.text;
+                    font-size: Theme.font-small;
+                    font-weight: 600;
+                    color: on ? seg-color : Theme.dim;
+                    vertical-alignment: center;
+                }
+            }
+            sta := TouchArea {
+                enabled: root.enabled;
+                mouse-cursor: pointer;
+                clicked => {
+                    root.picked(i);
+                }
+            }
+        }
+    }
+}
+
+export component Slider inherits Rectangle {
+    in property <float> value;
+    in property <color> fill: Theme.fader-fill;
+    in property <bool> bipolar: false;
+    callback changed(float);
+    accessible-role: slider;
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 100;
+    accessible-value: round(root.v * 100) + "%";
+    height: 20px;
+    min-width: 80px;
+    private property <bool> dragging: false;
+    private property <float> drag-v: 0.0;
+    private property <float> v: clamp(dragging ? drag-v : value, 0, 1);
+    private property <length> pad-x: 4px;
+    private property <length> usable-w: max(1px, self.width - 2 * pad-x);
+    Rectangle {
+        x: root.pad-x;
+        y: (parent.height - self.height) / 2;
+        width: root.usable-w;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.recessed;
+        Rectangle {
+            x: root.bipolar ? min(parent.width * 0.5, parent.width * root.v) : 0px;
+            width: root.bipolar ? abs(parent.width * root.v - parent.width * 0.5) : parent.width * root.v;
+            border-radius: 2px;
+            background: root.fill;
+        }
+    }
+    Rectangle {
+        x: root.pad-x + root.usable-w * root.v - self.width / 2;
+        y: (parent.height - self.height) / 2;
+        width: 7px;
+        height: 18px;
+        border-radius: 2px;
+        background: Theme.fader-cap;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                root.dragging = true;
+                root.drag-v = clamp((self.mouse-x - root.pad-x) / root.usable-w, 0, 1);
+                root.changed(root.drag-v);
+            } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                root.changed(root.drag-v);
+                root.dragging = false;
+            }
+        }
+        moved => {
+            if root.dragging {
+                root.drag-v = clamp((self.mouse-x - root.pad-x) / root.usable-w, 0, 1);
+                root.changed(root.drag-v);
+            }
+        }
+        scroll-event(e) => {
+            root.drag-v = clamp(root.v + (e.delta-y > 0 ? 0.02 : -0.02), 0, 1);
+            root.changed(root.drag-v);
+            accept
+        }
+    }
+}
+
+component DropdownItem inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <bool> current;
+    in property <bool> occupied;
+    callback clicked();
+    height: 28px;
+    border-radius: 4px;
+    background: touch.has-hover ? Theme.surface-3 : transparent;
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 9px;
+        spacing: 8px;
+        if root.icon.width > 0: Icon { y: (parent.height - self.height) / 2; source: root.icon; tint: Theme.dim; size: 13px; }
+        Text {
+            horizontal-stretch: 1;
+            text: root.label;
+            color: Theme.text;
+            font-size: Theme.font-small;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.occupied: Text { text: @tr("OpenWave" => "In use"); color: Theme.warn; font-size: Theme.font-small; vertical-alignment: center; }
+        if root.current: Icon { y: (parent.height - self.height) / 2; source: Icons.check; tint: Theme.ok; size: 13px; }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component Dropdown inherits Rectangle {
+    in property <[string]> options;
+    in property <string> first-label;
+    in property <[VirtualDeviceRow]> extra-options;
+    in property <int> occupied: -1;
+    in property <int> current: 0;
+    in property <image> icon;
+    in property <length> h: 28px;
+    in property <length> menu-width: max(root.width, 190px);
+    in property <bool> opens-up: false;
+    in property <string> add-label;
+    private property <length> list-height: (options.length + extra-options.length) * 28px;
+    callback selected(int);
+    callback extra-selected(int);
+    callback add();
+    height: h;
+    min-width: 120px;
+    border-radius: Theme.r-control;
+    background: ta.has-hover ? Theme.surface-2 : Theme.recessed;
+    animate background { duration: Theme.hover; }
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 7px;
+        spacing: 7px;
+        if root.icon.width > 0: Icon { y: (parent.height - self.height) / 2; source: root.icon; tint: Theme.text; size: 15px; }
+        Text {
+            horizontal-stretch: 1;
+            text: root.current == 0 && root.first-label != "" ? root.first-label : root.options.length > 0 ? root.options[root.current] : "";
+            color: Theme.text;
+            font-size: Theme.font-small;
+            font-weight: 500;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        Icon { y: (parent.height - self.height) / 2; source: Icons.chevron-down; tint: Theme.dim; size: 14px; }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { popup.show(); }
+    }
+    popup := PopupWindow {
+        close-policy: close-on-click-outside;
+        y: root.opens-up ? -self.height - 4px : root.height + 4px;
+        width: root.menu-width;
+        height: min(root.list-height, 224px) + 8px + (root.add-label == "" ? 0px : 33px);
+        Rectangle {
+            clip: true;
+            background: Theme.surface-2;
+            border-radius: Theme.r-control;
+            border-width: 1px;
+            border-color: Theme.line-strong;
+            VerticalLayout {
+                padding: 4px;
+                list := Flickable {
+                    height: min(root.list-height, 224px);
+                    content-height: root.list-height;
+                    content-width: self.width;
+                    VerticalLayout {
+                        width: parent.width - (root.list-height > 224px ? 6px : 0px);
+                        for opt[i] in root.extra-options: DropdownItem {
+                            label: opt.name;
+                            icon: Icons.mic;
+                            clicked => { root.extra-selected(i); popup.close(); }
+                        }
+                        for opt[i] in root.options: DropdownItem {
+                            label: i == 0 && root.first-label != "" ? root.first-label : opt;
+                            current: i == root.current;
+                            occupied: i > 0 && i == root.occupied;
+                            clicked => { root.selected(i); popup.close(); }
+                        }
+                    }
+                }
+                if root.add-label != "": VerticalLayout {
+                    spacing: 2px;
+                    padding-top: 2px;
+                    Rectangle { height: 1px; background: Theme.line; }
+                    DropdownItem {
+                        label: root.add-label;
+                        icon: Icons.plus;
+                        clicked => { root.add(); popup.close(); }
+                    }
+                }
+            }
+            if root.list-height > 224px: Rectangle {
+                x: parent.width - 7px;
+                y: 4px - list.content-y * 224px / root.list-height;
+                width: 3px;
+                height: 224px * 224px / root.list-height;
+                border-radius: 2px;
+                background: Theme.faint;
+            }
+        }
+    }
+}
+
+export component ListRow inherits Rectangle {
+    in property <string> title;
+    in property <string> sub;
+    in property <image> icon;
+    min-height: sub != "" ? 50px : 38px;
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 12px;
+        if root.icon.width > 0: Icon { y: (parent.height - self.height) / 2; source: root.icon; tint: Theme.dim; size: 16px; }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text { text: root.title; color: Theme.text; font-size: Theme.font; font-weight: 500; overflow: elide; }
+            if root.sub != "": Text { text: root.sub; color: Theme.dim; font-size: Theme.font-small; overflow: elide; }
+        }
+        HorizontalLayout {
+            alignment: end;
+            VerticalLayout {
+                alignment: center;
+                @children
+            }
+        }
+    }
+}
+
+export component Divider inherits Rectangle {
+    height: 1px;
+    background: Theme.line;
+}

@@ -1,0 +1,588 @@
+msgid ""
+msgstr ""
+"Language: ja\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgctxt "OpenWave"
+msgid "Mixer"
+msgstr "ミキサー"
+
+msgctxt "OpenWave"
+msgid "Microphone"
+msgstr "マイク"
+
+msgctxt "OpenWave"
+msgid "Effects"
+msgstr "エフェクト"
+
+msgctxt "OpenWave"
+msgid "Apps"
+msgstr "アプリ"
+
+msgctxt "OpenWave"
+msgid "Settings"
+msgstr "設定"
+
+msgctxt "OpenWave"
+msgid "General"
+msgstr "一般"
+
+msgctxt "OpenWave"
+msgid "Appearance"
+msgstr "外観"
+
+msgctxt "OpenWave"
+msgid "Audio"
+msgstr "オーディオ"
+
+msgctxt "OpenWave"
+msgid "Plugins"
+msgstr "プラグイン"
+
+msgctxt "OpenWave"
+msgid "Hardware & Firmware"
+msgstr "ハードウェアとファームウェア"
+
+msgctxt "OpenWave"
+msgid "Virtual Devices"
+msgstr "仮想デバイス"
+
+msgctxt "OpenWave"
+msgid "Backups"
+msgstr "バックアップ"
+
+msgctxt "OpenWave"
+msgid "About"
+msgstr "情報"
+
+msgctxt "OpenWave"
+msgid "Language"
+msgstr "言語"
+
+msgctxt "OpenWave"
+msgid "Theme"
+msgstr "テーマ"
+
+msgctxt "OpenWave"
+msgid "Dark"
+msgstr "ダーク"
+
+msgctxt "OpenWave"
+msgid "Light"
+msgstr "ライト"
+
+msgctxt "OpenWave"
+msgid "Reduce motion"
+msgstr "視差効果を減らす"
+
+msgctxt "OpenWave"
+msgid "Channels"
+msgstr "チャンネル"
+
+msgctxt "OpenWave"
+msgid "Matrix"
+msgstr "マトリックス"
+
+msgctxt "OpenWave"
+msgid "Add mix"
+msgstr "ミックスを追加"
+
+msgctxt "OpenWave"
+msgid "Compact"
+msgstr "コンパクト"
+
+msgctxt "OpenWave"
+msgid "Full mixer"
+msgstr "フルミキサー"
+
+msgctxt "OpenWave"
+msgid "Profiles"
+msgstr "プロファイル"
+
+msgctxt "OpenWave"
+msgid "Automatic backups"
+msgstr "自動バックアップ"
+
+msgctxt "OpenWave"
+msgid "Save profile"
+msgstr "プロファイルを保存"
+
+msgctxt "OpenWave"
+msgid "Rename"
+msgstr "名前を変更"
+
+msgctxt "OpenWave"
+msgid "Remove"
+msgstr "取り外す"
+
+msgctxt "OpenWave"
+msgid "Cancel"
+msgstr "キャンセル"
+
+msgctxt "OpenWave"
+msgid "Close"
+msgstr "閉じる"
+
+msgctxt "OpenWave"
+msgid "Add"
+msgstr "追加"
+
+msgctxt "OpenWave"
+msgid "Delete"
+msgstr "削除"
+
+msgctxt "OpenWave"
+msgid "Refresh"
+msgstr "更新"
+
+msgctxt "OpenWave"
+msgid "Scan folders"
+msgstr "フォルダーをスキャン"
+
+msgctxt "OpenWave"
+msgid "Show plugins"
+msgstr "プラグインを表示"
+
+msgctxt "OpenWave"
+msgid "Copy effect"
+msgstr "エフェクトをコピー"
+
+msgctxt "OpenWave"
+msgid "Paste effect"
+msgstr "エフェクトを貼り付け"
+
+msgctxt "OpenWave"
+msgid "48 V phantom power"
+msgstr "48 V ファンタム電源"
+
+msgctxt "OpenWave"
+msgid "Check microphone compatibility first."
+msgstr "先にマイクの対応状況を確認してください。"
+
+msgctxt "OpenWave"
+msgid "Enable 48 V"
+msgstr "48 V を有効化"
+
+msgctxt "OpenWave"
+msgid "Low impedance headphones"
+msgstr "低インピーダンスのヘッドホン"
+
+msgctxt "OpenWave"
+msgid "Mute LED brightness"
+msgstr "ミュート LED の明るさ"
+
+msgctxt "OpenWave"
+msgid "Onboard DSP"
+msgstr "内蔵 DSP"
+
+msgctxt "OpenWave"
+msgid "Onboard low cut"
+msgstr "内蔵ローカット"
+
+msgctxt "OpenWave"
+msgid "Expander"
+msgstr "エキスパンダー"
+
+msgctxt "OpenWave"
+msgid "Compressor"
+msgstr "コンプレッサー"
+
+msgctxt "OpenWave"
+msgid "Voice Tune strength"
+msgstr "Voice Tune の強さ"
+
+msgctxt "OpenWave"
+msgid "Ring brightness"
+msgstr "リングの明るさ"
+
+msgctxt "OpenWave"
+msgid "Meter brightness"
+msgstr "メーターの明るさ"
+
+msgctxt "OpenWave"
+msgid "Gain color"
+msgstr "ゲインの色"
+
+msgctxt "OpenWave"
+msgid "Headphone color"
+msgstr "ヘッドホンの色"
+
+msgctxt "OpenWave"
+msgid "Mix color"
+msgstr "ミックスの色"
+
+msgctxt "OpenWave"
+msgid "Headphones"
+msgstr "ヘッドホン"
+
+msgctxt "OpenWave"
+msgid "Low cut"
+msgstr "ローカット"
+
+msgctxt "OpenWave"
+msgid "Gain Lock"
+msgstr "ゲインロック"
+
+msgctxt "OpenWave"
+msgid "Muted"
+msgstr "ミュート中"
+
+msgctxt "OpenWave"
+msgid "Mute mic"
+msgstr "マイクをミュート"
+
+msgctxt "OpenWave"
+msgid "Mic muted"
+msgstr "マイク消音中"
+
+msgctxt "OpenWave"
+msgid "Mute"
+msgstr "ミュート"
+
+msgctxt "OpenWave"
+msgid "Unavailable"
+msgstr "利用不可"
+
+msgctxt "OpenWave"
+msgid "Name"
+msgstr "名前"
+
+msgctxt "OpenWave"
+msgid "Capture device"
+msgstr "録音デバイス"
+
+msgctxt "OpenWave"
+msgid "Link Monitor & Stream"
+msgstr "モニターと配信をリンク"
+
+msgctxt "OpenWave"
+msgid "Show in Windows"
+msgstr "Windows に表示"
+
+msgctxt "OpenWave"
+msgid "Edit in Effects"
+msgstr "エフェクトで編集"
+
+msgctxt "OpenWave"
+msgid "Hide channel"
+msgstr "チャンネルを隠す"
+
+msgctxt "OpenWave"
+msgid "Remove from Windows"
+msgstr "Windows から削除"
+
+msgctxt "OpenWave"
+msgid "Remove channel"
+msgstr "チャンネルを削除"
+
+msgctxt "OpenWave"
+msgid "Add playback channel"
+msgstr "再生チャンネルを追加"
+
+msgctxt "OpenWave"
+msgid "Add channel"
+msgstr "チャンネルを追加"
+
+msgctxt "OpenWave"
+msgid "Virtual output"
+msgstr "仮想出力"
+
+msgctxt "OpenWave"
+msgid "Device name"
+msgstr "デバイス名"
+
+msgctxt "OpenWave"
+msgid "Confirm removal"
+msgstr "削除を確定"
+
+msgctxt "OpenWave"
+msgid "Save"
+msgstr "保存"
+
+msgctxt "OpenWave"
+msgid "Input"
+msgstr "入力"
+
+msgctxt "OpenWave"
+msgid "Master"
+msgstr "マスター"
+
+msgctxt "OpenWave"
+msgid "Show hidden"
+msgstr "非表示の項目を表示"
+
+msgctxt "OpenWave"
+msgid "Opening audio inputs…"
+msgstr "音声入力を開いています…"
+
+msgctxt "OpenWave"
+msgid "Add virtual output…"
+msgstr "仮想出力を追加…"
+
+msgctxt "OpenWave"
+msgid "Add custom mix"
+msgstr "カスタムミックスを追加"
+
+msgctxt "OpenWave"
+msgid "Add Monitor Mix output"
+msgstr "モニター出力を追加"
+
+msgctxt "OpenWave"
+msgid "Add Stream Mix output"
+msgstr "配信出力を追加"
+
+msgctxt "OpenWave"
+msgid "Windows default"
+msgstr "Windows の既定値"
+
+msgctxt "OpenWave"
+msgid "Off"
+msgstr "オフ"
+
+msgctxt "OpenWave"
+msgid "None"
+msgstr "なし"
+
+msgctxt "OpenWave"
+msgid "In use"
+msgstr "使用中"
+
+msgctxt "OpenWave"
+msgid "Open OpenWave"
+msgstr "OpenWave を開く"
+
+msgctxt "OpenWave"
+msgid "Monitor Mix"
+msgstr "モニター"
+
+msgctxt "OpenWave"
+msgid "Stream Mix"
+msgstr "配信"
+
+msgctxt "OpenWave"
+msgid "Bypassed"
+msgstr "バイパス中"
+
+msgctxt "OpenWave"
+msgid "Bypass all"
+msgstr "すべてバイパス"
+
+msgctxt "OpenWave"
+msgid "Add VST"
+msgstr "VST を追加"
+
+msgctxt "OpenWave"
+msgid "Append rack"
+msgstr "ラックを追加"
+
+msgctxt "OpenWave"
+msgid "Export rack"
+msgstr "ラックを書き出す"
+
+msgctxt "OpenWave"
+msgid "High-pass 80 Hz"
+msgstr "ハイパス 80 Hz"
+
+msgctxt "OpenWave"
+msgid "Low"
+msgstr "低域"
+
+msgctxt "OpenWave"
+msgid "Mid"
+msgstr "中域"
+
+msgctxt "OpenWave"
+msgid "High"
+msgstr "高域"
+
+msgctxt "OpenWave"
+msgid "Noise Gate"
+msgstr "ノイズゲート"
+
+msgctxt "OpenWave"
+msgid "Open"
+msgstr "開"
+
+msgctxt "OpenWave"
+msgid "Closed"
+msgstr "閉"
+
+msgctxt "OpenWave"
+msgid "Threshold"
+msgstr "しきい値"
+
+msgctxt "OpenWave"
+msgid "Attack"
+msgstr "アタック"
+
+msgctxt "OpenWave"
+msgid "Hold"
+msgstr "ホールド"
+
+msgctxt "OpenWave"
+msgid "Release"
+msgstr "リリース"
+
+msgctxt "OpenWave"
+msgid "Peak"
+msgstr "ピーク"
+
+msgctxt "OpenWave"
+msgid "Ratio"
+msgstr "比率"
+
+msgctxt "OpenWave"
+msgid "Makeup"
+msgstr "補正ゲイン"
+
+msgctxt "OpenWave"
+msgid "Dereverb (shared)"
+msgstr "残響除去（共通）"
+
+msgctxt "OpenWave"
+msgid "Noise floor"
+msgstr "ノイズフロア"
+
+msgctxt "OpenWave"
+msgid "Auto-makeup"
+msgstr "自動ゲイン補正"
+
+msgctxt "OpenWave"
+msgid "Open editor"
+msgstr "エディターを開く"
+
+msgctxt "OpenWave"
+msgid "Move left"
+msgstr "左へ"
+
+msgctxt "OpenWave"
+msgid "Move right"
+msgstr "右へ"
+
+msgctxt "OpenWave"
+msgid "Load preset"
+msgstr "プリセット読込"
+
+msgctxt "OpenWave"
+msgid "Save preset"
+msgstr "プリセット保存"
+
+msgctxt "OpenWave"
+msgid "Active in mixes"
+msgstr "有効なミックス"
+
+msgctxt "OpenWave"
+msgid "Available plugins"
+msgstr "利用可能なプラグイン"
+
+msgctxt "OpenWave"
+msgid "Manage"
+msgstr "管理"
+
+msgctxt "OpenWave"
+msgid "Continue scanning"
+msgstr "スキャンを再開"
+
+msgctxt "OpenWave"
+msgid "Flat"
+msgstr "フラット"
+
+msgctxt "OpenWave"
+msgid "Broadcast"
+msgstr "放送"
+
+msgctxt "OpenWave"
+msgid "Warmth"
+msgstr "温かみ"
+
+msgctxt "OpenWave"
+msgid "Presence"
+msgstr "存在感"
+
+msgctxt "OpenWave"
+msgid "3-Band"
+msgstr "3 バンド"
+
+msgctxt "OpenWave"
+msgid "3-Band EQ"
+msgstr "3 バンド EQ"
+
+msgctxt "OpenWave"
+msgid "VST2 folder"
+msgstr "VST2 フォルダー"
+
+msgctxt "OpenWave"
+msgid "VST3 folder"
+msgstr "VST3 フォルダー"
+
+msgctxt "OpenWave"
+msgid "Standard folders only"
+msgstr "標準フォルダーのみ"
+
+msgctxt "OpenWave"
+msgid "Clear"
+msgstr "クリア"
+
+msgctxt "OpenWave"
+msgid "Choose…"
+msgstr "選択…"
+
+msgctxt "OpenWave"
+msgid "Inform on new plugins"
+msgstr "新しいプラグインを通知"
+
+msgctxt "OpenWave"
+msgid "Available"
+msgstr "利用可能"
+
+msgctxt "OpenWave"
+msgid "Broken"
+msgstr "破損"
+
+msgctxt "OpenWave"
+msgid "Instrument"
+msgstr "音源"
+
+msgctxt "OpenWave"
+msgid "Incompatible"
+msgstr "非対応"
+
+msgctxt "OpenWave"
+msgid "Wave Link 2 settings"
+msgstr "Wave Link 2 の設定"
+
+msgctxt "OpenWave"
+msgid "Import"
+msgstr "インポート"
+
+msgctxt "OpenWave"
+msgid "OpenWave backup"
+msgstr "OpenWave のバックアップ"
+
+msgctxt "OpenWave"
+msgid "Save…"
+msgstr "保存…"
+
+msgctxt "OpenWave"
+msgid "Restore…"
+msgstr "復元…"
+
+msgctxt "OpenWave"
+msgid "Saved effects"
+msgstr "保存済みのエフェクト"
+
+msgctxt "OpenWave"
+msgid "Forget all"
+msgstr "すべて消去"
+
+msgctxt "OpenWave"
+msgid "New profile name"
+msgstr "新しいプロファイル名"
+
+msgctxt "OpenWave"
+msgid "Restore"
+msgstr "復元"
+
+msgctxt "OpenWave"
+msgid "Confirm delete"
+msgstr "削除を確定"

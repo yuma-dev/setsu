@@ -1,0 +1,417 @@
+import { LineEdit } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { Ui, Page, MicState, MixerState } from "../state.slint";
+import { Icon, SectionLabel, Panel, Chip, Toggle, Seg, Slider, Dropdown, Button, ButtonKind, Divider, ListRow } from "../components/basics.slint";
+import { HMeter } from "../components/audio.slint";
+
+component WaveformBar inherits Rectangle {
+    in property <float> height-ratio;
+    in property <color> bar-color;
+    horizontal-stretch: 1;
+    height: 100%;
+    background: transparent;
+    Rectangle {
+        width: min(3px, max(1.5px, parent.width));
+        x: (parent.width - self.width) / 2;
+        height: max(3px, parent.height * clamp(root.height-ratio, 0.0, 1.0));
+        y: (parent.height - self.height) / 2;
+        border-radius: self.width / 2;
+        background: root.bar-color;
+    }
+}
+
+export component MicrophonePage inherits Rectangle {
+    private property <bool> confirm-phantom;
+    Flickable {
+        content-height: max(self.height, content.preferred-height);
+        content := HorizontalLayout {
+            padding: 12px;
+            spacing: 12px;
+
+            Panel {
+                horizontal-stretch: 1.1;
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 14px;
+                    alignment: start;
+
+                    HorizontalLayout {
+                        vertical-stretch: 0;
+                        spacing: 12px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 2px;
+                            Text {
+                                text: MicState.device-name;
+                                color: Theme.text;
+                                font-size: Theme.font-xl;
+                                font-weight: 600;
+                            }
+                            Text {
+                                text: MicState.subtitle;
+                                color: Theme.dim;
+                                font-size: Theme.font-small;
+                            }
+                        }
+                        Rectangle {
+                            height: 30px;
+                            width: mlay.preferred-width + 22px;
+                            y: 3px;
+                            border-radius: Theme.r-control;
+                            background: MicState.mic-muted ? Theme.danger : mta.has-hover ? Theme.surface-3 : Theme.surface-2;
+                            mlay := HorizontalLayout {
+                                alignment: center;
+                                spacing: 6px;
+                                Icon { y: (parent.height - self.height) / 2; source: MicState.mic-muted ? Icons.mic-off : Icons.mic; tint: MicState.mic-muted ? #ffffff : Theme.text; size: 14px; }
+                                Text {
+                                    text: MicState.mic-muted ? @tr("OpenWave" => "Muted") : @tr("OpenWave" => "Mute mic");
+                                    color: MicState.mic-muted ? #ffffff : Theme.text;
+                                    font-size: Theme.font-small;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            mta := TouchArea { mouse-cursor: pointer; clicked => { MicState.toggle-mic-mute(); } }
+                        }
+                    }
+
+                    VerticalLayout {
+                        vertical-stretch: 0;
+                        spacing: 6px;
+                        if MicState.hardware-available: HorizontalLayout {
+                            Text { horizontal-stretch: 1; text: "Input gain"; color: Theme.text; font-size: Theme.font; font-weight: 500; }
+                            Text { text: MicState.gain-label; color: Theme.text; font-size: Theme.font; font-weight: 600; }
+                        }
+                        if MicState.hardware-available: Slider {
+                            value: MicState.gain-norm;
+                            fill: MicState.mic-muted ? Theme.faint : Theme.fader-fill;
+                            changed(v) => { MicState.set-gain(v); }
+                        }
+                        HMeter {
+                            left: MicState.level-l;
+                            right: MicState.level-r;
+                            dim: MicState.mic-muted;
+                            bar-h: 5px;
+                        }
+                    }
+
+                    if MicState.hardware-available: Divider { }
+
+                    if MicState.hardware-available: VerticalLayout {
+                        vertical-stretch: 0;
+                        spacing: 12px;
+
+                        if MicState.xlr-controls: ListRow {
+                            title: @tr("OpenWave" => "48 V phantom power");
+                            sub: root.confirm-phantom ? @tr("OpenWave" => "Check microphone compatibility first.") : "";
+                            if !root.confirm-phantom: Toggle {
+                                on: MicState.phantom;
+                                toggled(v) => { if v { root.confirm-phantom = true; } else { MicState.set-phantom(false); } }
+                            }
+                            if root.confirm-phantom: HorizontalLayout {
+                                spacing: 4px;
+                                Button { text: @tr("OpenWave" => "Cancel"); clicked => { root.confirm-phantom = false; } }
+                                Button { text: @tr("OpenWave" => "Enable 48 V"); kind: ButtonKind.danger; clicked => { root.confirm-phantom = false; MicState.set-phantom(true); } }
+                            }
+                        }
+                        if MicState.has-impedance: ListRow {
+                            title: @tr("OpenWave" => "Low impedance headphones");
+                            Toggle { on: MicState.low-impedance; toggled(v) => { MicState.set-impedance(v); } }
+                        }
+                        if MicState.has-brightness: ListRow {
+                            title: @tr("OpenWave" => "Mute LED brightness");
+                            Slider { width: 140px; value: MicState.brightness; changed(v) => { MicState.set-brightness(v); } }
+                        }
+                        if MicState.wave-fx: SectionLabel { text: @tr("OpenWave" => "Onboard DSP"); }
+                        if MicState.wave-fx: ListRow {
+                            title: @tr("OpenWave" => "Onboard low cut");
+                            Toggle { on: MicState.fx-low-cut; toggled(v) => { MicState.change-fx-low-cut(v); } }
+                        }
+                        if MicState.wave-fx: ListRow {
+                            title: @tr("OpenWave" => "Expander");
+                            Toggle { on: MicState.fx-expander; toggled(v) => { MicState.change-fx-expander(v); } }
+                        }
+                        if MicState.wave-fx: ListRow {
+                            title: "Voice Tune";
+                            Toggle { on: MicState.fx-voice-tune; toggled(v) => { MicState.change-fx-voice-tune(v); } }
+                        }
+                        if MicState.wave-fx: ListRow {
+                            title: @tr("OpenWave" => "Compressor");
+                            Toggle { on: MicState.fx-compressor; toggled(v) => { MicState.change-fx-compressor(v); } }
+                        }
+                        if MicState.wave-fx && MicState.fx-voice-tune: ListRow {
+                            title: @tr("OpenWave" => "Voice Tune strength");
+                            Slider { width: 140px; value: MicState.fx-strength; changed(v) => { MicState.change-fx-strength(v); } }
+                        }
+                        if MicState.fx-lights: ListRow {
+                            title: @tr("OpenWave" => "Ring brightness");
+                            Slider { width: 140px; value: MicState.fx-ring; changed(v) => { MicState.change-fx-ring(v); } }
+                        }
+                        if MicState.fx-lights: ListRow {
+                            title: @tr("OpenWave" => "Meter brightness");
+                            Slider { width: 140px; value: MicState.fx-meter; changed(v) => { MicState.change-fx-meter(v); } }
+                        }
+                        if MicState.fx-lights: ListRow {
+                            title: @tr("OpenWave" => "Gain color");
+                            LineEdit { width: 102px; text: MicState.fx-gain-color; accepted => { MicState.change-fx-color(0, self.text); } }
+                        }
+                        if MicState.fx-lights: ListRow {
+                            title: @tr("OpenWave" => "Headphone color");
+                            LineEdit { width: 102px; text: MicState.fx-hp-color; accepted => { MicState.change-fx-color(1, self.text); } }
+                        }
+                        if MicState.fx-lights: ListRow {
+                            title: @tr("OpenWave" => "Mix color");
+                            LineEdit { width: 102px; text: MicState.fx-mix-color; accepted => { MicState.change-fx-color(2, self.text); } }
+                        }
+                        if !MicState.has-brightness: ListRow {
+                            title: MicState.wave-fx ? "Clipguard 2.0" : "Clipguard";
+                            Toggle {
+                                on: MicState.clipguard;
+                                toggled(v) => { MicState.toggle-clipguard(v); }
+                            }
+                        }
+
+                        Divider { }
+
+                        VerticalLayout {
+                            spacing: 5px;
+                            HorizontalLayout {
+                                spacing: 7px;
+                                Icon { y: (parent.height - self.height) / 2; source: Icons.headphones; tint: Theme.dim; size: 14px; }
+                                Text { horizontal-stretch: 1; text: @tr("OpenWave" => "Headphones"); color: Theme.text; font-size: Theme.font; font-weight: 500; vertical-alignment: center; }
+                                Text {
+                                    text: MicState.hp-muted ? @tr("OpenWave" => "Muted") : MicState.headphones-label;
+                                    color: MicState.hp-muted ? Theme.danger : Theme.dim;
+                                    font-size: Theme.font-value;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Slider {
+                                    horizontal-stretch: 1;
+                                    value: MicState.headphones-norm;
+                                    changed(v) => { MicState.set-headphones(v); }
+                                }
+                                if !MicState.xlr-controls && !MicState.wave-fx: Chip {
+                                    text: MicState.hp-muted ? @tr("OpenWave" => "Muted") : @tr("OpenWave" => "Mute");
+                                    icon: MicState.hp-muted ? Icons.volume-x : Icons.volume-2;
+                                    on: MicState.hp-muted;
+                                    toggles: false;
+                                    accent: Theme.danger;
+                                    accent-soft: Theme.danger-soft;
+                                    clicked => { MicState.toggle-hp-mute(); }
+                                }
+                            }
+                        }
+
+                        if !MicState.has-brightness && !MicState.wave-pro: VerticalLayout {
+                            spacing: 4px;
+                            HorizontalLayout {
+                                Text { horizontal-stretch: 1; text: "PC / Mic mix"; color: Theme.text; font-size: Theme.font; font-weight: 500; }
+                                Text { text: round(MicState.pc-mix * 100) + "% PC"; color: Theme.dim; font-size: Theme.font-value; font-weight: 600; }
+                            }
+                            Slider {
+                                value: MicState.pc-mix;
+                                changed(v) => { MicState.set-pc-mix(v); }
+                            }
+                            HorizontalLayout {
+                                Text { text: "Direct mic"; color: Theme.faint; font-size: Theme.font-micro; }
+                                Rectangle { horizontal-stretch: 1; }
+                                Text { text: "PC audio"; color: Theme.faint; font-size: Theme.font-micro; }
+                            }
+                        }
+
+                        if MicState.wave3-controls: Divider { }
+
+                        if MicState.wave3-controls: HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 5px;
+                                SectionLabel { text: "Dial function"; }
+                                Dropdown {
+                                    options: ["Input gain", "Headphone level", "PC / Mic mix"];
+                                    current: MicState.dial-index;
+                                    selected(i) => { MicState.set-dial(i); }
+                                }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 5px;
+                                SectionLabel { text: "LED direction"; }
+                                Seg {
+                                    enabled: MicState.led-dir-available;
+                                    selected: MicState.led-dir;
+                                    items: [{ text: "L → R" }, { text: "R → L" }];
+                                    picked(i) => { MicState.set-led-dir(i); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 12px;
+                alignment: start;
+
+                Panel {
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 12px;
+
+                        HorizontalLayout {
+                            vertical-stretch: 0;
+                            height: 22px;
+                            Text { horizontal-stretch: 1; text: "Sound Check"; color: Theme.text; font-size: Theme.font-xl; font-weight: 600; vertical-alignment: center; }
+                            Text {
+                                text: MicState.sc-time;
+                                color: MicState.sc-recording ? Theme.danger : Theme.dim;
+                                font-size: Theme.font-value;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        Rectangle {
+                            height: 56px;
+                            border-radius: Theme.r-control;
+                            background: Theme.recessed;
+                            Rectangle {
+                                x: 12px;
+                                width: parent.width - 24px;
+                                height: 1px;
+                                y: (parent.height - self.height) / 2;
+                                background: Theme.line.with-alpha(0.35);
+                            }
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                padding-top: 8px;
+                                padding-bottom: 8px;
+                                spacing: 3px;
+                                for h[i] in MicState.sc-waveform: WaveformBar {
+                                    height-ratio: h;
+                                    bar-color: MicState.sc-recording
+                                        ? (h > 0.01 ? Theme.danger : Theme.surface-3)
+                                        : MicState.sc-playing
+                                            ? (i < MicState.sc-played-bars
+                                                ? Theme.ok
+                                                : Theme.surface-3)
+                                            : MicState.sc-has-take
+                                                ? (h > 0.01 ? Theme.dim : Theme.surface-3)
+                                                : Theme.surface-3;
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            vertical-stretch: 0;
+                            spacing: 8px;
+                            Button {
+                                text: MicState.sc-recording ? "Stop" : "Record";
+                                icon: MicState.sc-recording ? Icons.square : Icons.circle-dot;
+                                kind: MicState.sc-recording ? ButtonKind.danger : ButtonKind.primary;
+                                clicked => { MicState.sc-record-toggle(); }
+                            }
+                            Button {
+                                text: MicState.sc-playing ? "Stop" : "Play loop";
+                                icon: MicState.sc-playing ? Icons.square : Icons.play;
+                                enabled: MicState.sc-has-take || MicState.sc-playing;
+                                clicked => { MicState.sc-play-toggle(); }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            Seg {
+                                selected: MicState.sc-ab-fx ? 1 : 0;
+                                items: [{ text: "Raw" }, { text: "FX" }];
+                                picked(i) => { MicState.sc-ab-changed(i == 1); }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            vertical-stretch: 0;
+                            spacing: 6px;
+                            Chip { text: "Built-in DSP"; on: MicState.sc-preview-dsp; toggles: false; clicked => { MicState.sc-preview-changed(0, !MicState.sc-preview-dsp); } }
+                            Chip { text: @tr("OpenWave" => "Low cut"); on: MicState.sc-preview-low-cut; toggles: false; clicked => { MicState.sc-preview-changed(1, !MicState.sc-preview-low-cut); } }
+                            Chip { text: "Voice Focus"; on: MicState.sc-preview-speech; toggles: false; clicked => { MicState.sc-preview-changed(2, !MicState.sc-preview-speech); } }
+                            Chip { text: "VSTs"; on: MicState.sc-preview-vst; toggles: false; clicked => { MicState.sc-preview-changed(3, !MicState.sc-preview-vst); } }
+                        }
+                    }
+                }
+
+                Panel {
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 4px;
+
+                        Text { text: "Processing"; color: Theme.text; font-size: Theme.font-xl; font-weight: 600; }
+
+                        ListRow {
+                            title: @tr("OpenWave" => "Low cut");
+                            Seg {
+                                selected: MicState.low-cut;
+                                items: [{text: @tr("OpenWave" => "Off")}, {text: "80 Hz"}, {text: "120 Hz"}];
+                                picked(i) => { MicState.set-low-cut(i); }
+                            }
+                        }
+                        Divider { }
+                        ListRow {
+                            title: @tr("OpenWave" => "Gain Lock");
+                            Toggle {
+                                on: MicState.gain-lock;
+                                toggled(v) => { MicState.toggle-gain-lock(v); }
+                            }
+                        }
+                        Divider { }
+                        ListRow {
+                            title: "Voice Focus";
+                            Toggle {
+                                on: MicState.voice-focus;
+                                toggled(v) => { MicState.toggle-voice-focus(v); }
+                            }
+                        }
+                        if MicState.voice-focus: HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            padding-bottom: 6px;
+                            spacing: 12px;
+                            Text { text: "Strength"; color: Theme.dim; font-size: Theme.font-small; vertical-alignment: center; }
+                            Slider {
+                                horizontal-stretch: 1;
+                                value: MicState.voice-strength;
+                                changed(v) => { MicState.set-voice-strength(v); }
+                            }
+                            Text {
+                                width: 38px;
+                                text: round(MicState.voice-strength * 100) + "%";
+                                color: Theme.text;
+                                font-size: Theme.font-value;
+                                font-weight: 600;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        HorizontalLayout {
+                            padding-top: 8px;
+                            alignment: end;
+                            Button {
+                                text: "Open in Effects";
+                                trailing-icon: Icons.arrow-right;
+                                clicked => {
+                                    MixerState.channel-open-effects(0, "");
+                                    Ui.effects-channel = 0;
+                                    Ui.page = Page.effects;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

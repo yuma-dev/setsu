@@ -1,0 +1,588 @@
+msgid ""
+msgstr ""
+"Language: fi\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgctxt "OpenWave"
+msgid "Mixer"
+msgstr "Mikseri"
+
+msgctxt "OpenWave"
+msgid "Microphone"
+msgstr "Mikrofoni"
+
+msgctxt "OpenWave"
+msgid "Effects"
+msgstr "Tehosteet"
+
+msgctxt "OpenWave"
+msgid "Apps"
+msgstr "Sovellukset"
+
+msgctxt "OpenWave"
+msgid "Settings"
+msgstr "Asetukset"
+
+msgctxt "OpenWave"
+msgid "General"
+msgstr "Yleiset"
+
+msgctxt "OpenWave"
+msgid "Appearance"
+msgstr "Ulkoasu"
+
+msgctxt "OpenWave"
+msgid "Audio"
+msgstr "Ääni"
+
+msgctxt "OpenWave"
+msgid "Plugins"
+msgstr "Lisäosat"
+
+msgctxt "OpenWave"
+msgid "Hardware & Firmware"
+msgstr "Laite ja laiteohjelmisto"
+
+msgctxt "OpenWave"
+msgid "Virtual Devices"
+msgstr "Virtuaalilaitteet"
+
+msgctxt "OpenWave"
+msgid "Backups"
+msgstr "Varmuuskopiot"
+
+msgctxt "OpenWave"
+msgid "About"
+msgstr "Tietoja"
+
+msgctxt "OpenWave"
+msgid "Language"
+msgstr "Kieli"
+
+msgctxt "OpenWave"
+msgid "Theme"
+msgstr "Teema"
+
+msgctxt "OpenWave"
+msgid "Dark"
+msgstr "Tumma"
+
+msgctxt "OpenWave"
+msgid "Light"
+msgstr "Vaalea"
+
+msgctxt "OpenWave"
+msgid "Reduce motion"
+msgstr "Vähennä liikettä"
+
+msgctxt "OpenWave"
+msgid "Channels"
+msgstr "Kanavat"
+
+msgctxt "OpenWave"
+msgid "Matrix"
+msgstr "Matriisi"
+
+msgctxt "OpenWave"
+msgid "Add mix"
+msgstr "Lisää miksaus"
+
+msgctxt "OpenWave"
+msgid "Compact"
+msgstr "Tiivis"
+
+msgctxt "OpenWave"
+msgid "Full mixer"
+msgstr "Koko mikseri"
+
+msgctxt "OpenWave"
+msgid "Profiles"
+msgstr "Profiilit"
+
+msgctxt "OpenWave"
+msgid "Automatic backups"
+msgstr "Automaattiset varmuuskopiot"
+
+msgctxt "OpenWave"
+msgid "Save profile"
+msgstr "Tallenna profiili"
+
+msgctxt "OpenWave"
+msgid "Rename"
+msgstr "Nimeä uudelleen"
+
+msgctxt "OpenWave"
+msgid "Remove"
+msgstr "Poista"
+
+msgctxt "OpenWave"
+msgid "Cancel"
+msgstr "Peruuta"
+
+msgctxt "OpenWave"
+msgid "Close"
+msgstr "Sulje"
+
+msgctxt "OpenWave"
+msgid "Add"
+msgstr "Lisää"
+
+msgctxt "OpenWave"
+msgid "Delete"
+msgstr "Poista"
+
+msgctxt "OpenWave"
+msgid "Refresh"
+msgstr "Päivitä"
+
+msgctxt "OpenWave"
+msgid "Scan folders"
+msgstr "Skannaa kansiot"
+
+msgctxt "OpenWave"
+msgid "Show plugins"
+msgstr "Näytä lisäosat"
+
+msgctxt "OpenWave"
+msgid "Copy effect"
+msgstr "Kopioi tehoste"
+
+msgctxt "OpenWave"
+msgid "Paste effect"
+msgstr "Liitä tehoste"
+
+msgctxt "OpenWave"
+msgid "48 V phantom power"
+msgstr "48 V:n phantomvirta"
+
+msgctxt "OpenWave"
+msgid "Check microphone compatibility first."
+msgstr "Tarkista ensin mikrofonin yhteensopivuus."
+
+msgctxt "OpenWave"
+msgid "Enable 48 V"
+msgstr "Ota 48 V käyttöön"
+
+msgctxt "OpenWave"
+msgid "Low impedance headphones"
+msgstr "Pieni-impedanssiset kuulokkeet"
+
+msgctxt "OpenWave"
+msgid "Mute LED brightness"
+msgstr "Mykistysvalon kirkkaus"
+
+msgctxt "OpenWave"
+msgid "Onboard DSP"
+msgstr "Sisäinen DSP"
+
+msgctxt "OpenWave"
+msgid "Onboard low cut"
+msgstr "Sisäinen ylipäästösuodin"
+
+msgctxt "OpenWave"
+msgid "Expander"
+msgstr "Ekspanderi"
+
+msgctxt "OpenWave"
+msgid "Compressor"
+msgstr "Kompressori"
+
+msgctxt "OpenWave"
+msgid "Voice Tune strength"
+msgstr "Voice Tune -voimakkuus"
+
+msgctxt "OpenWave"
+msgid "Ring brightness"
+msgstr "Renkaan kirkkaus"
+
+msgctxt "OpenWave"
+msgid "Meter brightness"
+msgstr "Mittarin kirkkaus"
+
+msgctxt "OpenWave"
+msgid "Gain color"
+msgstr "Vahvistuksen väri"
+
+msgctxt "OpenWave"
+msgid "Headphone color"
+msgstr "Kuulokkeiden väri"
+
+msgctxt "OpenWave"
+msgid "Mix color"
+msgstr "Miksauksen väri"
+
+msgctxt "OpenWave"
+msgid "Headphones"
+msgstr "Kuulokkeet"
+
+msgctxt "OpenWave"
+msgid "Low cut"
+msgstr "Ylipäästösuodin"
+
+msgctxt "OpenWave"
+msgid "Gain Lock"
+msgstr "Lukitse vahvistus"
+
+msgctxt "OpenWave"
+msgid "Muted"
+msgstr "Mykistetty"
+
+msgctxt "OpenWave"
+msgid "Mute mic"
+msgstr "Mykistä mikrofoni"
+
+msgctxt "OpenWave"
+msgid "Mic muted"
+msgstr "Mikrofoni mykistetty"
+
+msgctxt "OpenWave"
+msgid "Mute"
+msgstr "Mykistä"
+
+msgctxt "OpenWave"
+msgid "Unavailable"
+msgstr "Ei saatavilla"
+
+msgctxt "OpenWave"
+msgid "Name"
+msgstr "Nimi"
+
+msgctxt "OpenWave"
+msgid "Capture device"
+msgstr "Tallennuslaite"
+
+msgctxt "OpenWave"
+msgid "Link Monitor & Stream"
+msgstr "Yhdistä kuuntelu ja lähetys"
+
+msgctxt "OpenWave"
+msgid "Show in Windows"
+msgstr "Näytä Windowsissa"
+
+msgctxt "OpenWave"
+msgid "Edit in Effects"
+msgstr "Muokkaa tehosteita"
+
+msgctxt "OpenWave"
+msgid "Hide channel"
+msgstr "Piilota kanava"
+
+msgctxt "OpenWave"
+msgid "Remove from Windows"
+msgstr "Poista Windowsista"
+
+msgctxt "OpenWave"
+msgid "Remove channel"
+msgstr "Poista kanava"
+
+msgctxt "OpenWave"
+msgid "Add playback channel"
+msgstr "Lisää toistokanava"
+
+msgctxt "OpenWave"
+msgid "Add channel"
+msgstr "Lisää kanava"
+
+msgctxt "OpenWave"
+msgid "Virtual output"
+msgstr "Virtuaalilähtö"
+
+msgctxt "OpenWave"
+msgid "Device name"
+msgstr "Laitteen nimi"
+
+msgctxt "OpenWave"
+msgid "Confirm removal"
+msgstr "Vahvista poisto"
+
+msgctxt "OpenWave"
+msgid "Save"
+msgstr "Tallenna"
+
+msgctxt "OpenWave"
+msgid "Input"
+msgstr "Tulo"
+
+msgctxt "OpenWave"
+msgid "Master"
+msgstr "Päätaso"
+
+msgctxt "OpenWave"
+msgid "Show hidden"
+msgstr "Näytä piilotetut"
+
+msgctxt "OpenWave"
+msgid "Opening audio inputs…"
+msgstr "Avataan äänituloja…"
+
+msgctxt "OpenWave"
+msgid "Add virtual output…"
+msgstr "Lisää virtuaalilähtö…"
+
+msgctxt "OpenWave"
+msgid "Add custom mix"
+msgstr "Lisää oma miksaus"
+
+msgctxt "OpenWave"
+msgid "Add Monitor Mix output"
+msgstr "Lisää kuuntelulähtö"
+
+msgctxt "OpenWave"
+msgid "Add Stream Mix output"
+msgstr "Lisää lähetyslähtö"
+
+msgctxt "OpenWave"
+msgid "Windows default"
+msgstr "Windowsin oletus"
+
+msgctxt "OpenWave"
+msgid "Off"
+msgstr "Pois"
+
+msgctxt "OpenWave"
+msgid "None"
+msgstr "Ei mitään"
+
+msgctxt "OpenWave"
+msgid "In use"
+msgstr "Käytössä"
+
+msgctxt "OpenWave"
+msgid "Open OpenWave"
+msgstr "Avaa OpenWave"
+
+msgctxt "OpenWave"
+msgid "Monitor Mix"
+msgstr "Kuuntelu"
+
+msgctxt "OpenWave"
+msgid "Stream Mix"
+msgstr "Lähetys"
+
+msgctxt "OpenWave"
+msgid "Bypassed"
+msgstr "Ohitettu"
+
+msgctxt "OpenWave"
+msgid "Bypass all"
+msgstr "Ohita kaikki"
+
+msgctxt "OpenWave"
+msgid "Add VST"
+msgstr "Lisää VST"
+
+msgctxt "OpenWave"
+msgid "Append rack"
+msgstr "Lisää ketju"
+
+msgctxt "OpenWave"
+msgid "Export rack"
+msgstr "Vie ketju"
+
+msgctxt "OpenWave"
+msgid "High-pass 80 Hz"
+msgstr "Ylipäästö 80 Hz"
+
+msgctxt "OpenWave"
+msgid "Low"
+msgstr "Matalat"
+
+msgctxt "OpenWave"
+msgid "Mid"
+msgstr "Keskiäänet"
+
+msgctxt "OpenWave"
+msgid "High"
+msgstr "Korkeat"
+
+msgctxt "OpenWave"
+msgid "Noise Gate"
+msgstr "Kohinaportti"
+
+msgctxt "OpenWave"
+msgid "Open"
+msgstr "Auki"
+
+msgctxt "OpenWave"
+msgid "Closed"
+msgstr "Kiinni"
+
+msgctxt "OpenWave"
+msgid "Threshold"
+msgstr "Kynnys"
+
+msgctxt "OpenWave"
+msgid "Attack"
+msgstr "Nousu"
+
+msgctxt "OpenWave"
+msgid "Hold"
+msgstr "Pito"
+
+msgctxt "OpenWave"
+msgid "Release"
+msgstr "Palautus"
+
+msgctxt "OpenWave"
+msgid "Peak"
+msgstr "Huippu"
+
+msgctxt "OpenWave"
+msgid "Ratio"
+msgstr "Suhde"
+
+msgctxt "OpenWave"
+msgid "Makeup"
+msgstr "Kompensointi"
+
+msgctxt "OpenWave"
+msgid "Dereverb (shared)"
+msgstr "Kaiunpoisto (yhteinen)"
+
+msgctxt "OpenWave"
+msgid "Noise floor"
+msgstr "Kohinataso"
+
+msgctxt "OpenWave"
+msgid "Auto-makeup"
+msgstr "Automaattinen kompensointi"
+
+msgctxt "OpenWave"
+msgid "Open editor"
+msgstr "Avaa muokkain"
+
+msgctxt "OpenWave"
+msgid "Move left"
+msgstr "Vasemmalle"
+
+msgctxt "OpenWave"
+msgid "Move right"
+msgstr "Oikealle"
+
+msgctxt "OpenWave"
+msgid "Load preset"
+msgstr "Lataa asetus"
+
+msgctxt "OpenWave"
+msgid "Save preset"
+msgstr "Tallenna asetus"
+
+msgctxt "OpenWave"
+msgid "Active in mixes"
+msgstr "Käytössä miksauksissa"
+
+msgctxt "OpenWave"
+msgid "Available plugins"
+msgstr "Saatavilla olevat lisäosat"
+
+msgctxt "OpenWave"
+msgid "Manage"
+msgstr "Hallitse"
+
+msgctxt "OpenWave"
+msgid "Continue scanning"
+msgstr "Jatka hakua"
+
+msgctxt "OpenWave"
+msgid "Flat"
+msgstr "Tasainen"
+
+msgctxt "OpenWave"
+msgid "Broadcast"
+msgstr "Radio"
+
+msgctxt "OpenWave"
+msgid "Warmth"
+msgstr "Lämpö"
+
+msgctxt "OpenWave"
+msgid "Presence"
+msgstr "Läsnäolo"
+
+msgctxt "OpenWave"
+msgid "3-Band"
+msgstr "3 kaistaa"
+
+msgctxt "OpenWave"
+msgid "3-Band EQ"
+msgstr "3-kaistainen EQ"
+
+msgctxt "OpenWave"
+msgid "VST2 folder"
+msgstr "VST2-kansio"
+
+msgctxt "OpenWave"
+msgid "VST3 folder"
+msgstr "VST3-kansio"
+
+msgctxt "OpenWave"
+msgid "Standard folders only"
+msgstr "Vain vakiokansiot"
+
+msgctxt "OpenWave"
+msgid "Clear"
+msgstr "Tyhjennä"
+
+msgctxt "OpenWave"
+msgid "Choose…"
+msgstr "Valitse…"
+
+msgctxt "OpenWave"
+msgid "Inform on new plugins"
+msgstr "Ilmoita uusista lisäosista"
+
+msgctxt "OpenWave"
+msgid "Available"
+msgstr "Saatavilla"
+
+msgctxt "OpenWave"
+msgid "Broken"
+msgstr "Viallinen"
+
+msgctxt "OpenWave"
+msgid "Instrument"
+msgstr "Instrumentti"
+
+msgctxt "OpenWave"
+msgid "Incompatible"
+msgstr "Yhteensopimaton"
+
+msgctxt "OpenWave"
+msgid "Wave Link 2 settings"
+msgstr "Wave Link 2 -asetukset"
+
+msgctxt "OpenWave"
+msgid "Import"
+msgstr "Tuo"
+
+msgctxt "OpenWave"
+msgid "OpenWave backup"
+msgstr "OpenWave-varmuuskopio"
+
+msgctxt "OpenWave"
+msgid "Save…"
+msgstr "Tallenna…"
+
+msgctxt "OpenWave"
+msgid "Restore…"
+msgstr "Palauta…"
+
+msgctxt "OpenWave"
+msgid "Saved effects"
+msgstr "Tallennetut tehosteet"
+
+msgctxt "OpenWave"
+msgid "Forget all"
+msgstr "Unohda kaikki"
+
+msgctxt "OpenWave"
+msgid "New profile name"
+msgstr "Uuden profiilin nimi"
+
+msgctxt "OpenWave"
+msgid "Restore"
+msgstr "Palauta"
+
+msgctxt "OpenWave"
+msgid "Confirm delete"
+msgstr "Vahvista poisto"

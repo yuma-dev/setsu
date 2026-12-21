@@ -1,0 +1,654 @@
+import { LineEdit } from "std-widgets.slint";
+import { Theme, ThemeMode } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { Ui, Page, WindowActions, MixerState, SettingsState, UpdateCardData } from "../state.slint";
+import { Icon, Panel, Toggle, Seg, Dropdown, Button, ButtonKind, Divider, ListRow } from "../components/basics.slint";
+
+component NavItem inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> on;
+    callback clicked();
+    height: 32px;
+    border-radius: Theme.r-control;
+    background: on ? Theme.surface-2 : ta.has-hover ? Theme.surface-2.with-alpha(0.55) : transparent;
+    animate background { duration: Theme.hover; }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 9px;
+        Icon { y: (parent.height - self.height) / 2; source: root.icon; tint: root.on ? Theme.text : Theme.dim; size: 15px; }
+        Text {
+            text: root.label;
+            color: root.on ? Theme.text : Theme.dim;
+            font-size: Theme.font;
+            font-weight: root.on ? 600 : 500;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component UpdateCard inherits Rectangle {
+    in property <UpdateCardData> card;
+    callback action-clicked();
+    callback notes-clicked();
+
+    private property <color> tone: root.card.look == "ok" ? Theme.ok
+        : root.card.look == "danger" ? Theme.danger
+        : root.card.look == "new" ? Theme.monitor
+        : Theme.dim;
+    private property <image> icon-src: root.card.icon-kind == 1 ? Icons.circle-check
+        : root.card.icon-kind == 2 ? Icons.download
+        : root.card.icon-kind == 3 ? Icons.triangle-alert
+        : root.card.icon-kind == 4 ? Icons.rotate-ccw
+        : Icons.refresh-cw;
+
+    background: Theme.surface;
+    border-radius: Theme.r-card;
+    border-width: 1px;
+    border-color: Theme.line;
+
+    VerticalLayout {
+        padding: 18px;
+        spacing: 0px;
+
+        HorizontalLayout {
+            spacing: 14px;
+            Icon {
+                y: (parent.height - self.height) / 2;
+                source: root.icon-src;
+                tint: root.tone;
+                size: 22px;
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: root.card.title;
+                    color: Theme.text;
+                    font-size: Theme.font-title;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                if root.card.sub != "": Text {
+                    text: root.card.sub;
+                    color: Theme.dim;
+                    font-size: Theme.font-small;
+                    overflow: elide;
+                }
+            }
+            if root.card.action-label != "": Button {
+                y: (parent.height - self.height) / 2;
+                text: root.card.action-label;
+                kind: root.card.action-primary ? ButtonKind.primary : ButtonKind.secondary;
+                enabled: root.card.action-enabled;
+                clicked => { root.action-clicked(); }
+            }
+        }
+
+        if root.card.bar > 0: VerticalLayout {
+            padding-top: 14px;
+            Rectangle {
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.surface-3;
+                Rectangle {
+                    x: 0px;
+                    width: parent.width * clamp(root.card.fraction, 0.0, 1.0);
+                    height: parent.height;
+                    border-radius: 3px;
+                    background: root.card.bar == 2 ? Theme.ok : Theme.monitor;
+                }
+            }
+        }
+
+        if root.card.status != "": HorizontalLayout {
+            padding-top: root.card.bar > 0 ? 8px : 10px;
+            spacing: 6px;
+            alignment: start;
+            if root.card.bar == 2: Icon {
+                y: (parent.height - self.height) / 2;
+                source: Icons.circle-check;
+                tint: Theme.ok;
+                size: 14px;
+            }
+            Text {
+                text: root.card.status;
+                color: root.card.bar == 2 ? Theme.ok
+                    : root.card.look == "danger" ? Theme.danger
+                    : Theme.dim;
+                font-size: Theme.font-small;
+                font-weight: 500;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+        }
+
+        if root.card.bullets.length > 0: VerticalLayout {
+            padding-top: 14px;
+            spacing: 4px;
+            for line in root.card.bullets: HorizontalLayout {
+                spacing: 6px;
+                Icon {
+                    y: (parent.height - self.height) / 2;
+                    source: Icons.dot;
+                    tint: Theme.dim;
+                    size: 14px;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: line;
+                    color: Theme.dim;
+                    font-size: Theme.font-small;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        if root.card.has-notes-link: HorizontalLayout {
+            padding-top: 10px;
+            alignment: start;
+            Rectangle {
+                width: notes-row.preferred-width + 4px;
+                height: 24px;
+                notes-row := HorizontalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: "All changes";
+                        color: notes-ta.has-hover ? Theme.text : Theme.monitor;
+                        font-size: Theme.font-small;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                    Icon {
+                        y: (parent.height - self.height) / 2;
+                        source: Icons.external-link;
+                        tint: notes-ta.has-hover ? Theme.text : Theme.monitor;
+                        size: 13px;
+                    }
+                }
+                notes-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.notes-clicked(); }
+                }
+            }
+        }
+    }
+}
+
+export component SettingsPage inherits Rectangle {
+    HorizontalLayout {
+        padding: 12px;
+        spacing: 16px;
+
+        VerticalLayout {
+            width: 192px;
+            spacing: 2px;
+            NavItem { icon: Icons.sliders-horizontal; label: @tr("OpenWave" => "General"); on: Ui.settings-page == 0; clicked => { Ui.settings-page = 0; } }
+            NavItem { icon: Icons.palette; label: @tr("OpenWave" => "Appearance"); on: Ui.settings-page == 1; clicked => { Ui.settings-page = 1; } }
+            NavItem { icon: Icons.audio-lines; label: @tr("OpenWave" => "Audio"); on: Ui.settings-page == 2; clicked => { Ui.settings-page = 2; } }
+            NavItem { icon: Icons.puzzle; label: @tr("OpenWave" => "Plugins"); on: Ui.settings-page == 8; clicked => { Ui.settings-page = 8; } }
+            NavItem { icon: Icons.cpu; label: @tr("OpenWave" => "Hardware & Firmware"); on: Ui.settings-page == 3; clicked => { Ui.settings-page = 3; } }
+            NavItem { icon: Icons.layers; label: @tr("OpenWave" => "Virtual Devices"); on: Ui.settings-page == 7; clicked => { Ui.settings-page = 7; } }
+            if SettingsState.stream-deck-available: NavItem { icon: Icons.layout-grid; label: "Stream Deck"; on: Ui.settings-page == 4; clicked => { Ui.settings-page = 4; } }
+            NavItem { icon: Icons.archive; label: @tr("OpenWave" => "Backups"); on: Ui.settings-page == 5; clicked => { SettingsState.refresh-profiles(); Ui.settings-page = 5; } }
+            NavItem { icon: Icons.info; label: @tr("OpenWave" => "About"); on: Ui.settings-page == 6; clicked => { Ui.settings-page = 6; } }
+            Rectangle { vertical-stretch: 1; }
+        }
+
+        Flickable {
+            horizontal-stretch: 1;
+            content-height: max(self.height, pane.preferred-height);
+            pane := VerticalLayout {
+                alignment: start;
+                spacing: 12px;
+                padding-right: 4px;
+
+                if Ui.settings-page == 0: VerticalLayout {
+                    spacing: 10px;
+                    Text { text: @tr("OpenWave" => "General"); color: Theme.text; font-size: Theme.font-title; font-weight: 600; }
+                    Panel {
+                        VerticalLayout {
+                            ListRow {
+                                title: "At sign-in";
+                                sub: SettingsState.startup-mode == 2 ? "Applies routing at sign-in and exits" : "";
+                                Seg {
+                                    selected: SettingsState.startup-mode;
+                                    items: [{ text: @tr("OpenWave" => "Off") }, { text: "Tray" }, { text: "Mix only" }];
+                                    picked(i) => { SettingsState.set-startup-mode(i); }
+                                }
+                            }
+                            Divider { }
+                            ListRow { title: "Hide to tray on close"; Toggle { on: SettingsState.hide-on-close; toggled(v) => { SettingsState.toggle-hide-on-close(v); } } }
+                            Divider { }
+                            ListRow {
+                                title: "Keep mix active on quit";
+                                Toggle {
+                                    on: SettingsState.keep-mix-on-quit;
+                                    toggled(v) => { SettingsState.toggle-keep-mix-on-quit(v); }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if Ui.settings-page == 1: VerticalLayout {
+                    spacing: 10px;
+                    Text { text: @tr("OpenWave" => "Appearance"); color: Theme.text; font-size: Theme.font-title; font-weight: 600; }
+                    Panel {
+                        VerticalLayout {
+                            ListRow {
+                                title: @tr("OpenWave" => "Mixer");
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Seg {
+                                        selected: MixerState.matrix ? 1 : 0;
+                                        items: [{ text: @tr("OpenWave" => "Channels") }, { text: @tr("OpenWave" => "Matrix") }];
+                                        picked(i) => { MixerState.matrix = i == 1; Ui.page = Page.mixer; }
+                                    }
+                                    Button {
+                                        text: @tr("OpenWave" => "Compact");
+                                        clicked => { Ui.page = Page.mixer; WindowActions.toggle-compact(); }
+                                    }
+                                }
+                            }
+                            Divider { }
+                            ListRow {
+                                title: @tr("OpenWave" => "Language");
+                                Dropdown {
+                                    width: 184px;
+                                    options: ["English", "Deutsch", "Polski", "Français", "Español", "Italiano", "Português", "Nederlands", "Svenska", "Dansk", "Suomi", "Čeština", "Türkçe", "日本語", "한국어", "简体中文"];
+                                    current: SettingsState.language;
+                                    selected(i) => { SettingsState.language = i; SettingsState.appearance-changed(); }
+                                }
+                            }
+                            Divider { }
+                            ListRow {
+                                title: @tr("OpenWave" => "Theme");
+                                Seg {
+                                    selected: Theme.mode == ThemeMode.light ? 1 : 0;
+                                    items: [{ text: @tr("OpenWave" => "Dark"), icon: Icons.moon }, { text: @tr("OpenWave" => "Light"), icon: Icons.sun }];
+                                    picked(i) => {
+                                        Theme.mode = i == 1 ? ThemeMode.light : ThemeMode.dark;
+                                        SettingsState.appearance-changed();
+                                    }
+                                }
+                            }
+                            Divider { }
+                            ListRow {
+                                title: @tr("OpenWave" => "Reduce motion");
+                                Toggle {
+                                    on: Theme.reduce-motion;
+                                    toggled(v) => { Theme.reduce-motion = v; SettingsState.appearance-changed(); }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if Ui.settings-page == 2: VerticalLayout {
+                    spacing: 10px;
+                    Text { text: @tr("OpenWave" => "Audio"); color: Theme.text; font-size: Theme.font-title; font-weight: 600; }
+                    Panel {
+                        VerticalLayout {
+                            ListRow {
+                                title: "Capture buffer";
+                                Seg {
+                                    selected: SettingsState.capture-buf-idx;
+                                    items: [{ text: "10 ms" }, { text: "20 ms" }, { text: "30 ms" }, { text: "60 ms" }, { text: "100 ms" }, { text: "180 ms" }];
+                                    picked(i) => { SettingsState.set-capture-buf(i); }
+                                }
+                            }
+                            Divider { }
+                            ListRow {
+                                title: "Playback buffer";
+                                Seg {
+                                    selected: SettingsState.playback-buf-idx;
+                                    items: [{ text: "10 ms" }, { text: "20 ms" }, { text: "30 ms" }, { text: "60 ms" }, { text: "100 ms" }, { text: "180 ms" }];
+                                    picked(i) => { SettingsState.set-playback-buf(i); }
+                                }
+                            }
+                            Divider { }
+                            ListRow {
+                                title: "Exclusive monitor output";
+                                Toggle {
+                                    on: SettingsState.exclusive-monitor;
+                                    toggled(v) => { SettingsState.toggle-exclusive-monitor(v); }
+                                }
+                            }
+                            Divider { }
+                            ListRow {
+                                title: "Ultra-low latency";
+                                sub: SettingsState.latency-summary;
+                                Toggle {
+                                    on: SettingsState.ultra-low-latency;
+                                    toggled(v) => { SettingsState.toggle-ultra-low-latency(v); }
+                                }
+                            }
+                            Divider { }
+                            ListRow {
+                                title: "Fallback to Windows default";
+                                Toggle {
+                                    on: MixerState.monitor-fallback;
+                                    toggled(v) => { MixerState.monitor-fallback-toggled(v); }
+                                }
+                            }
+                            Divider { }
+                            ListRow {
+                                title: "Auto-scale plugin windows";
+                                Toggle { on: SettingsState.vst-auto-scale; toggled(v) => { SettingsState.toggle-vst-auto-scale(v); } }
+                            }
+                            Divider { }
+                            ListRow {
+                                title: "VST plugin sandbox";
+                                Toggle {
+                                    on: SettingsState.vst-sandbox;
+                                    toggled(v) => { SettingsState.toggle-vst-sandbox(v); }
+                                }
+                            }
+                            if MixerState.device-connected: Divider { }
+                            if MixerState.device-connected: ListRow {
+                                title: "Virtual outputs";
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Text { text: "Stream"; color: Theme.dim; font-size: Theme.font-small; vertical-alignment: center; }
+                                    Toggle { y: 4px; on: MixerState.virtual-stream; toggled(_) => { MixerState.virtual-output-toggled(0); } }
+                                    Text { text: "Monitor"; color: Theme.dim; font-size: Theme.font-small; vertical-alignment: center; }
+                                    Toggle { y: 4px; on: MixerState.virtual-monitor; toggled(_) => { MixerState.virtual-output-toggled(1); } }
+                                    Text { text: "MicFX"; color: Theme.dim; font-size: Theme.font-small; vertical-alignment: center; }
+                                    Toggle { y: 4px; on: MixerState.virtual-micfx; toggled(_) => { MixerState.virtual-output-toggled(2); } }
+                                }
+                            }
+                            Divider { }
+                            ListRow { title: "Audio devices"; Button { text: @tr("OpenWave" => "Refresh"); icon: Icons.refresh-cw; clicked => { SettingsState.refresh-devices(); } } }
+                        }
+                    }
+                }
+
+                if Ui.settings-page == 3: VerticalLayout {
+                    spacing: 10px;
+                    Text { text: @tr("OpenWave" => "Hardware & Firmware"); color: Theme.text; font-size: Theme.font-title; font-weight: 600; }
+                    if SettingsState.elgato-install-available || SettingsState.elgato-install-status != "": Panel {
+                        ListRow {
+                            title: "Elgato Wave Link 2.0.6";
+                            sub: SettingsState.elgato-install-status;
+                            if SettingsState.elgato-install-available: Button {
+                                text: "Install Elgato driver";
+                                kind: ButtonKind.primary;
+                                enabled: !SettingsState.elgato-install-busy && !SettingsState.virtual-busy;
+                                clicked => { SettingsState.install-elgato-driver(); }
+                            }
+                        }
+                    }
+                    Panel {
+                        VerticalLayout {
+                            ListRow { title: SettingsState.device-name; Text { text: SettingsState.firmware-version; color: Theme.dim; font-size: Theme.font-small; } }
+                            if SettingsState.device-options.length > 1: Divider { }
+                            if SettingsState.device-options.length > 1: ListRow {
+                                title: "Active Wave device";
+                                Dropdown {
+                                    options: SettingsState.device-options;
+                                    current: SettingsState.device-index;
+                                    icon: Icons.usb;
+                                    selected(i) => {
+                                        SettingsState.device-index = i;
+                                        SettingsState.select-device(i);
+                                    }
+                                }
+                            }
+                            Divider { }
+                            ListRow {
+                                title: "Sample rate";
+                                Seg {
+                                    selected: SettingsState.sample-rate-idx;
+                                    enabled: MixerState.device-connected;
+                                    items: [{ text: "48 kHz" }, { text: "96 kHz" }];
+                                    picked(i) => { SettingsState.set-sample-rate(i); }
+                                }
+                            }
+                            Divider { }
+                            ListRow {
+                                title: "Firmware";
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    Button { text: "Select file…"; enabled: SettingsState.can-pick-firmware; clicked => { SettingsState.update-firmware(true); } }
+                                    Button {
+                                    text: SettingsState.firmware-button-label;
+                                    kind: SettingsState.firmware-update-available ? ButtonKind.primary : ButtonKind.secondary;
+                                    enabled: SettingsState.firmware-update-available;
+                                    clicked => { SettingsState.update-firmware(false); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if SettingsState.stream-deck-available && Ui.settings-page == 4: VerticalLayout {
+                    spacing: 10px;
+                    Text { text: "Stream Deck"; color: Theme.text; font-size: Theme.font-title; font-weight: 600; }
+                    Panel {
+                        VerticalLayout {
+                            ListRow { title: "Stream Deck bridge"; Toggle { on: SettingsState.stream-deck-enabled; toggled(v) => { SettingsState.toggle-stream-deck(v); } } }
+                            Divider { }
+                            ListRow { title: "OpenWave plugin"; Button { text: "Install"; kind: ButtonKind.primary; clicked => { SettingsState.install-plugin(); } } }
+                            Divider { }
+                            ListRow { title: "Mixer profile"; Button { text: "Send to Stream Deck"; clicked => { SettingsState.send-deck-profile(); } } }
+                        }
+                    }
+                }
+
+                if Ui.settings-page == 8: VerticalLayout {
+                    spacing: 10px;
+                    Text { text: @tr("OpenWave" => "Plugins"); color: Theme.text; font-size: Theme.font-title; font-weight: 600; }
+                    Panel {
+                        VerticalLayout {
+                            for folder[i] in [SettingsState.vst2-folder, SettingsState.vst3-folder]: ListRow {
+                                title: i == 0 ? @tr("OpenWave" => "VST2 folder") : @tr("OpenWave" => "VST3 folder");
+                                sub: folder == "" ? @tr("OpenWave" => "Standard folders only") : folder;
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    if folder != "": Button { text: @tr("OpenWave" => "Clear"); enabled: !SettingsState.scanning; clicked => { SettingsState.plugin-folder(i, true); } }
+                                    Button { text: @tr("OpenWave" => "Choose…"); enabled: !SettingsState.scanning; clicked => { SettingsState.plugin-folder(i, false); } }
+                                }
+                            }
+                            Divider { }
+                            ListRow {
+                                title: @tr("OpenWave" => "Inform on new plugins");
+                                Toggle { on: SettingsState.notify-plugins; toggled(v) => { SettingsState.notify-plugins-changed(v); } }
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Button { text: @tr("OpenWave" => "Scan folders"); kind: ButtonKind.primary; enabled: !SettingsState.scanning; clicked => { SettingsState.scan-plugins(false); } }
+                        if SettingsState.can-resume: Button { text: @tr("OpenWave" => "Continue scanning"); clicked => { SettingsState.scan-plugins(true); } }
+                        Text { horizontal-stretch: 1; text: SettingsState.scan-status; color: Theme.dim; font-size: Theme.font-small; vertical-alignment: center; overflow: elide; }
+                    }
+                    if SettingsState.plugins.length > 0: Panel {
+                        VerticalLayout {
+                            for plugin[i] in SettingsState.plugins: VerticalLayout {
+                                if i > 0: Divider { }
+                                ListRow {
+                                    title: plugin.name;
+                                    sub: plugin.detail;
+                                    Text {
+                                        text: plugin.status == "Available" ? @tr("OpenWave" => "Available")
+                                            : plugin.status == "Instrument" ? @tr("OpenWave" => "Instrument")
+                                            : plugin.status == "Broken" ? @tr("OpenWave" => "Broken")
+                                            : plugin.status == "Incompatible" ? @tr("OpenWave" => "Incompatible")
+                                            : plugin.status;
+                                        color: plugin.status == "Available" ? Theme.ok : Theme.warn;
+                                        font-size: Theme.font-small;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if Ui.settings-page == 5: VerticalLayout {
+                    spacing: 10px;
+                    Text { text: @tr("OpenWave" => "Backups"); color: Theme.text; font-size: Theme.font-title; font-weight: 600; }
+                    Panel {
+                        VerticalLayout {
+                            ListRow {
+                                title: @tr("OpenWave" => "Wave Link 2 settings");
+                                Button { text: @tr("OpenWave" => "Import"); icon: Icons.download; kind: ButtonKind.primary; clicked => { SettingsState.import-wave-link(); } }
+                            }
+                            Divider { }
+                            ListRow {
+                                title: @tr("OpenWave" => "OpenWave backup");
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Button { text: @tr("OpenWave" => "Save…"); icon: Icons.save; clicked => { SettingsState.save-backup(); } }
+                                    Button { text: @tr("OpenWave" => "Restore…"); icon: Icons.upload; clicked => { SettingsState.restore-backup(); } }
+                                }
+                            }
+                            Divider { }
+                            ListRow {
+                                title: @tr("OpenWave" => "Automatic backups");
+                                Toggle { on: SettingsState.daily-backups; toggled(v) => { SettingsState.daily-backup-changed(v); } }
+                            }
+                            Divider { }
+                            ListRow { title: @tr("OpenWave" => "Saved effects"); Button { text: @tr("OpenWave" => "Forget all"); icon: Icons.trash-2; kind: ButtonKind.danger; clicked => { SettingsState.forget-effects(); } } }
+                        }
+                    }
+                    Text { text: @tr("OpenWave" => "Profiles"); color: Theme.text; font-size: Theme.font-xl; font-weight: 600; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        profile-name := LineEdit { horizontal-stretch: 1; placeholder-text: @tr("OpenWave" => "New profile name"); }
+                        Button { text: @tr("OpenWave" => "Save profile"); enabled: profile-name.text != ""; clicked => { SettingsState.manage-profile(profile-name.text, true, false); } }
+                    }
+                    if SettingsState.profiles.length > 0: Panel {
+                        VerticalLayout {
+                            for name[i] in SettingsState.profiles: VerticalLayout {
+                                private property <bool> confirming: false;
+                                if i > 0: Divider { }
+                                ListRow {
+                                    title: name;
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Button { text: confirming ? @tr("OpenWave" => "Cancel") : @tr("OpenWave" => "Restore"); clicked => {
+                                            if confirming { confirming = false; } else { SettingsState.manage-profile(name, false, false); }
+                                        } }
+                                        Button { text: confirming ? @tr("OpenWave" => "Confirm delete") : @tr("OpenWave" => "Delete"); kind: ButtonKind.danger; clicked => {
+                                            if confirming { confirming = false; SettingsState.manage-profile(name, false, true); } else { confirming = true; }
+                                        } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if Ui.settings-page == 7: VerticalLayout {
+                    spacing: 10px;
+                    Text { text: @tr("OpenWave" => "Virtual Devices"); color: Theme.text; font-size: Theme.font-title; font-weight: 600; }
+                    Panel {
+                        VerticalLayout {
+                            ListRow {
+                                title: "Virtual audio service";
+                                Button {
+                                    text: SettingsState.virtual-service-installed ? "Uninstall service" : "Install service…";
+                                    enabled: !SettingsState.virtual-service-busy && !SettingsState.virtual-busy && !SettingsState.elgato-install-busy;
+                                    clicked => { SettingsState.change-virtual-service(!SettingsState.virtual-service-installed); }
+                                }
+                            }
+                            if SettingsState.virtual-service-status != "": Text {
+                                text: SettingsState.virtual-service-status;
+                                color: Theme.dim;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                    if SettingsState.virtual-setup: VerticalLayout {
+                        spacing: 8px;
+                        if SettingsState.elgato-install-available: Button {
+                            text: "Install Elgato driver";
+                            kind: ButtonKind.primary;
+                            enabled: !SettingsState.elgato-install-busy && !SettingsState.virtual-busy;
+                            clicked => { SettingsState.install-elgato-driver(); }
+                        }
+                        if SettingsState.elgato-install-status != "": Text {
+                            text: SettingsState.elgato-install-status;
+                            wrap: word-wrap;
+                            color: Theme.dim;
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Button { text: "Streamer"; enabled: !SettingsState.virtual-busy && !SettingsState.elgato-install-busy; clicked => { SettingsState.virtual-preset(0); } }
+                            Button { text: "Minimal"; enabled: !SettingsState.virtual-busy && !SettingsState.elgato-install-busy; clicked => { SettingsState.virtual-preset(1); } }
+                            Button { text: "Custom"; enabled: !SettingsState.virtual-busy && !SettingsState.elgato-install-busy; clicked => { SettingsState.virtual-preset(2); } }
+                        }
+                    }
+                    if SettingsState.virtual-status != "": Text {
+                        text: SettingsState.virtual-status;
+                        color: Theme.dim;
+                        wrap: word-wrap;
+                    }
+                    for device in SettingsState.virtual-devices: HorizontalLayout {
+                        spacing: 6px;
+                        Text { text: device.output ? "Output" : "Channel"; color: Theme.dim; width: 58px; vertical-alignment: center; }
+                        device-rename := LineEdit { text: device.name; horizontal-stretch: 1; accepted => { SettingsState.virtual-edit(device.id, 0, self.text); } }
+                        Button { text: @tr("OpenWave" => "Rename"); enabled: !SettingsState.virtual-busy && device-rename.text != device.name; clicked => { SettingsState.virtual-edit(device.id, 0, device-rename.text); } }
+                        Button { text: "Up"; enabled: !SettingsState.virtual-busy; clicked => { SettingsState.virtual-edit(device.id, 1, ""); } }
+                        Button { text: "Down"; enabled: !SettingsState.virtual-busy; clicked => { SettingsState.virtual-edit(device.id, 2, ""); } }
+                        Button { text: @tr("OpenWave" => "Delete"); enabled: !SettingsState.virtual-busy; clicked => { SettingsState.virtual-edit(device.id, 3, ""); } }
+                    }
+                    if SettingsState.virtual-outputs.length > 0: VerticalLayout {
+                        spacing: 6px;
+                        ListRow {
+                            title: "Output mix";
+                            Dropdown {
+                                options: SettingsState.virtual-outputs;
+                                current: SettingsState.virtual-output-index;
+                                selected(i) => { SettingsState.virtual-select-output(i); }
+                            }
+                        }
+                        for route in SettingsState.virtual-routes: HorizontalLayout {
+                            spacing: 6px;
+                            Text { text: route.name; color: Theme.text; horizontal-stretch: 1; vertical-alignment: center; }
+                            route-gain := LineEdit { text: "" + route.gain; width: 62px; accepted => { SettingsState.virtual-set-route(route.id, self.text); } }
+                            Text { text: "%"; color: Theme.dim; vertical-alignment: center; }
+                            Button { text: "Apply"; enabled: !SettingsState.virtual-busy; clicked => { SettingsState.virtual-set-route(route.id, route-gain.text); } }
+                        }
+                    }
+                    Panel {
+                        ListRow {
+                            title: "Restore Windows playback on quit";
+                            Toggle { on: SettingsState.virtual-restore-default; toggled(on) => { SettingsState.virtual-set-restore(on); } }
+                        }
+                    }
+                }
+
+                if Ui.settings-page == 6: VerticalLayout {
+                    spacing: 12px;
+                    Text { text: @tr("OpenWave" => "About"); color: Theme.text; font-size: Theme.font-title; font-weight: 600; }
+                    UpdateCard {
+                        card: SettingsState.update-card;
+                        action-clicked => { SettingsState.update-action(); }
+                        notes-clicked => { SettingsState.open-release-notes(); }
+                    }
+                    Panel {
+                        VerticalLayout {
+                            ListRow {
+                                title: "OpenWave";
+                                sub: SettingsState.app-version;
+                                Button {
+                                    text: "GitHub";
+                                    icon: Icons.external-link;
+                                    clicked => { SettingsState.open-github(); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

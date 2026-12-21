@@ -1,0 +1,588 @@
+msgid ""
+msgstr ""
+"Language: tr\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgctxt "OpenWave"
+msgid "Mixer"
+msgstr "Mikser"
+
+msgctxt "OpenWave"
+msgid "Microphone"
+msgstr "Mikrofon"
+
+msgctxt "OpenWave"
+msgid "Effects"
+msgstr "Efektler"
+
+msgctxt "OpenWave"
+msgid "Apps"
+msgstr "Uygulamalar"
+
+msgctxt "OpenWave"
+msgid "Settings"
+msgstr "Ayarlar"
+
+msgctxt "OpenWave"
+msgid "General"
+msgstr "Genel"
+
+msgctxt "OpenWave"
+msgid "Appearance"
+msgstr "Görünüm"
+
+msgctxt "OpenWave"
+msgid "Audio"
+msgstr "Ses"
+
+msgctxt "OpenWave"
+msgid "Plugins"
+msgstr "Eklentiler"
+
+msgctxt "OpenWave"
+msgid "Hardware & Firmware"
+msgstr "Donanım ve yazılım"
+
+msgctxt "OpenWave"
+msgid "Virtual Devices"
+msgstr "Sanal cihazlar"
+
+msgctxt "OpenWave"
+msgid "Backups"
+msgstr "Yedekler"
+
+msgctxt "OpenWave"
+msgid "About"
+msgstr "Hakkında"
+
+msgctxt "OpenWave"
+msgid "Language"
+msgstr "Dil"
+
+msgctxt "OpenWave"
+msgid "Theme"
+msgstr "Tema"
+
+msgctxt "OpenWave"
+msgid "Dark"
+msgstr "Koyu"
+
+msgctxt "OpenWave"
+msgid "Light"
+msgstr "Açık"
+
+msgctxt "OpenWave"
+msgid "Reduce motion"
+msgstr "Hareketi azalt"
+
+msgctxt "OpenWave"
+msgid "Channels"
+msgstr "Kanallar"
+
+msgctxt "OpenWave"
+msgid "Matrix"
+msgstr "Matris"
+
+msgctxt "OpenWave"
+msgid "Add mix"
+msgstr "Miks ekle"
+
+msgctxt "OpenWave"
+msgid "Compact"
+msgstr "Kompakt"
+
+msgctxt "OpenWave"
+msgid "Full mixer"
+msgstr "Tam mikser"
+
+msgctxt "OpenWave"
+msgid "Profiles"
+msgstr "Profiller"
+
+msgctxt "OpenWave"
+msgid "Automatic backups"
+msgstr "Otomatik yedekler"
+
+msgctxt "OpenWave"
+msgid "Save profile"
+msgstr "Profili kaydet"
+
+msgctxt "OpenWave"
+msgid "Rename"
+msgstr "Yeniden adlandır"
+
+msgctxt "OpenWave"
+msgid "Remove"
+msgstr "Kaldır"
+
+msgctxt "OpenWave"
+msgid "Cancel"
+msgstr "İptal"
+
+msgctxt "OpenWave"
+msgid "Close"
+msgstr "Kapat"
+
+msgctxt "OpenWave"
+msgid "Add"
+msgstr "Ekle"
+
+msgctxt "OpenWave"
+msgid "Delete"
+msgstr "Sil"
+
+msgctxt "OpenWave"
+msgid "Refresh"
+msgstr "Yenile"
+
+msgctxt "OpenWave"
+msgid "Scan folders"
+msgstr "Klasörleri tara"
+
+msgctxt "OpenWave"
+msgid "Show plugins"
+msgstr "Eklentileri göster"
+
+msgctxt "OpenWave"
+msgid "Copy effect"
+msgstr "Efekti kopyala"
+
+msgctxt "OpenWave"
+msgid "Paste effect"
+msgstr "Efekti yapıştır"
+
+msgctxt "OpenWave"
+msgid "48 V phantom power"
+msgstr "48 V fantom güç"
+
+msgctxt "OpenWave"
+msgid "Check microphone compatibility first."
+msgstr "Önce mikrofon uyumluluğunu kontrol edin."
+
+msgctxt "OpenWave"
+msgid "Enable 48 V"
+msgstr "48 V etkinleştir"
+
+msgctxt "OpenWave"
+msgid "Low impedance headphones"
+msgstr "Düşük empedanslı kulaklık"
+
+msgctxt "OpenWave"
+msgid "Mute LED brightness"
+msgstr "Sessiz LED parlaklığı"
+
+msgctxt "OpenWave"
+msgid "Onboard DSP"
+msgstr "Dahili DSP"
+
+msgctxt "OpenWave"
+msgid "Onboard low cut"
+msgstr "Dahili alçak kesim filtresi"
+
+msgctxt "OpenWave"
+msgid "Expander"
+msgstr "Genişletici"
+
+msgctxt "OpenWave"
+msgid "Compressor"
+msgstr "Kompresör"
+
+msgctxt "OpenWave"
+msgid "Voice Tune strength"
+msgstr "Voice Tune gücü"
+
+msgctxt "OpenWave"
+msgid "Ring brightness"
+msgstr "Halka parlaklığı"
+
+msgctxt "OpenWave"
+msgid "Meter brightness"
+msgstr "Gösterge parlaklığı"
+
+msgctxt "OpenWave"
+msgid "Gain color"
+msgstr "Kazanç rengi"
+
+msgctxt "OpenWave"
+msgid "Headphone color"
+msgstr "Kulaklık rengi"
+
+msgctxt "OpenWave"
+msgid "Mix color"
+msgstr "Miks rengi"
+
+msgctxt "OpenWave"
+msgid "Headphones"
+msgstr "Kulaklık"
+
+msgctxt "OpenWave"
+msgid "Low cut"
+msgstr "Alçak kesim"
+
+msgctxt "OpenWave"
+msgid "Gain Lock"
+msgstr "Kazanç kilidi"
+
+msgctxt "OpenWave"
+msgid "Muted"
+msgstr "Sessiz"
+
+msgctxt "OpenWave"
+msgid "Mute mic"
+msgstr "Mikrofonu sessize al"
+
+msgctxt "OpenWave"
+msgid "Mic muted"
+msgstr "Mikrofon sessizde"
+
+msgctxt "OpenWave"
+msgid "Mute"
+msgstr "Sessize al"
+
+msgctxt "OpenWave"
+msgid "Unavailable"
+msgstr "Kullanılamıyor"
+
+msgctxt "OpenWave"
+msgid "Name"
+msgstr "Ad"
+
+msgctxt "OpenWave"
+msgid "Capture device"
+msgstr "Kayıt aygıtı"
+
+msgctxt "OpenWave"
+msgid "Link Monitor & Stream"
+msgstr "Dinleme ve yayını bağla"
+
+msgctxt "OpenWave"
+msgid "Show in Windows"
+msgstr "Windows’ta göster"
+
+msgctxt "OpenWave"
+msgid "Edit in Effects"
+msgstr "Efektlerde düzenle"
+
+msgctxt "OpenWave"
+msgid "Hide channel"
+msgstr "Kanalı gizle"
+
+msgctxt "OpenWave"
+msgid "Remove from Windows"
+msgstr "Windows’tan kaldır"
+
+msgctxt "OpenWave"
+msgid "Remove channel"
+msgstr "Kanalı kaldır"
+
+msgctxt "OpenWave"
+msgid "Add playback channel"
+msgstr "Oynatma kanalı ekle"
+
+msgctxt "OpenWave"
+msgid "Add channel"
+msgstr "Kanal ekle"
+
+msgctxt "OpenWave"
+msgid "Virtual output"
+msgstr "Sanal çıkış"
+
+msgctxt "OpenWave"
+msgid "Device name"
+msgstr "Aygıt adı"
+
+msgctxt "OpenWave"
+msgid "Confirm removal"
+msgstr "Kaldırmayı onayla"
+
+msgctxt "OpenWave"
+msgid "Save"
+msgstr "Kaydet"
+
+msgctxt "OpenWave"
+msgid "Input"
+msgstr "Giriş"
+
+msgctxt "OpenWave"
+msgid "Master"
+msgstr "Ana ses"
+
+msgctxt "OpenWave"
+msgid "Show hidden"
+msgstr "Gizlenenleri göster"
+
+msgctxt "OpenWave"
+msgid "Opening audio inputs…"
+msgstr "Ses girişleri açılıyor…"
+
+msgctxt "OpenWave"
+msgid "Add virtual output…"
+msgstr "Sanal çıkış ekle…"
+
+msgctxt "OpenWave"
+msgid "Add custom mix"
+msgstr "Özel miks ekle"
+
+msgctxt "OpenWave"
+msgid "Add Monitor Mix output"
+msgstr "Dinleme çıkışı ekle"
+
+msgctxt "OpenWave"
+msgid "Add Stream Mix output"
+msgstr "Yayın çıkışı ekle"
+
+msgctxt "OpenWave"
+msgid "Windows default"
+msgstr "Windows varsayılanı"
+
+msgctxt "OpenWave"
+msgid "Off"
+msgstr "Kapalı"
+
+msgctxt "OpenWave"
+msgid "None"
+msgstr "Yok"
+
+msgctxt "OpenWave"
+msgid "In use"
+msgstr "Kullanımda"
+
+msgctxt "OpenWave"
+msgid "Open OpenWave"
+msgstr "OpenWave’i aç"
+
+msgctxt "OpenWave"
+msgid "Monitor Mix"
+msgstr "Dinleme"
+
+msgctxt "OpenWave"
+msgid "Stream Mix"
+msgstr "Yayın"
+
+msgctxt "OpenWave"
+msgid "Bypassed"
+msgstr "Atlandı"
+
+msgctxt "OpenWave"
+msgid "Bypass all"
+msgstr "Tümünü atla"
+
+msgctxt "OpenWave"
+msgid "Add VST"
+msgstr "VST ekle"
+
+msgctxt "OpenWave"
+msgid "Append rack"
+msgstr "Zincir ekle"
+
+msgctxt "OpenWave"
+msgid "Export rack"
+msgstr "Zinciri dışa aktar"
+
+msgctxt "OpenWave"
+msgid "High-pass 80 Hz"
+msgstr "Yüksek geçiren 80 Hz"
+
+msgctxt "OpenWave"
+msgid "Low"
+msgstr "Bas"
+
+msgctxt "OpenWave"
+msgid "Mid"
+msgstr "Orta"
+
+msgctxt "OpenWave"
+msgid "High"
+msgstr "Tiz"
+
+msgctxt "OpenWave"
+msgid "Noise Gate"
+msgstr "Gürültü kapısı"
+
+msgctxt "OpenWave"
+msgid "Open"
+msgstr "Açık"
+
+msgctxt "OpenWave"
+msgid "Closed"
+msgstr "Kapalı"
+
+msgctxt "OpenWave"
+msgid "Threshold"
+msgstr "Eşik"
+
+msgctxt "OpenWave"
+msgid "Attack"
+msgstr "Atak"
+
+msgctxt "OpenWave"
+msgid "Hold"
+msgstr "Tutma"
+
+msgctxt "OpenWave"
+msgid "Release"
+msgstr "Bırakma"
+
+msgctxt "OpenWave"
+msgid "Peak"
+msgstr "Tepe"
+
+msgctxt "OpenWave"
+msgid "Ratio"
+msgstr "Oran"
+
+msgctxt "OpenWave"
+msgid "Makeup"
+msgstr "Telafi"
+
+msgctxt "OpenWave"
+msgid "Dereverb (shared)"
+msgstr "Yankı giderme (ortak)"
+
+msgctxt "OpenWave"
+msgid "Noise floor"
+msgstr "Gürültü tabanı"
+
+msgctxt "OpenWave"
+msgid "Auto-makeup"
+msgstr "Otomatik telafi"
+
+msgctxt "OpenWave"
+msgid "Open editor"
+msgstr "Düzenleyiciyi aç"
+
+msgctxt "OpenWave"
+msgid "Move left"
+msgstr "Sola taşı"
+
+msgctxt "OpenWave"
+msgid "Move right"
+msgstr "Sağa taşı"
+
+msgctxt "OpenWave"
+msgid "Load preset"
+msgstr "Ön ayar yükle"
+
+msgctxt "OpenWave"
+msgid "Save preset"
+msgstr "Ön ayarı kaydet"
+
+msgctxt "OpenWave"
+msgid "Active in mixes"
+msgstr "Etkin miksler"
+
+msgctxt "OpenWave"
+msgid "Available plugins"
+msgstr "Kullanılabilir eklentiler"
+
+msgctxt "OpenWave"
+msgid "Manage"
+msgstr "Yönet"
+
+msgctxt "OpenWave"
+msgid "Continue scanning"
+msgstr "Taramayı sürdür"
+
+msgctxt "OpenWave"
+msgid "Flat"
+msgstr "Düz"
+
+msgctxt "OpenWave"
+msgid "Broadcast"
+msgstr "Yayın"
+
+msgctxt "OpenWave"
+msgid "Warmth"
+msgstr "Sıcaklık"
+
+msgctxt "OpenWave"
+msgid "Presence"
+msgstr "Belirginlik"
+
+msgctxt "OpenWave"
+msgid "3-Band"
+msgstr "3 bant"
+
+msgctxt "OpenWave"
+msgid "3-Band EQ"
+msgstr "3 bantlı EQ"
+
+msgctxt "OpenWave"
+msgid "VST2 folder"
+msgstr "VST2 klasörü"
+
+msgctxt "OpenWave"
+msgid "VST3 folder"
+msgstr "VST3 klasörü"
+
+msgctxt "OpenWave"
+msgid "Standard folders only"
+msgstr "Yalnızca standart klasörler"
+
+msgctxt "OpenWave"
+msgid "Clear"
+msgstr "Temizle"
+
+msgctxt "OpenWave"
+msgid "Choose…"
+msgstr "Seç…"
+
+msgctxt "OpenWave"
+msgid "Inform on new plugins"
+msgstr "Yeni eklentileri bildir"
+
+msgctxt "OpenWave"
+msgid "Available"
+msgstr "Kullanılabilir"
+
+msgctxt "OpenWave"
+msgid "Broken"
+msgstr "Bozuk"
+
+msgctxt "OpenWave"
+msgid "Instrument"
+msgstr "Enstrüman"
+
+msgctxt "OpenWave"
+msgid "Incompatible"
+msgstr "Uyumsuz"
+
+msgctxt "OpenWave"
+msgid "Wave Link 2 settings"
+msgstr "Wave Link 2 ayarları"
+
+msgctxt "OpenWave"
+msgid "Import"
+msgstr "İçe aktar"
+
+msgctxt "OpenWave"
+msgid "OpenWave backup"
+msgstr "OpenWave yedeği"
+
+msgctxt "OpenWave"
+msgid "Save…"
+msgstr "Kaydet…"
+
+msgctxt "OpenWave"
+msgid "Restore…"
+msgstr "Geri yükle…"
+
+msgctxt "OpenWave"
+msgid "Saved effects"
+msgstr "Kayıtlı efektler"
+
+msgctxt "OpenWave"
+msgid "Forget all"
+msgstr "Tümünü unut"
+
+msgctxt "OpenWave"
+msgid "New profile name"
+msgstr "Yeni profil adı"
+
+msgctxt "OpenWave"
+msgid "Restore"
+msgstr "Geri yükle"
+
+msgctxt "OpenWave"
+msgid "Confirm delete"
+msgstr "Silmeyi onayla"

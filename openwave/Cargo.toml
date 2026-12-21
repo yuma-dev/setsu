@@ -1,0 +1,56 @@
+[package]
+name = "openwave"
+version = "0.1.2-eval.2"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+license = "MIT"
+default-run = "openwave"
+
+[dependencies]
+rtrb = "0.4.1"
+base64 = "0.22.1"
+bytemuck = "1.25"
+crc32fast = "1.5"
+dfn3_rs = "=0.1.2"
+slint = { version = "1.19", default-features = false, features = ["compat-1-2", "std", "backend-winit", "renderer-femtovg", "raw-window-handle-06"] }
+libloading = "0.8"
+nusb = "0.2.9"
+quick-xml = { version = "0.41.0", features = ["serialize"] }
+raw-window-handle = "0.6"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+tempfile = "3"
+tungstenite = "0.30.0"
+vst-audio = "=0.14.0"
+vst-audio-worker-runtime = "=0.14.0"
+vst-audio-worker-sys = "=0.14.0"
+wasapi = "0.28"
+windows = { version = "0.62.2", features = ["Win32_Devices_DeviceAndDriverInstallation", "Win32_Graphics_Gdi", "Win32_Media_Audio_Endpoints", "Win32_Networking_WinSock", "Win32_Networking_WinHttp", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_WinTrust", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Storage_FileSystem", "Win32_System_ApplicationInstallationAndServicing", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_Services", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Controls_Dialogs", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-core = "0.62.2"
+zip = { version = "9.9", default-features = false }
+
+[build-dependencies]
+slint-build = "1.19"
+
+[patch.crates-io]
+vst-audio-worker-sys = { path = "vendor/vst-audio-worker-sys" }
+
+[profile.dev.package.dfn3_rs]
+opt-level = 3
+
+[profile.dev.package.rustfft]
+opt-level = 3
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
+
+[profile.release.package.dfn3_rs]
+opt-level = 3
+
+[profile.release.package.rustfft]
+opt-level = 3

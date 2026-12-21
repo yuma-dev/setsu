@@ -1,0 +1,588 @@
+msgid ""
+msgstr ""
+"Language: ko\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgctxt "OpenWave"
+msgid "Mixer"
+msgstr "믹서"
+
+msgctxt "OpenWave"
+msgid "Microphone"
+msgstr "마이크"
+
+msgctxt "OpenWave"
+msgid "Effects"
+msgstr "효과"
+
+msgctxt "OpenWave"
+msgid "Apps"
+msgstr "앱"
+
+msgctxt "OpenWave"
+msgid "Settings"
+msgstr "설정"
+
+msgctxt "OpenWave"
+msgid "General"
+msgstr "일반"
+
+msgctxt "OpenWave"
+msgid "Appearance"
+msgstr "화면"
+
+msgctxt "OpenWave"
+msgid "Audio"
+msgstr "오디오"
+
+msgctxt "OpenWave"
+msgid "Plugins"
+msgstr "플러그인"
+
+msgctxt "OpenWave"
+msgid "Hardware & Firmware"
+msgstr "하드웨어 및 펌웨어"
+
+msgctxt "OpenWave"
+msgid "Virtual Devices"
+msgstr "가상 장치"
+
+msgctxt "OpenWave"
+msgid "Backups"
+msgstr "백업"
+
+msgctxt "OpenWave"
+msgid "About"
+msgstr "정보"
+
+msgctxt "OpenWave"
+msgid "Language"
+msgstr "언어"
+
+msgctxt "OpenWave"
+msgid "Theme"
+msgstr "테마"
+
+msgctxt "OpenWave"
+msgid "Dark"
+msgstr "어둡게"
+
+msgctxt "OpenWave"
+msgid "Light"
+msgstr "밝게"
+
+msgctxt "OpenWave"
+msgid "Reduce motion"
+msgstr "동작 줄이기"
+
+msgctxt "OpenWave"
+msgid "Channels"
+msgstr "채널"
+
+msgctxt "OpenWave"
+msgid "Matrix"
+msgstr "매트릭스"
+
+msgctxt "OpenWave"
+msgid "Add mix"
+msgstr "믹스 추가"
+
+msgctxt "OpenWave"
+msgid "Compact"
+msgstr "간편 보기"
+
+msgctxt "OpenWave"
+msgid "Full mixer"
+msgstr "전체 믹서"
+
+msgctxt "OpenWave"
+msgid "Profiles"
+msgstr "프로필"
+
+msgctxt "OpenWave"
+msgid "Automatic backups"
+msgstr "자동 백업"
+
+msgctxt "OpenWave"
+msgid "Save profile"
+msgstr "프로필 저장"
+
+msgctxt "OpenWave"
+msgid "Rename"
+msgstr "이름 변경"
+
+msgctxt "OpenWave"
+msgid "Remove"
+msgstr "제거"
+
+msgctxt "OpenWave"
+msgid "Cancel"
+msgstr "취소"
+
+msgctxt "OpenWave"
+msgid "Close"
+msgstr "닫기"
+
+msgctxt "OpenWave"
+msgid "Add"
+msgstr "추가"
+
+msgctxt "OpenWave"
+msgid "Delete"
+msgstr "삭제"
+
+msgctxt "OpenWave"
+msgid "Refresh"
+msgstr "새로 고침"
+
+msgctxt "OpenWave"
+msgid "Scan folders"
+msgstr "폴더 스캔"
+
+msgctxt "OpenWave"
+msgid "Show plugins"
+msgstr "플러그인 표시"
+
+msgctxt "OpenWave"
+msgid "Copy effect"
+msgstr "효과 복사"
+
+msgctxt "OpenWave"
+msgid "Paste effect"
+msgstr "효과 붙여넣기"
+
+msgctxt "OpenWave"
+msgid "48 V phantom power"
+msgstr "48 V 팬텀 전원"
+
+msgctxt "OpenWave"
+msgid "Check microphone compatibility first."
+msgstr "먼저 마이크 호환성을 확인하세요."
+
+msgctxt "OpenWave"
+msgid "Enable 48 V"
+msgstr "48 V 켜기"
+
+msgctxt "OpenWave"
+msgid "Low impedance headphones"
+msgstr "저임피던스 헤드폰"
+
+msgctxt "OpenWave"
+msgid "Mute LED brightness"
+msgstr "음소거 LED 밝기"
+
+msgctxt "OpenWave"
+msgid "Onboard DSP"
+msgstr "내장 DSP"
+
+msgctxt "OpenWave"
+msgid "Onboard low cut"
+msgstr "내장 로우 컷"
+
+msgctxt "OpenWave"
+msgid "Expander"
+msgstr "익스팬더"
+
+msgctxt "OpenWave"
+msgid "Compressor"
+msgstr "컴프레서"
+
+msgctxt "OpenWave"
+msgid "Voice Tune strength"
+msgstr "Voice Tune 강도"
+
+msgctxt "OpenWave"
+msgid "Ring brightness"
+msgstr "링 밝기"
+
+msgctxt "OpenWave"
+msgid "Meter brightness"
+msgstr "미터 밝기"
+
+msgctxt "OpenWave"
+msgid "Gain color"
+msgstr "게인 색상"
+
+msgctxt "OpenWave"
+msgid "Headphone color"
+msgstr "헤드폰 색상"
+
+msgctxt "OpenWave"
+msgid "Mix color"
+msgstr "믹스 색상"
+
+msgctxt "OpenWave"
+msgid "Headphones"
+msgstr "헤드폰"
+
+msgctxt "OpenWave"
+msgid "Low cut"
+msgstr "로우 컷"
+
+msgctxt "OpenWave"
+msgid "Gain Lock"
+msgstr "게인 잠금"
+
+msgctxt "OpenWave"
+msgid "Muted"
+msgstr "음소거됨"
+
+msgctxt "OpenWave"
+msgid "Mute mic"
+msgstr "마이크 음소거"
+
+msgctxt "OpenWave"
+msgid "Mic muted"
+msgstr "마이크 음소거됨"
+
+msgctxt "OpenWave"
+msgid "Mute"
+msgstr "음소거"
+
+msgctxt "OpenWave"
+msgid "Unavailable"
+msgstr "사용 불가"
+
+msgctxt "OpenWave"
+msgid "Name"
+msgstr "이름"
+
+msgctxt "OpenWave"
+msgid "Capture device"
+msgstr "녹음 장치"
+
+msgctxt "OpenWave"
+msgid "Link Monitor & Stream"
+msgstr "모니터와 방송 연결"
+
+msgctxt "OpenWave"
+msgid "Show in Windows"
+msgstr "Windows에 표시"
+
+msgctxt "OpenWave"
+msgid "Edit in Effects"
+msgstr "효과에서 편집"
+
+msgctxt "OpenWave"
+msgid "Hide channel"
+msgstr "채널 숨기기"
+
+msgctxt "OpenWave"
+msgid "Remove from Windows"
+msgstr "Windows에서 제거"
+
+msgctxt "OpenWave"
+msgid "Remove channel"
+msgstr "채널 제거"
+
+msgctxt "OpenWave"
+msgid "Add playback channel"
+msgstr "재생 채널 추가"
+
+msgctxt "OpenWave"
+msgid "Add channel"
+msgstr "채널 추가"
+
+msgctxt "OpenWave"
+msgid "Virtual output"
+msgstr "가상 출력"
+
+msgctxt "OpenWave"
+msgid "Device name"
+msgstr "장치 이름"
+
+msgctxt "OpenWave"
+msgid "Confirm removal"
+msgstr "제거 확인"
+
+msgctxt "OpenWave"
+msgid "Save"
+msgstr "저장"
+
+msgctxt "OpenWave"
+msgid "Input"
+msgstr "입력"
+
+msgctxt "OpenWave"
+msgid "Master"
+msgstr "마스터"
+
+msgctxt "OpenWave"
+msgid "Show hidden"
+msgstr "숨긴 항목 표시"
+
+msgctxt "OpenWave"
+msgid "Opening audio inputs…"
+msgstr "오디오 입력 여는 중…"
+
+msgctxt "OpenWave"
+msgid "Add virtual output…"
+msgstr "가상 출력 추가…"
+
+msgctxt "OpenWave"
+msgid "Add custom mix"
+msgstr "사용자 지정 믹스 추가"
+
+msgctxt "OpenWave"
+msgid "Add Monitor Mix output"
+msgstr "모니터 출력 추가"
+
+msgctxt "OpenWave"
+msgid "Add Stream Mix output"
+msgstr "방송 출력 추가"
+
+msgctxt "OpenWave"
+msgid "Windows default"
+msgstr "Windows 기본값"
+
+msgctxt "OpenWave"
+msgid "Off"
+msgstr "끄기"
+
+msgctxt "OpenWave"
+msgid "None"
+msgstr "없음"
+
+msgctxt "OpenWave"
+msgid "In use"
+msgstr "사용 중"
+
+msgctxt "OpenWave"
+msgid "Open OpenWave"
+msgstr "OpenWave 열기"
+
+msgctxt "OpenWave"
+msgid "Monitor Mix"
+msgstr "모니터 믹스"
+
+msgctxt "OpenWave"
+msgid "Stream Mix"
+msgstr "방송 믹스"
+
+msgctxt "OpenWave"
+msgid "Bypassed"
+msgstr "우회 중"
+
+msgctxt "OpenWave"
+msgid "Bypass all"
+msgstr "모두 우회"
+
+msgctxt "OpenWave"
+msgid "Add VST"
+msgstr "VST 추가"
+
+msgctxt "OpenWave"
+msgid "Append rack"
+msgstr "체인 추가"
+
+msgctxt "OpenWave"
+msgid "Export rack"
+msgstr "체인 내보내기"
+
+msgctxt "OpenWave"
+msgid "High-pass 80 Hz"
+msgstr "고역 통과 80 Hz"
+
+msgctxt "OpenWave"
+msgid "Low"
+msgstr "저음"
+
+msgctxt "OpenWave"
+msgid "Mid"
+msgstr "중음"
+
+msgctxt "OpenWave"
+msgid "High"
+msgstr "고음"
+
+msgctxt "OpenWave"
+msgid "Noise Gate"
+msgstr "노이즈 게이트"
+
+msgctxt "OpenWave"
+msgid "Open"
+msgstr "열림"
+
+msgctxt "OpenWave"
+msgid "Closed"
+msgstr "닫힘"
+
+msgctxt "OpenWave"
+msgid "Threshold"
+msgstr "임계값"
+
+msgctxt "OpenWave"
+msgid "Attack"
+msgstr "어택"
+
+msgctxt "OpenWave"
+msgid "Hold"
+msgstr "유지"
+
+msgctxt "OpenWave"
+msgid "Release"
+msgstr "릴리스"
+
+msgctxt "OpenWave"
+msgid "Peak"
+msgstr "피크"
+
+msgctxt "OpenWave"
+msgid "Ratio"
+msgstr "비율"
+
+msgctxt "OpenWave"
+msgid "Makeup"
+msgstr "보상"
+
+msgctxt "OpenWave"
+msgid "Dereverb (shared)"
+msgstr "잔향 제거(공유)"
+
+msgctxt "OpenWave"
+msgid "Noise floor"
+msgstr "노이즈 플로어"
+
+msgctxt "OpenWave"
+msgid "Auto-makeup"
+msgstr "자동 게인 보상"
+
+msgctxt "OpenWave"
+msgid "Open editor"
+msgstr "편집기 열기"
+
+msgctxt "OpenWave"
+msgid "Move left"
+msgstr "왼쪽으로"
+
+msgctxt "OpenWave"
+msgid "Move right"
+msgstr "오른쪽으로"
+
+msgctxt "OpenWave"
+msgid "Load preset"
+msgstr "프리셋 불러오기"
+
+msgctxt "OpenWave"
+msgid "Save preset"
+msgstr "프리셋 저장"
+
+msgctxt "OpenWave"
+msgid "Active in mixes"
+msgstr "활성 믹스"
+
+msgctxt "OpenWave"
+msgid "Available plugins"
+msgstr "사용 가능한 플러그인"
+
+msgctxt "OpenWave"
+msgid "Manage"
+msgstr "관리"
+
+msgctxt "OpenWave"
+msgid "Continue scanning"
+msgstr "검색 계속"
+
+msgctxt "OpenWave"
+msgid "Flat"
+msgstr "평탄"
+
+msgctxt "OpenWave"
+msgid "Broadcast"
+msgstr "방송"
+
+msgctxt "OpenWave"
+msgid "Warmth"
+msgstr "온기"
+
+msgctxt "OpenWave"
+msgid "Presence"
+msgstr "존재감"
+
+msgctxt "OpenWave"
+msgid "3-Band"
+msgstr "3밴드"
+
+msgctxt "OpenWave"
+msgid "3-Band EQ"
+msgstr "3밴드 EQ"
+
+msgctxt "OpenWave"
+msgid "VST2 folder"
+msgstr "VST2 폴더"
+
+msgctxt "OpenWave"
+msgid "VST3 folder"
+msgstr "VST3 폴더"
+
+msgctxt "OpenWave"
+msgid "Standard folders only"
+msgstr "기본 폴더만"
+
+msgctxt "OpenWave"
+msgid "Clear"
+msgstr "지우기"
+
+msgctxt "OpenWave"
+msgid "Choose…"
+msgstr "선택…"
+
+msgctxt "OpenWave"
+msgid "Inform on new plugins"
+msgstr "새 플러그인 알림"
+
+msgctxt "OpenWave"
+msgid "Available"
+msgstr "사용 가능"
+
+msgctxt "OpenWave"
+msgid "Broken"
+msgstr "손상됨"
+
+msgctxt "OpenWave"
+msgid "Instrument"
+msgstr "악기"
+
+msgctxt "OpenWave"
+msgid "Incompatible"
+msgstr "호환되지 않음"
+
+msgctxt "OpenWave"
+msgid "Wave Link 2 settings"
+msgstr "Wave Link 2 설정"
+
+msgctxt "OpenWave"
+msgid "Import"
+msgstr "가져오기"
+
+msgctxt "OpenWave"
+msgid "OpenWave backup"
+msgstr "OpenWave 백업"
+
+msgctxt "OpenWave"
+msgid "Save…"
+msgstr "저장…"
+
+msgctxt "OpenWave"
+msgid "Restore…"
+msgstr "복원…"
+
+msgctxt "OpenWave"
+msgid "Saved effects"
+msgstr "저장된 효과"
+
+msgctxt "OpenWave"
+msgid "Forget all"
+msgstr "모두 지우기"
+
+msgctxt "OpenWave"
+msgid "New profile name"
+msgstr "새 프로필 이름"
+
+msgctxt "OpenWave"
+msgid "Restore"
+msgstr "복원"
+
+msgctxt "OpenWave"
+msgid "Confirm delete"
+msgstr "삭제 확인"

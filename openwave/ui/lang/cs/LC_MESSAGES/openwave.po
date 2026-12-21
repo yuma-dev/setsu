@@ -1,0 +1,588 @@
+msgid ""
+msgstr ""
+"Language: cs\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgctxt "OpenWave"
+msgid "Mixer"
+msgstr "Mixér"
+
+msgctxt "OpenWave"
+msgid "Microphone"
+msgstr "Mikrofon"
+
+msgctxt "OpenWave"
+msgid "Effects"
+msgstr "Efekty"
+
+msgctxt "OpenWave"
+msgid "Apps"
+msgstr "Aplikace"
+
+msgctxt "OpenWave"
+msgid "Settings"
+msgstr "Nastavení"
+
+msgctxt "OpenWave"
+msgid "General"
+msgstr "Obecné"
+
+msgctxt "OpenWave"
+msgid "Appearance"
+msgstr "Vzhled"
+
+msgctxt "OpenWave"
+msgid "Audio"
+msgstr "Zvuk"
+
+msgctxt "OpenWave"
+msgid "Plugins"
+msgstr "Pluginy"
+
+msgctxt "OpenWave"
+msgid "Hardware & Firmware"
+msgstr "Hardware a firmware"
+
+msgctxt "OpenWave"
+msgid "Virtual Devices"
+msgstr "Virtuální zařízení"
+
+msgctxt "OpenWave"
+msgid "Backups"
+msgstr "Zálohy"
+
+msgctxt "OpenWave"
+msgid "About"
+msgstr "O aplikaci"
+
+msgctxt "OpenWave"
+msgid "Language"
+msgstr "Jazyk"
+
+msgctxt "OpenWave"
+msgid "Theme"
+msgstr "Motiv"
+
+msgctxt "OpenWave"
+msgid "Dark"
+msgstr "Tmavý"
+
+msgctxt "OpenWave"
+msgid "Light"
+msgstr "Světlý"
+
+msgctxt "OpenWave"
+msgid "Reduce motion"
+msgstr "Omezit pohyb"
+
+msgctxt "OpenWave"
+msgid "Channels"
+msgstr "Kanály"
+
+msgctxt "OpenWave"
+msgid "Matrix"
+msgstr "Matice"
+
+msgctxt "OpenWave"
+msgid "Add mix"
+msgstr "Přidat mix"
+
+msgctxt "OpenWave"
+msgid "Compact"
+msgstr "Kompaktní"
+
+msgctxt "OpenWave"
+msgid "Full mixer"
+msgstr "Celý mixér"
+
+msgctxt "OpenWave"
+msgid "Profiles"
+msgstr "Profily"
+
+msgctxt "OpenWave"
+msgid "Automatic backups"
+msgstr "Automatické zálohy"
+
+msgctxt "OpenWave"
+msgid "Save profile"
+msgstr "Uložit profil"
+
+msgctxt "OpenWave"
+msgid "Rename"
+msgstr "Přejmenovat"
+
+msgctxt "OpenWave"
+msgid "Remove"
+msgstr "Odebrat"
+
+msgctxt "OpenWave"
+msgid "Cancel"
+msgstr "Zrušit"
+
+msgctxt "OpenWave"
+msgid "Close"
+msgstr "Zavřít"
+
+msgctxt "OpenWave"
+msgid "Add"
+msgstr "Přidat"
+
+msgctxt "OpenWave"
+msgid "Delete"
+msgstr "Smazat"
+
+msgctxt "OpenWave"
+msgid "Refresh"
+msgstr "Obnovit"
+
+msgctxt "OpenWave"
+msgid "Scan folders"
+msgstr "Prohledat složky"
+
+msgctxt "OpenWave"
+msgid "Show plugins"
+msgstr "Zobrazit pluginy"
+
+msgctxt "OpenWave"
+msgid "Copy effect"
+msgstr "Kopírovat efekt"
+
+msgctxt "OpenWave"
+msgid "Paste effect"
+msgstr "Vložit efekt"
+
+msgctxt "OpenWave"
+msgid "48 V phantom power"
+msgstr "Fantomové napájení 48 V"
+
+msgctxt "OpenWave"
+msgid "Check microphone compatibility first."
+msgstr "Nejprve ověřte kompatibilitu mikrofonu."
+
+msgctxt "OpenWave"
+msgid "Enable 48 V"
+msgstr "Zapnout 48 V"
+
+msgctxt "OpenWave"
+msgid "Low impedance headphones"
+msgstr "Sluchátka s nízkou impedancí"
+
+msgctxt "OpenWave"
+msgid "Mute LED brightness"
+msgstr "Jas LED ztlumení"
+
+msgctxt "OpenWave"
+msgid "Onboard DSP"
+msgstr "Vestavěný DSP"
+
+msgctxt "OpenWave"
+msgid "Onboard low cut"
+msgstr "Vestavěná horní propust"
+
+msgctxt "OpenWave"
+msgid "Expander"
+msgstr "Expander"
+
+msgctxt "OpenWave"
+msgid "Compressor"
+msgstr "Kompresor"
+
+msgctxt "OpenWave"
+msgid "Voice Tune strength"
+msgstr "Intenzita Voice Tune"
+
+msgctxt "OpenWave"
+msgid "Ring brightness"
+msgstr "Jas prstence"
+
+msgctxt "OpenWave"
+msgid "Meter brightness"
+msgstr "Jas indikátoru"
+
+msgctxt "OpenWave"
+msgid "Gain color"
+msgstr "Barva zesílení"
+
+msgctxt "OpenWave"
+msgid "Headphone color"
+msgstr "Barva sluchátek"
+
+msgctxt "OpenWave"
+msgid "Mix color"
+msgstr "Barva mixu"
+
+msgctxt "OpenWave"
+msgid "Headphones"
+msgstr "Sluchátka"
+
+msgctxt "OpenWave"
+msgid "Low cut"
+msgstr "Horní propust"
+
+msgctxt "OpenWave"
+msgid "Gain Lock"
+msgstr "Zámek zesílení"
+
+msgctxt "OpenWave"
+msgid "Muted"
+msgstr "Ztlumeno"
+
+msgctxt "OpenWave"
+msgid "Mute mic"
+msgstr "Ztlumit mikrofon"
+
+msgctxt "OpenWave"
+msgid "Mic muted"
+msgstr "Mikrofon ztlumen"
+
+msgctxt "OpenWave"
+msgid "Mute"
+msgstr "Ztlumit"
+
+msgctxt "OpenWave"
+msgid "Unavailable"
+msgstr "Nedostupné"
+
+msgctxt "OpenWave"
+msgid "Name"
+msgstr "Název"
+
+msgctxt "OpenWave"
+msgid "Capture device"
+msgstr "Záznamové zařízení"
+
+msgctxt "OpenWave"
+msgid "Link Monitor & Stream"
+msgstr "Propojit odposlech a stream"
+
+msgctxt "OpenWave"
+msgid "Show in Windows"
+msgstr "Zobrazit ve Windows"
+
+msgctxt "OpenWave"
+msgid "Edit in Effects"
+msgstr "Upravit v efektech"
+
+msgctxt "OpenWave"
+msgid "Hide channel"
+msgstr "Skrýt kanál"
+
+msgctxt "OpenWave"
+msgid "Remove from Windows"
+msgstr "Odebrat z Windows"
+
+msgctxt "OpenWave"
+msgid "Remove channel"
+msgstr "Odebrat kanál"
+
+msgctxt "OpenWave"
+msgid "Add playback channel"
+msgstr "Přidat přehrávací kanál"
+
+msgctxt "OpenWave"
+msgid "Add channel"
+msgstr "Přidat kanál"
+
+msgctxt "OpenWave"
+msgid "Virtual output"
+msgstr "Virtuální výstup"
+
+msgctxt "OpenWave"
+msgid "Device name"
+msgstr "Název zařízení"
+
+msgctxt "OpenWave"
+msgid "Confirm removal"
+msgstr "Potvrdit odebrání"
+
+msgctxt "OpenWave"
+msgid "Save"
+msgstr "Uložit"
+
+msgctxt "OpenWave"
+msgid "Input"
+msgstr "Vstup"
+
+msgctxt "OpenWave"
+msgid "Master"
+msgstr "Celkem"
+
+msgctxt "OpenWave"
+msgid "Show hidden"
+msgstr "Zobrazit skryté"
+
+msgctxt "OpenWave"
+msgid "Opening audio inputs…"
+msgstr "Otevírání zvukových vstupů…"
+
+msgctxt "OpenWave"
+msgid "Add virtual output…"
+msgstr "Přidat virtuální výstup…"
+
+msgctxt "OpenWave"
+msgid "Add custom mix"
+msgstr "Přidat vlastní mix"
+
+msgctxt "OpenWave"
+msgid "Add Monitor Mix output"
+msgstr "Přidat výstup odposlechu"
+
+msgctxt "OpenWave"
+msgid "Add Stream Mix output"
+msgstr "Přidat výstup streamu"
+
+msgctxt "OpenWave"
+msgid "Windows default"
+msgstr "Výchozí ve Windows"
+
+msgctxt "OpenWave"
+msgid "Off"
+msgstr "Vypnuto"
+
+msgctxt "OpenWave"
+msgid "None"
+msgstr "Žádné"
+
+msgctxt "OpenWave"
+msgid "In use"
+msgstr "Používá se"
+
+msgctxt "OpenWave"
+msgid "Open OpenWave"
+msgstr "Otevřít OpenWave"
+
+msgctxt "OpenWave"
+msgid "Monitor Mix"
+msgstr "Odposlech"
+
+msgctxt "OpenWave"
+msgid "Stream Mix"
+msgstr "Stream"
+
+msgctxt "OpenWave"
+msgid "Bypassed"
+msgstr "Vynecháno"
+
+msgctxt "OpenWave"
+msgid "Bypass all"
+msgstr "Vynechat vše"
+
+msgctxt "OpenWave"
+msgid "Add VST"
+msgstr "Přidat VST"
+
+msgctxt "OpenWave"
+msgid "Append rack"
+msgstr "Připojit řetězec"
+
+msgctxt "OpenWave"
+msgid "Export rack"
+msgstr "Exportovat řetězec"
+
+msgctxt "OpenWave"
+msgid "High-pass 80 Hz"
+msgstr "Horní propust 80 Hz"
+
+msgctxt "OpenWave"
+msgid "Low"
+msgstr "Basy"
+
+msgctxt "OpenWave"
+msgid "Mid"
+msgstr "Středy"
+
+msgctxt "OpenWave"
+msgid "High"
+msgstr "Výšky"
+
+msgctxt "OpenWave"
+msgid "Noise Gate"
+msgstr "Šumová brána"
+
+msgctxt "OpenWave"
+msgid "Open"
+msgstr "Otevřená"
+
+msgctxt "OpenWave"
+msgid "Closed"
+msgstr "Zavřená"
+
+msgctxt "OpenWave"
+msgid "Threshold"
+msgstr "Práh"
+
+msgctxt "OpenWave"
+msgid "Attack"
+msgstr "Náběh"
+
+msgctxt "OpenWave"
+msgid "Hold"
+msgstr "Držení"
+
+msgctxt "OpenWave"
+msgid "Release"
+msgstr "Doběh"
+
+msgctxt "OpenWave"
+msgid "Peak"
+msgstr "Špička"
+
+msgctxt "OpenWave"
+msgid "Ratio"
+msgstr "Poměr"
+
+msgctxt "OpenWave"
+msgid "Makeup"
+msgstr "Dorovnání"
+
+msgctxt "OpenWave"
+msgid "Dereverb (shared)"
+msgstr "Potlačení dozvuku (sdílené)"
+
+msgctxt "OpenWave"
+msgid "Noise floor"
+msgstr "Hladina šumu"
+
+msgctxt "OpenWave"
+msgid "Auto-makeup"
+msgstr "Automatické dorovnání"
+
+msgctxt "OpenWave"
+msgid "Open editor"
+msgstr "Otevřít editor"
+
+msgctxt "OpenWave"
+msgid "Move left"
+msgstr "Doleva"
+
+msgctxt "OpenWave"
+msgid "Move right"
+msgstr "Doprava"
+
+msgctxt "OpenWave"
+msgid "Load preset"
+msgstr "Načíst předvolbu"
+
+msgctxt "OpenWave"
+msgid "Save preset"
+msgstr "Uložit předvolbu"
+
+msgctxt "OpenWave"
+msgid "Active in mixes"
+msgstr "Aktivní v mixech"
+
+msgctxt "OpenWave"
+msgid "Available plugins"
+msgstr "Dostupné pluginy"
+
+msgctxt "OpenWave"
+msgid "Manage"
+msgstr "Spravovat"
+
+msgctxt "OpenWave"
+msgid "Continue scanning"
+msgstr "Pokračovat v hledání"
+
+msgctxt "OpenWave"
+msgid "Flat"
+msgstr "Rovný"
+
+msgctxt "OpenWave"
+msgid "Broadcast"
+msgstr "Rádio"
+
+msgctxt "OpenWave"
+msgid "Warmth"
+msgstr "Teplo"
+
+msgctxt "OpenWave"
+msgid "Presence"
+msgstr "Prezence"
+
+msgctxt "OpenWave"
+msgid "3-Band"
+msgstr "3 pásma"
+
+msgctxt "OpenWave"
+msgid "3-Band EQ"
+msgstr "3pásmový EQ"
+
+msgctxt "OpenWave"
+msgid "VST2 folder"
+msgstr "Složka VST2"
+
+msgctxt "OpenWave"
+msgid "VST3 folder"
+msgstr "Složka VST3"
+
+msgctxt "OpenWave"
+msgid "Standard folders only"
+msgstr "Pouze standardní složky"
+
+msgctxt "OpenWave"
+msgid "Clear"
+msgstr "Vymazat"
+
+msgctxt "OpenWave"
+msgid "Choose…"
+msgstr "Vybrat…"
+
+msgctxt "OpenWave"
+msgid "Inform on new plugins"
+msgstr "Upozornit na nové pluginy"
+
+msgctxt "OpenWave"
+msgid "Available"
+msgstr "Dostupný"
+
+msgctxt "OpenWave"
+msgid "Broken"
+msgstr "Poškozený"
+
+msgctxt "OpenWave"
+msgid "Instrument"
+msgstr "Nástroj"
+
+msgctxt "OpenWave"
+msgid "Incompatible"
+msgstr "Nekompatibilní"
+
+msgctxt "OpenWave"
+msgid "Wave Link 2 settings"
+msgstr "Nastavení Wave Link 2"
+
+msgctxt "OpenWave"
+msgid "Import"
+msgstr "Importovat"
+
+msgctxt "OpenWave"
+msgid "OpenWave backup"
+msgstr "Záloha OpenWave"
+
+msgctxt "OpenWave"
+msgid "Save…"
+msgstr "Uložit…"
+
+msgctxt "OpenWave"
+msgid "Restore…"
+msgstr "Obnovit…"
+
+msgctxt "OpenWave"
+msgid "Saved effects"
+msgstr "Uložené efekty"
+
+msgctxt "OpenWave"
+msgid "Forget all"
+msgstr "Zapomenout vše"
+
+msgctxt "OpenWave"
+msgid "New profile name"
+msgstr "Název nového profilu"
+
+msgctxt "OpenWave"
+msgid "Restore"
+msgstr "Obnovit"
+
+msgctxt "OpenWave"
+msgid "Confirm delete"
+msgstr "Potvrdit odstranění"

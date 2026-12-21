@@ -1,0 +1,588 @@
+msgid ""
+msgstr ""
+"Language: it\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgctxt "OpenWave"
+msgid "Mixer"
+msgstr "Mixer"
+
+msgctxt "OpenWave"
+msgid "Microphone"
+msgstr "Microfono"
+
+msgctxt "OpenWave"
+msgid "Effects"
+msgstr "Effetti"
+
+msgctxt "OpenWave"
+msgid "Apps"
+msgstr "App"
+
+msgctxt "OpenWave"
+msgid "Settings"
+msgstr "Impostazioni"
+
+msgctxt "OpenWave"
+msgid "General"
+msgstr "Generali"
+
+msgctxt "OpenWave"
+msgid "Appearance"
+msgstr "Aspetto"
+
+msgctxt "OpenWave"
+msgid "Audio"
+msgstr "Audio"
+
+msgctxt "OpenWave"
+msgid "Plugins"
+msgstr "Plugin"
+
+msgctxt "OpenWave"
+msgid "Hardware & Firmware"
+msgstr "Hardware e firmware"
+
+msgctxt "OpenWave"
+msgid "Virtual Devices"
+msgstr "Dispositivi virtuali"
+
+msgctxt "OpenWave"
+msgid "Backups"
+msgstr "Backup"
+
+msgctxt "OpenWave"
+msgid "About"
+msgstr "Informazioni"
+
+msgctxt "OpenWave"
+msgid "Language"
+msgstr "Lingua"
+
+msgctxt "OpenWave"
+msgid "Theme"
+msgstr "Tema"
+
+msgctxt "OpenWave"
+msgid "Dark"
+msgstr "Scuro"
+
+msgctxt "OpenWave"
+msgid "Light"
+msgstr "Chiaro"
+
+msgctxt "OpenWave"
+msgid "Reduce motion"
+msgstr "Riduci movimento"
+
+msgctxt "OpenWave"
+msgid "Channels"
+msgstr "Canali"
+
+msgctxt "OpenWave"
+msgid "Matrix"
+msgstr "Matrice"
+
+msgctxt "OpenWave"
+msgid "Add mix"
+msgstr "Aggiungi mix"
+
+msgctxt "OpenWave"
+msgid "Compact"
+msgstr "Compatto"
+
+msgctxt "OpenWave"
+msgid "Full mixer"
+msgstr "Mixer completo"
+
+msgctxt "OpenWave"
+msgid "Profiles"
+msgstr "Profili"
+
+msgctxt "OpenWave"
+msgid "Automatic backups"
+msgstr "Backup automatici"
+
+msgctxt "OpenWave"
+msgid "Save profile"
+msgstr "Salva profilo"
+
+msgctxt "OpenWave"
+msgid "Rename"
+msgstr "Rinomina"
+
+msgctxt "OpenWave"
+msgid "Remove"
+msgstr "Rimuovi"
+
+msgctxt "OpenWave"
+msgid "Cancel"
+msgstr "Annulla"
+
+msgctxt "OpenWave"
+msgid "Close"
+msgstr "Chiudi"
+
+msgctxt "OpenWave"
+msgid "Add"
+msgstr "Aggiungi"
+
+msgctxt "OpenWave"
+msgid "Delete"
+msgstr "Elimina"
+
+msgctxt "OpenWave"
+msgid "Refresh"
+msgstr "Aggiorna"
+
+msgctxt "OpenWave"
+msgid "Scan folders"
+msgstr "Scansiona cartelle"
+
+msgctxt "OpenWave"
+msgid "Show plugins"
+msgstr "Mostra plugin"
+
+msgctxt "OpenWave"
+msgid "Copy effect"
+msgstr "Copia effetto"
+
+msgctxt "OpenWave"
+msgid "Paste effect"
+msgstr "Incolla effetto"
+
+msgctxt "OpenWave"
+msgid "48 V phantom power"
+msgstr "Alimentazione phantom 48 V"
+
+msgctxt "OpenWave"
+msgid "Check microphone compatibility first."
+msgstr "Verifica prima la compatibilità del microfono."
+
+msgctxt "OpenWave"
+msgid "Enable 48 V"
+msgstr "Attiva 48 V"
+
+msgctxt "OpenWave"
+msgid "Low impedance headphones"
+msgstr "Cuffie a bassa impedenza"
+
+msgctxt "OpenWave"
+msgid "Mute LED brightness"
+msgstr "Luminosità LED muto"
+
+msgctxt "OpenWave"
+msgid "Onboard DSP"
+msgstr "DSP integrato"
+
+msgctxt "OpenWave"
+msgid "Onboard low cut"
+msgstr "Filtro passa-alto integrato"
+
+msgctxt "OpenWave"
+msgid "Expander"
+msgstr "Espansore"
+
+msgctxt "OpenWave"
+msgid "Compressor"
+msgstr "Compressore"
+
+msgctxt "OpenWave"
+msgid "Voice Tune strength"
+msgstr "Intensità Voice Tune"
+
+msgctxt "OpenWave"
+msgid "Ring brightness"
+msgstr "Luminosità anello"
+
+msgctxt "OpenWave"
+msgid "Meter brightness"
+msgstr "Luminosità indicatore"
+
+msgctxt "OpenWave"
+msgid "Gain color"
+msgstr "Colore guadagno"
+
+msgctxt "OpenWave"
+msgid "Headphone color"
+msgstr "Colore cuffie"
+
+msgctxt "OpenWave"
+msgid "Mix color"
+msgstr "Colore mix"
+
+msgctxt "OpenWave"
+msgid "Headphones"
+msgstr "Cuffie"
+
+msgctxt "OpenWave"
+msgid "Low cut"
+msgstr "Filtro passa-alto"
+
+msgctxt "OpenWave"
+msgid "Gain Lock"
+msgstr "Blocca guadagno"
+
+msgctxt "OpenWave"
+msgid "Muted"
+msgstr "Disattivato"
+
+msgctxt "OpenWave"
+msgid "Mute mic"
+msgstr "Silenzia microfono"
+
+msgctxt "OpenWave"
+msgid "Mic muted"
+msgstr "Microfono disattivato"
+
+msgctxt "OpenWave"
+msgid "Mute"
+msgstr "Silenzia"
+
+msgctxt "OpenWave"
+msgid "Unavailable"
+msgstr "Non disponibile"
+
+msgctxt "OpenWave"
+msgid "Name"
+msgstr "Nome"
+
+msgctxt "OpenWave"
+msgid "Capture device"
+msgstr "Dispositivo di acquisizione"
+
+msgctxt "OpenWave"
+msgid "Link Monitor & Stream"
+msgstr "Collega monitor e stream"
+
+msgctxt "OpenWave"
+msgid "Show in Windows"
+msgstr "Mostra in Windows"
+
+msgctxt "OpenWave"
+msgid "Edit in Effects"
+msgstr "Modifica in Effetti"
+
+msgctxt "OpenWave"
+msgid "Hide channel"
+msgstr "Nascondi canale"
+
+msgctxt "OpenWave"
+msgid "Remove from Windows"
+msgstr "Rimuovi da Windows"
+
+msgctxt "OpenWave"
+msgid "Remove channel"
+msgstr "Rimuovi canale"
+
+msgctxt "OpenWave"
+msgid "Add playback channel"
+msgstr "Aggiungi canale di riproduzione"
+
+msgctxt "OpenWave"
+msgid "Add channel"
+msgstr "Aggiungi canale"
+
+msgctxt "OpenWave"
+msgid "Virtual output"
+msgstr "Uscita virtuale"
+
+msgctxt "OpenWave"
+msgid "Device name"
+msgstr "Nome dispositivo"
+
+msgctxt "OpenWave"
+msgid "Confirm removal"
+msgstr "Conferma rimozione"
+
+msgctxt "OpenWave"
+msgid "Save"
+msgstr "Salva"
+
+msgctxt "OpenWave"
+msgid "Input"
+msgstr "Ingresso"
+
+msgctxt "OpenWave"
+msgid "Master"
+msgstr "Principale"
+
+msgctxt "OpenWave"
+msgid "Show hidden"
+msgstr "Mostra nascosti"
+
+msgctxt "OpenWave"
+msgid "Opening audio inputs…"
+msgstr "Apertura ingressi audio…"
+
+msgctxt "OpenWave"
+msgid "Add virtual output…"
+msgstr "Aggiungi uscita virtuale…"
+
+msgctxt "OpenWave"
+msgid "Add custom mix"
+msgstr "Aggiungi mix personalizzato"
+
+msgctxt "OpenWave"
+msgid "Add Monitor Mix output"
+msgstr "Aggiungi uscita monitor"
+
+msgctxt "OpenWave"
+msgid "Add Stream Mix output"
+msgstr "Aggiungi uscita stream"
+
+msgctxt "OpenWave"
+msgid "Windows default"
+msgstr "Predefinito di Windows"
+
+msgctxt "OpenWave"
+msgid "Off"
+msgstr "Disattivato"
+
+msgctxt "OpenWave"
+msgid "None"
+msgstr "Nessuno"
+
+msgctxt "OpenWave"
+msgid "In use"
+msgstr "In uso"
+
+msgctxt "OpenWave"
+msgid "Open OpenWave"
+msgstr "Apri OpenWave"
+
+msgctxt "OpenWave"
+msgid "Monitor Mix"
+msgstr "Mix monitor"
+
+msgctxt "OpenWave"
+msgid "Stream Mix"
+msgstr "Mix stream"
+
+msgctxt "OpenWave"
+msgid "Bypassed"
+msgstr "Escluso"
+
+msgctxt "OpenWave"
+msgid "Bypass all"
+msgstr "Escludi tutti"
+
+msgctxt "OpenWave"
+msgid "Add VST"
+msgstr "Aggiungi VST"
+
+msgctxt "OpenWave"
+msgid "Append rack"
+msgstr "Aggiungi catena"
+
+msgctxt "OpenWave"
+msgid "Export rack"
+msgstr "Esporta catena"
+
+msgctxt "OpenWave"
+msgid "High-pass 80 Hz"
+msgstr "Passa-alto 80 Hz"
+
+msgctxt "OpenWave"
+msgid "Low"
+msgstr "Bassi"
+
+msgctxt "OpenWave"
+msgid "Mid"
+msgstr "Medi"
+
+msgctxt "OpenWave"
+msgid "High"
+msgstr "Alti"
+
+msgctxt "OpenWave"
+msgid "Noise Gate"
+msgstr "Noise gate"
+
+msgctxt "OpenWave"
+msgid "Open"
+msgstr "Aperto"
+
+msgctxt "OpenWave"
+msgid "Closed"
+msgstr "Chiuso"
+
+msgctxt "OpenWave"
+msgid "Threshold"
+msgstr "Soglia"
+
+msgctxt "OpenWave"
+msgid "Attack"
+msgstr "Attacco"
+
+msgctxt "OpenWave"
+msgid "Hold"
+msgstr "Tenuta"
+
+msgctxt "OpenWave"
+msgid "Release"
+msgstr "Rilascio"
+
+msgctxt "OpenWave"
+msgid "Peak"
+msgstr "Picco"
+
+msgctxt "OpenWave"
+msgid "Ratio"
+msgstr "Rapporto"
+
+msgctxt "OpenWave"
+msgid "Makeup"
+msgstr "Compensazione"
+
+msgctxt "OpenWave"
+msgid "Dereverb (shared)"
+msgstr "Riduzione riverbero condivisa"
+
+msgctxt "OpenWave"
+msgid "Noise floor"
+msgstr "Rumore di fondo"
+
+msgctxt "OpenWave"
+msgid "Auto-makeup"
+msgstr "Guadagno automatico"
+
+msgctxt "OpenWave"
+msgid "Open editor"
+msgstr "Apri editor"
+
+msgctxt "OpenWave"
+msgid "Move left"
+msgstr "A sinistra"
+
+msgctxt "OpenWave"
+msgid "Move right"
+msgstr "A destra"
+
+msgctxt "OpenWave"
+msgid "Load preset"
+msgstr "Carica preset"
+
+msgctxt "OpenWave"
+msgid "Save preset"
+msgstr "Salva preset"
+
+msgctxt "OpenWave"
+msgid "Active in mixes"
+msgstr "Attivo nei mix"
+
+msgctxt "OpenWave"
+msgid "Available plugins"
+msgstr "Plugin disponibili"
+
+msgctxt "OpenWave"
+msgid "Manage"
+msgstr "Gestisci"
+
+msgctxt "OpenWave"
+msgid "Continue scanning"
+msgstr "Riprendi scansione"
+
+msgctxt "OpenWave"
+msgid "Flat"
+msgstr "Piatto"
+
+msgctxt "OpenWave"
+msgid "Broadcast"
+msgstr "Radio"
+
+msgctxt "OpenWave"
+msgid "Warmth"
+msgstr "Calore"
+
+msgctxt "OpenWave"
+msgid "Presence"
+msgstr "Presenza"
+
+msgctxt "OpenWave"
+msgid "3-Band"
+msgstr "3 bande"
+
+msgctxt "OpenWave"
+msgid "3-Band EQ"
+msgstr "EQ a 3 bande"
+
+msgctxt "OpenWave"
+msgid "VST2 folder"
+msgstr "Cartella VST2"
+
+msgctxt "OpenWave"
+msgid "VST3 folder"
+msgstr "Cartella VST3"
+
+msgctxt "OpenWave"
+msgid "Standard folders only"
+msgstr "Solo cartelle standard"
+
+msgctxt "OpenWave"
+msgid "Clear"
+msgstr "Cancella"
+
+msgctxt "OpenWave"
+msgid "Choose…"
+msgstr "Scegli…"
+
+msgctxt "OpenWave"
+msgid "Inform on new plugins"
+msgstr "Segnala nuovi plugin"
+
+msgctxt "OpenWave"
+msgid "Available"
+msgstr "Disponibile"
+
+msgctxt "OpenWave"
+msgid "Broken"
+msgstr "Danneggiato"
+
+msgctxt "OpenWave"
+msgid "Instrument"
+msgstr "Strumento"
+
+msgctxt "OpenWave"
+msgid "Incompatible"
+msgstr "Incompatibile"
+
+msgctxt "OpenWave"
+msgid "Wave Link 2 settings"
+msgstr "Impostazioni Wave Link 2"
+
+msgctxt "OpenWave"
+msgid "Import"
+msgstr "Importa"
+
+msgctxt "OpenWave"
+msgid "OpenWave backup"
+msgstr "Backup OpenWave"
+
+msgctxt "OpenWave"
+msgid "Save…"
+msgstr "Salva…"
+
+msgctxt "OpenWave"
+msgid "Restore…"
+msgstr "Ripristina…"
+
+msgctxt "OpenWave"
+msgid "Saved effects"
+msgstr "Effetti salvati"
+
+msgctxt "OpenWave"
+msgid "Forget all"
+msgstr "Dimentica tutti"
+
+msgctxt "OpenWave"
+msgid "New profile name"
+msgstr "Nome del nuovo profilo"
+
+msgctxt "OpenWave"
+msgid "Restore"
+msgstr "Ripristina"
+
+msgctxt "OpenWave"
+msgid "Confirm delete"
+msgstr "Conferma eliminazione"

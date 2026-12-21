@@ -1,0 +1,467 @@
+import { Icons } from "icons.slint";
+
+export enum Page { mixer, microphone, effects, apps, settings, welcome }
+
+export enum EffectModule { gate, equalizer, compressor, voice, vst }
+export enum EffectBus { monitor, stream, microphone-fx }
+export enum EffectParam {
+    low-gain, mid-gain, high-gain,
+    gate-threshold, gate-attack, gate-hold, gate-release,
+    compressor-threshold, compressor-ratio, compressor-makeup,
+}
+
+export struct AppIconItem {
+    name: string,
+    icon: image,
+    has-icon: bool,
+    live: bool,
+}
+
+export struct VirtualDeviceRow { id: string, name: string, output: bool }
+
+export struct PluginRow { name: string, detail: string, status: string }
+export struct MatrixLevel { gain: float, muted: bool }
+
+export struct ChannelRow {
+    index: int,
+    virtual-id: string,
+    name: string,
+    raw-name: string,
+    icon: image,
+    tint: color,
+    monitor: float,
+    stream: float,
+    monitor-muted: bool,
+    stream-muted: bool,
+    linked: bool,
+    fx-on: bool,
+    level-l: float,
+    level-r: float,
+    peak-l: float,
+    peak-r: float,
+    hero: bool,
+    hidden: bool,
+    show-in-windows: bool,
+    capture-index: int,
+    stream-available: bool,
+    available: bool,
+    error-text: string,
+    apps: [AppIconItem],
+    extra-apps: int,
+}
+
+export struct VstRow {
+    vst3: bool,
+    id: int,
+    name: string,
+    enabled: bool,
+    in-monitor: bool,
+    in-stream: bool,
+    in-micfx: bool,
+}
+
+export struct AppSessionRow {
+    index: int,
+    name: string,
+    icon: image,
+    has-icon: bool,
+    live: bool,
+    column: int,
+    auto-route: bool,
+    hint: string,
+}
+
+export global Ui {
+    in-out property <Page> page: Page.mixer;
+    in-out property <bool> sheet-open: false;
+    in-out property <int> sheet-channel: 0;
+    in-out property <int> effects-channel: 0;
+    in-out property <EffectModule> effects-module: EffectModule.equalizer;
+    public function select-effects-channel(index: int, virtual-id: string) {
+        effects-channel = index;
+        if virtual-id == "" && index != 0 && effects-module == EffectModule.voice {
+            effects-module = EffectModule.equalizer;
+        }
+    }
+    in-out property <int> settings-page: 0;
+    in-out property <bool> compact: false;
+    in-out property <bool> double-monitoring;
+    in-out property <string> banner-text: "";
+    in-out property <string> toast-text: "";
+    in-out property <bool> toast-visible: false;
+    in-out property <bool> toast-is-error: false;
+}
+
+export enum TrayCommand { none, restore, toggle-mini-mixer, quit }
+
+export global WindowActions {
+    callback tick(TrayCommand);
+    callback drag-move();
+    callback minimize();
+    callback toggle-compact();
+    callback toggle-maximize();
+    callback close();
+    callback shortcut-mute-mic();
+}
+
+export global MixerState {
+    in-out property <string> device-label: "Wave:3, 48 kHz";
+    in-out property <bool> universal-mode: false;
+    in-out property <bool> device-connected: false;
+    in-out property <bool> audio-ready: false;
+    in-out property <string> audio-error: "";
+
+    in-out property <bool> matrix: false;
+    in property <[VirtualDeviceRow]> custom-mixes;
+    in property <[MatrixLevel]> custom-levels;
+    in property <[int]> custom-output-indices;
+    callback edit-custom(string, string, float);
+    callback custom-output-changed(string, int);
+    in property <string> monitor-name;
+    in property <string> stream-name;
+    callback rename-mix(bool, string);
+    in-out property <[ChannelRow]> channels;
+    in-out property <ChannelRow> sheet-ch;
+    in-out property <[string]> capture-options: ["None"];
+    in-out property <int> hidden-count: 0;
+
+    in-out property <float> monitor-level: 1.0;
+    in-out property <bool> monitor-muted: false;
+    in-out property <float> monitor-l: 0.0;
+    in-out property <float> monitor-r: 0.0;
+    in-out property <bool> listen-active: false;
+    in-out property <bool> listen-stream: false;
+    in-out property <[string]> output-options: ["Windows default"];
+    in-out property <int> monitor-output-index: 0;
+    in-out property <bool> monitor-fallback: false;
+
+    in-out property <float> stream-level: 1.0;
+    in-out property <bool> stream-muted: false;
+    in-out property <float> stream-l: 0.0;
+    in-out property <float> stream-r: 0.0;
+    in-out property <[string]> stream-output-options: ["Off"];
+    in-out property <int> stream-output-index: 0;
+    in property <[VirtualDeviceRow]> monitor-virtual-outputs;
+    in property <[VirtualDeviceRow]> stream-virtual-outputs;
+
+    in-out property <bool> virtual-stream: true;
+    in-out property <bool> virtual-monitor: true;
+    in-out property <bool> virtual-micfx: true;
+    in-out property <bool> sfx-in-micfx: false;
+
+    callback channel-level-changed(int, string, bool, float);
+    callback channel-mute-toggled(int, string, bool);
+    callback channel-link-toggled(int, string);
+    callback channel-rename(int, string);
+    callback channel-hide-toggled(int, string);
+    callback channel-show-all();
+    callback channel-capture-changed(int, int);
+    callback channel-show-windows-toggled(int, bool);
+    callback channel-open-effects(int, string);
+
+    callback master-level-changed(bool, float);
+    callback master-mute-toggled(bool);
+    callback listen-toggled(bool);
+    callback output-changed(bool, int);
+    callback monitor-fallback-toggled(bool);
+    callback virtual-output-toggled(int);
+}
+
+export global MicState {
+    in-out property <string> device-name: "Elgato Wave:3";
+    in-out property <string> subtitle: "48 kHz";
+    in-out property <bool> hardware-available: false;
+    in-out property <bool> mic-muted: false;
+    in-out property <float> gain-norm: 0.5;
+    in-out property <string> gain-label: "25.0 dB";
+    in-out property <float> level-l: 0.0;
+    in-out property <float> level-r: 0.0;
+    in-out property <bool> clipguard: false;
+    in-out property <float> headphones-norm: 0.5;
+    in-out property <string> headphones-label: "−20.0 dB";
+    in-out property <bool> hp-muted: false;
+    in-out property <float> pc-mix: 0.5;
+    in-out property <int> dial-index: 0;
+    in-out property <int> led-dir: 0;
+    in-out property <bool> led-dir-available: true;
+
+    in-out property <int> low-cut: 0;
+    in-out property <bool> gain-lock: false;
+    in-out property <bool> voice-focus: false;
+    in-out property <float> voice-strength: 0.5;
+
+    in-out property <bool> sc-recording: false;
+    in-out property <bool> sc-playing: false;
+    in-out property <bool> sc-has-take: false;
+    in-out property <string> sc-time: "0:00";
+    in-out property <[float]> sc-waveform: [];
+    in-out property <int> sc-played-bars: 0;
+    in-out property <bool> sc-ab-fx: true;
+    in-out property <bool> sc-preview-dsp: true;
+    in-out property <bool> sc-preview-low-cut: true;
+    in-out property <bool> sc-preview-speech: true;
+    in-out property <bool> sc-preview-vst: true;
+
+    callback toggle-mic-mute();
+    callback set-gain(float);
+    in property <bool> wave3-controls;
+    in property <bool> xlr-controls;
+    in property <bool> phantom;
+    in property <bool> low-impedance;
+    in property <bool> has-impedance;
+    in property <bool> has-brightness;
+    in property <float> brightness;
+    in property <bool> fx-low-cut;
+    in property <bool> fx-expander;
+    in property <bool> fx-voice-tune;
+    in property <bool> fx-compressor;
+    in property <float> fx-strength;
+    in property <float> fx-ring;
+    in property <float> fx-meter;
+    in property <string> fx-gain-color;
+    in property <string> fx-hp-color;
+    in property <string> fx-mix-color;
+    callback change-fx-low-cut(bool);
+    callback change-fx-expander(bool);
+    callback change-fx-voice-tune(bool);
+    callback change-fx-compressor(bool);
+    callback change-fx-strength(float);
+    callback change-fx-ring(float);
+    callback change-fx-meter(float);
+    in property <bool> wave-fx;
+    in property <bool> wave-pro;
+    in property <bool> fx-lights;
+    callback change-fx-color(int, string);
+    callback set-phantom(bool);
+    callback set-impedance(bool);
+    callback set-brightness(float);
+    callback toggle-clipguard(bool);
+    callback set-headphones(float);
+    callback toggle-hp-mute();
+    callback set-pc-mix(float);
+    callback set-dial(int);
+    callback set-led-dir(int);
+    callback set-low-cut(int);
+    callback toggle-gain-lock(bool);
+    callback toggle-voice-focus(bool);
+    callback set-voice-strength(float);
+
+    callback sc-record-toggle();
+    callback sc-play-toggle();
+    callback sc-ab-changed(bool);
+    callback sc-preview-changed(int, bool);
+}
+
+export global EffectsState {
+    in property <bool> virtual-channel;
+    in property <bool> virtual-voice;
+    in property <float> virtual-strength;
+    callback set-virtual-voice(bool,float);
+    in-out property <bool> bypass-all: false;
+    in-out property <bool> gate-on: false;
+    in-out property <bool> gate-open: false;
+    in-out property <float> gate-thresh: 0.35;
+    in-out property <string> gate-thresh-label: "−49 dB";
+    in-out property <float> gate-attack: 0.1;
+    in-out property <string> gate-attack-label: "5 ms";
+    in-out property <float> gate-hold: 0.25;
+    in-out property <string> gate-hold-label: "80 ms";
+    in-out property <float> gate-release: 0.3;
+    in-out property <string> gate-release-label: "140 ms";
+    in-out property <float> gate-input-l: 0.0;
+    in-out property <float> gate-input-r: 0.0;
+
+    in-out property <bool> eq-on: false;
+    in-out property <int> eq-preset: 0;
+    in-out property <bool> hpf-on: false;
+    in-out property <float> low-gain: 0.5;
+    in-out property <float> mid-gain: 0.5;
+    in-out property <float> high-gain: 0.5;
+    in-out property <string> low-label: "0.0 dB";
+    in-out property <string> mid-label: "0.0 dB";
+    in-out property <string> high-label: "0.0 dB";
+
+    in-out property <bool> comp-on: false;
+    in-out property <float> comp-thresh: 0.5;
+    in-out property <string> comp-thresh-label: "−18 dB";
+    in-out property <float> comp-ratio: 0.3;
+    in-out property <string> comp-ratio-label: "3.0 : 1";
+    in-out property <float> comp-makeup: 0.1;
+    in-out property <string> comp-makeup-label: "+0.0 dB";
+    in-out property <float> comp-gr-norm: 0.0;
+    in-out property <string> comp-gr-label: "0.0 dB";
+    in-out property <bool> comp-peak-mode: false;
+    in-out property <float> voice-dereverb: 1.0;
+    in-out property <float> voice-noise: 1.0;
+    in-out property <bool> voice-auto-makeup: true;
+
+    in-out property <[VstRow]> vsts;
+    in-out property <int> selected-vst: 0;
+
+    callback select-channel(int, string);
+    callback toggle-bypass-all(bool);
+    callback toggle-module(EffectModule, bool);
+    callback set-eq-preset(int);
+    callback toggle-hpf(bool);
+    callback set-parameter(EffectParam, float);
+    callback set-comp-peak-mode(bool);
+    callback set-voice-tuning(float, float, bool);
+    in-out property <bool> can-paste;
+    in-out property <bool> busy;
+    callback vst-copy(int);
+    callback vst-paste();
+    callback vst-rename(int, string);
+    callback vst-move(int, int);
+    callback vst-preset(int, bool);
+    callback rack-file(bool);
+    callback vst-add();
+    callback vst-toggle(int, bool);
+    callback vst-open-editor(int);
+    callback vst-remove(int);
+    callback vst-bus-toggle(int, EffectBus);
+}
+
+export struct AppColumnRow {
+    col-index: int,
+    route: string,
+    name: string,
+    icon: image,
+}
+
+export global AppsState {
+    in-out property <string> routing-hint;
+    in-out property <[AppColumnRow]> columns;
+    in-out property <[AppSessionRow]> apps;
+    in-out property <bool> dragging: false;
+    callback route-app(int, int);
+    callback toggle-auto-route(int, bool);
+}
+
+export struct UpdateCardData {
+    look: string,
+    icon-kind: int,
+    title: string,
+    sub: string,
+    bar: int,
+    fraction: float,
+    status: string,
+    bullets: [string],
+    action-label: string,
+    action-primary: bool,
+    action-enabled: bool,
+    has-notes-link: bool,
+}
+
+export struct VirtualRouteRow { id: string, name: string, gain: int }
+
+export global SettingsState {
+    in property <[VirtualDeviceRow]> virtual-devices;
+    in property <[VirtualRouteRow]> virtual-routes;
+    in property <[string]> virtual-outputs;
+    in-out property <int> virtual-output-index;
+    in property <bool> virtual-setup;
+    in property <bool> virtual-busy;
+    in property <bool> virtual-restore-default: true;
+    in property <string> virtual-status;
+    in property <bool> virtual-service-installed;
+    in property <bool> virtual-service-busy;
+    in property <string> virtual-service-status;
+    callback change-virtual-service(bool);
+    callback sync-virtual-devices();
+    callback virtual-preset(int);
+    callback skip-virtual-setup();
+    callback virtual-add(int, string);
+    callback virtual-edit(string, int, string);
+    callback virtual-select-output(int);
+    callback virtual-set-route(string, string);
+    callback virtual-set-restore(bool);
+    in property <bool> elgato-install-available;
+    in property <bool> elgato-install-busy;
+    in property <string> elgato-install-status;
+    callback install-elgato-driver();
+    in-out property <int> startup-mode: 0;
+    in-out property <bool> hide-on-close: true;
+    in-out property <bool> keep-mix-on-quit: false;
+    in-out property <int> capture-buf-idx: 1;
+    in-out property <int> playback-buf-idx: 1;
+    in-out property <bool> exclusive-monitor: false;
+    in-out property <bool> ultra-low-latency: false;
+    in-out property <string> latency-summary: "Monitor off";
+    in-out property <bool> vst-sandbox: false;
+    in-out property <string> device-name: "Elgato Wave:3";
+    in-out property <[string]> device-options: ["Auto"];
+    in-out property <int> device-index: 0;
+    in-out property <string> firmware-version: "Unavailable";
+    in-out property <int> sample-rate-idx: 0;
+    in-out property <bool> firmware-update-available: false;
+    in-out property <string> firmware-button-label: "Up to date";
+    in-out property <bool> stream-deck-available: false;
+    in-out property <bool> stream-deck-enabled: false;
+    in-out property <string> app-version: "v0.1.0";
+    in-out property <UpdateCardData> update-card: {
+        look: "",
+        icon-kind: 0,
+        title: "OpenWave",
+        sub: "",
+        bar: 0,
+        fraction: 0.0,
+        status: "",
+        bullets: [],
+        action-label: "Check for updates",
+        action-primary: false,
+        action-enabled: true,
+        has-notes-link: false,
+    };
+
+    in-out property <bool> modal-open: false;
+    in-out property <string> modal-title: "";
+    in-out property <string> modal-body: "";
+    in-out property <bool> modal-busy: false;
+    in-out property <string> modal-confirm-label: "";
+
+    callback set-startup-mode(int);
+    callback toggle-hide-on-close(bool);
+    callback toggle-keep-mix-on-quit(bool);
+    in-out property <int> language;
+    callback appearance-changed();
+    callback set-capture-buf(int);
+    callback set-playback-buf(int);
+    callback toggle-exclusive-monitor(bool);
+    callback toggle-ultra-low-latency(bool);
+    in-out property <bool> vst-auto-scale;
+    in property <[PluginRow]> plugins;
+    in property <string> vst2-folder;
+    in property <string> vst3-folder;
+    in property <string> scan-status;
+    in property <bool> scanning;
+    in property <bool> can-resume;
+    in property <bool> notify-plugins;
+    callback plugin-folder(int, bool);
+    callback scan-plugins(bool);
+    callback notify-plugins-changed(bool);
+    callback add-plugin(int);
+    callback toggle-vst-auto-scale(bool);
+    callback toggle-vst-sandbox(bool);
+    callback select-device(int);
+    callback refresh-devices();
+    callback set-sample-rate(int);
+    in property <bool> can-pick-firmware;
+    callback update-firmware(bool);
+    callback toggle-stream-deck(bool);
+    callback install-plugin();
+    callback send-deck-profile();
+    callback import-wave-link();
+    in-out property <bool> daily-backups;
+    in-out property <[string]> profiles;
+    callback daily-backup-changed(bool);
+    callback refresh-profiles();
+    callback manage-profile(string, bool, bool);
+    callback save-backup();
+    callback restore-backup();
+    callback forget-effects();
+    callback update-action();
+    callback open-release-notes();
+    callback open-github();
+    callback modal-confirm();
+    callback modal-close();
+}

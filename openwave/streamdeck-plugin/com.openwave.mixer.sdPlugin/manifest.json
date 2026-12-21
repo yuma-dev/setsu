@@ -1,0 +1,213 @@
+{
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
+  "UUID": "com.openwave.mixer",
+  "Name": "OpenWave",
+  "Version": "1.1.0.0",
+  "Author": "OpenWave",
+  "Description": "Control OpenWave audio mixer channels, monitor/stream mixes, Wave:3 hardware controls, and effects.",
+  "Category": "OpenWave",
+  "CategoryIcon": "imgs/category",
+  "Icon": "imgs/plugin",
+  "URL": "https://github.com/openwave",
+  "CodePath": "bin/plugin.mjs",
+  "PropertyInspectorPath": "ui/pi.html",
+  "SDKVersion": 2,
+  "Nodejs": {
+    "Version": "20"
+  },
+  "Software": {
+    "MinimumVersion": "6.5"
+  },
+  "OS": [
+    {
+      "Platform": "windows",
+      "MinimumVersion": "10"
+    }
+  ],
+  "Actions": [
+    {
+      "UUID": "com.openwave.mixer.input-mute",
+      "Name": "Input Mute",
+      "Tooltip": "Mute, unmute, or toggle an OpenWave input channel.",
+      "Icon": "imgs/actions/input-mute",
+      "Controllers": ["Keypad"],
+      "States": [
+        {
+          "Image": "imgs/states/input-unmuted",
+          "TitleAlignment": "bottom",
+          "FontSize": "11"
+        },
+        {
+          "Image": "imgs/states/input-muted",
+          "TitleAlignment": "bottom",
+          "FontSize": "11"
+        }
+      ],
+      "UserTitleEnabled": true
+    },
+    {
+      "UUID": "com.openwave.mixer.input-volume",
+      "Name": "Input Volume",
+      "Tooltip": "Adjust or set an OpenWave input channel volume (Keypad & Stream Deck+ Dial).",
+      "Icon": "imgs/actions/input-volume",
+      "Controllers": ["Keypad", "Encoder"],
+      "Encoder": {
+        "layout": "$B1",
+        "TriggerDescription": {
+          "Rotate": "Adjust Volume",
+          "Push": "Toggle Mute",
+          "Touch": "Toggle Mute"
+        }
+      },
+      "States": [
+        {
+          "Image": "imgs/states/volume",
+          "TitleAlignment": "bottom",
+          "FontSize": "11"
+        },
+        {
+          "Image": "imgs/states/input-muted",
+          "TitleAlignment": "bottom",
+          "FontSize": "11"
+        }
+      ],
+      "UserTitleEnabled": true
+    },
+    {
+      "UUID": "com.openwave.mixer.output-mute",
+      "Name": "Output Mute",
+      "Tooltip": "Mute, unmute, or toggle Monitor or Stream master output.",
+      "Icon": "imgs/actions/output-mute",
+      "Controllers": ["Keypad"],
+      "States": [
+        {
+          "Image": "imgs/states/output-unmuted",
+          "TitleAlignment": "bottom",
+          "FontSize": "11"
+        },
+        {
+          "Image": "imgs/states/output-muted",
+          "TitleAlignment": "bottom",
+          "FontSize": "11"
+        }
+      ],
+      "UserTitleEnabled": true
+    },
+    {
+      "UUID": "com.openwave.mixer.output-volume",
+      "Name": "Output Volume",
+      "Tooltip": "Adjust or set Monitor or Stream master volume (Keypad & Stream Deck+ Dial).",
+      "Icon": "imgs/actions/output-volume",
+      "Controllers": ["Keypad", "Encoder"],
+      "Encoder": {
+        "layout": "$B1",
+        "TriggerDescription": {
+          "Rotate": "Adjust Output Volume",
+          "Push": "Toggle Output Mute",
+          "Touch": "Toggle Output Mute"
+        }
+      },
+      "States": [
+        {
+          "Image": "imgs/states/output-volume",
+          "TitleAlignment": "bottom",
+          "FontSize": "11"
+        },
+        {
+          "Image": "imgs/states/output-muted",
+          "TitleAlignment": "bottom",
+          "FontSize": "11"
+        }
+      ],
+      "UserTitleEnabled": true
+    },
+    {
+      "UUID": "com.openwave.mixer.switch-output",
+      "Name": "Switch Monitoring Mix",
+      "Tooltip": "Switch headphone audition between Monitor Mix and Stream Mix.",
+      "Icon": "imgs/actions/switch-output",
+      "Controllers": ["Keypad"],
+      "States": [
+        {
+          "Image": "imgs/states/mix-monitor",
+          "TitleAlignment": "bottom",
+          "FontSize": "11"
+        },
+        {
+          "Image": "imgs/states/mix-stream",
+          "TitleAlignment": "bottom",
+          "FontSize": "11"
+        }
+      ],
+      "UserTitleEnabled": true
+    },
+    {
+      "UUID": "com.openwave.mixer.switch-device",
+      "Name": "Switch Monitoring Device",
+      "Tooltip": "Switch the monitor between two output devices.",
+      "Icon": "imgs/actions/switch-output",
+      "Controllers": ["Keypad"],
+      "States": [
+        {
+          "Image": "imgs/states/mix-monitor",
+          "TitleAlignment": "bottom",
+          "FontSize": "11"
+        },
+        {
+          "Image": "imgs/states/mix-stream",
+          "TitleAlignment": "bottom",
+          "FontSize": "11"
+        }
+      ],
+      "UserTitleEnabled": true
+    },
+    {
+      "UUID": "com.openwave.mixer.mic-control",
+      "Name": "Mic Hardware Control",
+      "Tooltip": "Control Wave:3 hardware Mute, Clipguard, Gain, Low Cut, or Speech Enhancement.",
+      "Icon": "imgs/actions/mic-control",
+      "Controllers": ["Keypad", "Encoder"],
+      "Encoder": {
+        "layout": "$B1",
+        "TriggerDescription": {
+          "Rotate": "Adjust Gain",
+          "Push": "Toggle Control",
+          "Touch": "Toggle Control"
+        }
+      },
+      "States": [
+        {
+          "Image": "imgs/states/mic-off",
+          "TitleAlignment": "bottom",
+          "FontSize": "11"
+        },
+        {
+          "Image": "imgs/states/mic-on",
+          "TitleAlignment": "bottom",
+          "FontSize": "11"
+        }
+      ],
+      "UserTitleEnabled": true
+    },
+    {
+      "UUID": "com.openwave.mixer.effect-toggle",
+      "Name": "Toggle Effect / Bypass",
+      "Tooltip": "Toggle an audio effect or bypass all effects on an OpenWave channel.",
+      "Icon": "imgs/actions/effect-toggle",
+      "Controllers": ["Keypad"],
+      "States": [
+        {
+          "Image": "imgs/states/effect-on",
+          "TitleAlignment": "bottom",
+          "FontSize": "11"
+        },
+        {
+          "Image": "imgs/states/effect-off",
+          "TitleAlignment": "bottom",
+          "FontSize": "11"
+        }
+      ],
+      "UserTitleEnabled": true
+    }
+  ]
+}

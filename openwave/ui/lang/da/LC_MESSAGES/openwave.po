@@ -1,0 +1,588 @@
+msgid ""
+msgstr ""
+"Language: da\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgctxt "OpenWave"
+msgid "Mixer"
+msgstr "Mixer"
+
+msgctxt "OpenWave"
+msgid "Microphone"
+msgstr "Mikrofon"
+
+msgctxt "OpenWave"
+msgid "Effects"
+msgstr "Effekter"
+
+msgctxt "OpenWave"
+msgid "Apps"
+msgstr "Apps"
+
+msgctxt "OpenWave"
+msgid "Settings"
+msgstr "Indstillinger"
+
+msgctxt "OpenWave"
+msgid "General"
+msgstr "Generelt"
+
+msgctxt "OpenWave"
+msgid "Appearance"
+msgstr "Udseende"
+
+msgctxt "OpenWave"
+msgid "Audio"
+msgstr "Lyd"
+
+msgctxt "OpenWave"
+msgid "Plugins"
+msgstr "Plugins"
+
+msgctxt "OpenWave"
+msgid "Hardware & Firmware"
+msgstr "Hardware og firmware"
+
+msgctxt "OpenWave"
+msgid "Virtual Devices"
+msgstr "Virtuelle enheder"
+
+msgctxt "OpenWave"
+msgid "Backups"
+msgstr "Sikkerhedskopier"
+
+msgctxt "OpenWave"
+msgid "About"
+msgstr "Om"
+
+msgctxt "OpenWave"
+msgid "Language"
+msgstr "Sprog"
+
+msgctxt "OpenWave"
+msgid "Theme"
+msgstr "Tema"
+
+msgctxt "OpenWave"
+msgid "Dark"
+msgstr "Mørkt"
+
+msgctxt "OpenWave"
+msgid "Light"
+msgstr "Lyst"
+
+msgctxt "OpenWave"
+msgid "Reduce motion"
+msgstr "Reducer bevægelse"
+
+msgctxt "OpenWave"
+msgid "Channels"
+msgstr "Kanaler"
+
+msgctxt "OpenWave"
+msgid "Matrix"
+msgstr "Matrix"
+
+msgctxt "OpenWave"
+msgid "Add mix"
+msgstr "Tilføj mix"
+
+msgctxt "OpenWave"
+msgid "Compact"
+msgstr "Kompakt"
+
+msgctxt "OpenWave"
+msgid "Full mixer"
+msgstr "Fuld mixer"
+
+msgctxt "OpenWave"
+msgid "Profiles"
+msgstr "Profiler"
+
+msgctxt "OpenWave"
+msgid "Automatic backups"
+msgstr "Automatisk sikkerhedskopiering"
+
+msgctxt "OpenWave"
+msgid "Save profile"
+msgstr "Gem profil"
+
+msgctxt "OpenWave"
+msgid "Rename"
+msgstr "Omdøb"
+
+msgctxt "OpenWave"
+msgid "Remove"
+msgstr "Fjern"
+
+msgctxt "OpenWave"
+msgid "Cancel"
+msgstr "Annuller"
+
+msgctxt "OpenWave"
+msgid "Close"
+msgstr "Luk"
+
+msgctxt "OpenWave"
+msgid "Add"
+msgstr "Tilføj"
+
+msgctxt "OpenWave"
+msgid "Delete"
+msgstr "Slet"
+
+msgctxt "OpenWave"
+msgid "Refresh"
+msgstr "Opdater"
+
+msgctxt "OpenWave"
+msgid "Scan folders"
+msgstr "Scan mapper"
+
+msgctxt "OpenWave"
+msgid "Show plugins"
+msgstr "Vis plugins"
+
+msgctxt "OpenWave"
+msgid "Copy effect"
+msgstr "Kopiér effekt"
+
+msgctxt "OpenWave"
+msgid "Paste effect"
+msgstr "Indsæt effekt"
+
+msgctxt "OpenWave"
+msgid "48 V phantom power"
+msgstr "48 V fantomspænding"
+
+msgctxt "OpenWave"
+msgid "Check microphone compatibility first."
+msgstr "Kontrollér først mikrofonens kompatibilitet."
+
+msgctxt "OpenWave"
+msgid "Enable 48 V"
+msgstr "Aktivér 48 V"
+
+msgctxt "OpenWave"
+msgid "Low impedance headphones"
+msgstr "Hovedtelefoner med lav impedans"
+
+msgctxt "OpenWave"
+msgid "Mute LED brightness"
+msgstr "Lysstyrke for mute-LED"
+
+msgctxt "OpenWave"
+msgid "Onboard DSP"
+msgstr "Indbygget DSP"
+
+msgctxt "OpenWave"
+msgid "Onboard low cut"
+msgstr "Indbygget højpasfilter"
+
+msgctxt "OpenWave"
+msgid "Expander"
+msgstr "Expander"
+
+msgctxt "OpenWave"
+msgid "Compressor"
+msgstr "Kompressor"
+
+msgctxt "OpenWave"
+msgid "Voice Tune strength"
+msgstr "Voice Tune-styrke"
+
+msgctxt "OpenWave"
+msgid "Ring brightness"
+msgstr "Ringens lysstyrke"
+
+msgctxt "OpenWave"
+msgid "Meter brightness"
+msgstr "Målerens lysstyrke"
+
+msgctxt "OpenWave"
+msgid "Gain color"
+msgstr "Farve for gain"
+
+msgctxt "OpenWave"
+msgid "Headphone color"
+msgstr "Farve for hovedtelefoner"
+
+msgctxt "OpenWave"
+msgid "Mix color"
+msgstr "Farve for mix"
+
+msgctxt "OpenWave"
+msgid "Headphones"
+msgstr "Hovedtelefoner"
+
+msgctxt "OpenWave"
+msgid "Low cut"
+msgstr "Højpasfilter"
+
+msgctxt "OpenWave"
+msgid "Gain Lock"
+msgstr "Lås gain"
+
+msgctxt "OpenWave"
+msgid "Muted"
+msgstr "Slået fra"
+
+msgctxt "OpenWave"
+msgid "Mute mic"
+msgstr "Slå mikrofon fra"
+
+msgctxt "OpenWave"
+msgid "Mic muted"
+msgstr "Mikrofon slået fra"
+
+msgctxt "OpenWave"
+msgid "Mute"
+msgstr "Slå fra"
+
+msgctxt "OpenWave"
+msgid "Unavailable"
+msgstr "Ikke tilgængelig"
+
+msgctxt "OpenWave"
+msgid "Name"
+msgstr "Navn"
+
+msgctxt "OpenWave"
+msgid "Capture device"
+msgstr "Optageenhed"
+
+msgctxt "OpenWave"
+msgid "Link Monitor & Stream"
+msgstr "Forbind monitor og stream"
+
+msgctxt "OpenWave"
+msgid "Show in Windows"
+msgstr "Vis i Windows"
+
+msgctxt "OpenWave"
+msgid "Edit in Effects"
+msgstr "Rediger i Effekter"
+
+msgctxt "OpenWave"
+msgid "Hide channel"
+msgstr "Skjul kanal"
+
+msgctxt "OpenWave"
+msgid "Remove from Windows"
+msgstr "Fjern fra Windows"
+
+msgctxt "OpenWave"
+msgid "Remove channel"
+msgstr "Fjern kanal"
+
+msgctxt "OpenWave"
+msgid "Add playback channel"
+msgstr "Tilføj afspilningskanal"
+
+msgctxt "OpenWave"
+msgid "Add channel"
+msgstr "Tilføj kanal"
+
+msgctxt "OpenWave"
+msgid "Virtual output"
+msgstr "Virtuel udgang"
+
+msgctxt "OpenWave"
+msgid "Device name"
+msgstr "Enhedsnavn"
+
+msgctxt "OpenWave"
+msgid "Confirm removal"
+msgstr "Bekræft fjernelse"
+
+msgctxt "OpenWave"
+msgid "Save"
+msgstr "Gem"
+
+msgctxt "OpenWave"
+msgid "Input"
+msgstr "Indgang"
+
+msgctxt "OpenWave"
+msgid "Master"
+msgstr "Hovedniveau"
+
+msgctxt "OpenWave"
+msgid "Show hidden"
+msgstr "Vis skjulte"
+
+msgctxt "OpenWave"
+msgid "Opening audio inputs…"
+msgstr "Åbner lydindgange…"
+
+msgctxt "OpenWave"
+msgid "Add virtual output…"
+msgstr "Tilføj virtuel udgang…"
+
+msgctxt "OpenWave"
+msgid "Add custom mix"
+msgstr "Tilføj eget mix"
+
+msgctxt "OpenWave"
+msgid "Add Monitor Mix output"
+msgstr "Tilføj monitorudgang"
+
+msgctxt "OpenWave"
+msgid "Add Stream Mix output"
+msgstr "Tilføj streamudgang"
+
+msgctxt "OpenWave"
+msgid "Windows default"
+msgstr "Windows-standard"
+
+msgctxt "OpenWave"
+msgid "Off"
+msgstr "Fra"
+
+msgctxt "OpenWave"
+msgid "None"
+msgstr "Ingen"
+
+msgctxt "OpenWave"
+msgid "In use"
+msgstr "I brug"
+
+msgctxt "OpenWave"
+msgid "Open OpenWave"
+msgstr "Åbn OpenWave"
+
+msgctxt "OpenWave"
+msgid "Monitor Mix"
+msgstr "Monitormix"
+
+msgctxt "OpenWave"
+msgid "Stream Mix"
+msgstr "Streammix"
+
+msgctxt "OpenWave"
+msgid "Bypassed"
+msgstr "Omgået"
+
+msgctxt "OpenWave"
+msgid "Bypass all"
+msgstr "Omgå alle"
+
+msgctxt "OpenWave"
+msgid "Add VST"
+msgstr "Tilføj VST"
+
+msgctxt "OpenWave"
+msgid "Append rack"
+msgstr "Tilføj kæde"
+
+msgctxt "OpenWave"
+msgid "Export rack"
+msgstr "Eksportér kæde"
+
+msgctxt "OpenWave"
+msgid "High-pass 80 Hz"
+msgstr "Højpas 80 Hz"
+
+msgctxt "OpenWave"
+msgid "Low"
+msgstr "Bas"
+
+msgctxt "OpenWave"
+msgid "Mid"
+msgstr "Mellemtone"
+
+msgctxt "OpenWave"
+msgid "High"
+msgstr "Diskant"
+
+msgctxt "OpenWave"
+msgid "Noise Gate"
+msgstr "Støjport"
+
+msgctxt "OpenWave"
+msgid "Open"
+msgstr "Åben"
+
+msgctxt "OpenWave"
+msgid "Closed"
+msgstr "Lukket"
+
+msgctxt "OpenWave"
+msgid "Threshold"
+msgstr "Tærskel"
+
+msgctxt "OpenWave"
+msgid "Attack"
+msgstr "Anslag"
+
+msgctxt "OpenWave"
+msgid "Hold"
+msgstr "Holdetid"
+
+msgctxt "OpenWave"
+msgid "Release"
+msgstr "Udklingning"
+
+msgctxt "OpenWave"
+msgid "Peak"
+msgstr "Spids"
+
+msgctxt "OpenWave"
+msgid "Ratio"
+msgstr "Forhold"
+
+msgctxt "OpenWave"
+msgid "Makeup"
+msgstr "Kompensation"
+
+msgctxt "OpenWave"
+msgid "Dereverb (shared)"
+msgstr "Rumklangsreduktion (delt)"
+
+msgctxt "OpenWave"
+msgid "Noise floor"
+msgstr "Støjgulv"
+
+msgctxt "OpenWave"
+msgid "Auto-makeup"
+msgstr "Automatisk kompensation"
+
+msgctxt "OpenWave"
+msgid "Open editor"
+msgstr "Åbn editor"
+
+msgctxt "OpenWave"
+msgid "Move left"
+msgstr "Til venstre"
+
+msgctxt "OpenWave"
+msgid "Move right"
+msgstr "Til højre"
+
+msgctxt "OpenWave"
+msgid "Load preset"
+msgstr "Indlæs preset"
+
+msgctxt "OpenWave"
+msgid "Save preset"
+msgstr "Gem preset"
+
+msgctxt "OpenWave"
+msgid "Active in mixes"
+msgstr "Aktiv i mix"
+
+msgctxt "OpenWave"
+msgid "Available plugins"
+msgstr "Tilgængelige plugins"
+
+msgctxt "OpenWave"
+msgid "Manage"
+msgstr "Administrer"
+
+msgctxt "OpenWave"
+msgid "Continue scanning"
+msgstr "Fortsæt scanning"
+
+msgctxt "OpenWave"
+msgid "Flat"
+msgstr "Flad"
+
+msgctxt "OpenWave"
+msgid "Broadcast"
+msgstr "Radio"
+
+msgctxt "OpenWave"
+msgid "Warmth"
+msgstr "Varme"
+
+msgctxt "OpenWave"
+msgid "Presence"
+msgstr "Nærvær"
+
+msgctxt "OpenWave"
+msgid "3-Band"
+msgstr "3 bånd"
+
+msgctxt "OpenWave"
+msgid "3-Band EQ"
+msgstr "3-bånds EQ"
+
+msgctxt "OpenWave"
+msgid "VST2 folder"
+msgstr "VST2-mappe"
+
+msgctxt "OpenWave"
+msgid "VST3 folder"
+msgstr "VST3-mappe"
+
+msgctxt "OpenWave"
+msgid "Standard folders only"
+msgstr "Kun standardmapper"
+
+msgctxt "OpenWave"
+msgid "Clear"
+msgstr "Ryd"
+
+msgctxt "OpenWave"
+msgid "Choose…"
+msgstr "Vælg…"
+
+msgctxt "OpenWave"
+msgid "Inform on new plugins"
+msgstr "Giv besked om nye plugins"
+
+msgctxt "OpenWave"
+msgid "Available"
+msgstr "Tilgængelig"
+
+msgctxt "OpenWave"
+msgid "Broken"
+msgstr "Defekt"
+
+msgctxt "OpenWave"
+msgid "Instrument"
+msgstr "Instrument"
+
+msgctxt "OpenWave"
+msgid "Incompatible"
+msgstr "Inkompatibel"
+
+msgctxt "OpenWave"
+msgid "Wave Link 2 settings"
+msgstr "Indstillinger for Wave Link 2"
+
+msgctxt "OpenWave"
+msgid "Import"
+msgstr "Importér"
+
+msgctxt "OpenWave"
+msgid "OpenWave backup"
+msgstr "OpenWave-sikkerhedskopi"
+
+msgctxt "OpenWave"
+msgid "Save…"
+msgstr "Gem…"
+
+msgctxt "OpenWave"
+msgid "Restore…"
+msgstr "Gendan…"
+
+msgctxt "OpenWave"
+msgid "Saved effects"
+msgstr "Gemte effekter"
+
+msgctxt "OpenWave"
+msgid "Forget all"
+msgstr "Glem alle"
+
+msgctxt "OpenWave"
+msgid "New profile name"
+msgstr "Nyt profilnavn"
+
+msgctxt "OpenWave"
+msgid "Restore"
+msgstr "Gendan"
+
+msgctxt "OpenWave"
+msgid "Confirm delete"
+msgstr "Bekræft sletning"

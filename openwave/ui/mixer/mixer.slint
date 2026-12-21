@@ -1,0 +1,948 @@
+import { Theme } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { Ui, Page, MixerState, MicState, SettingsState, ChannelRow, VirtualDeviceRow } from "../state.slint";
+import { Icon, AppIcon, SectionLabel, Toggle, Slider, Dropdown, IconButton, Button, ButtonKind, Divider, ListRow } from "../components/basics.slint";
+import { Fader, HMeter } from "../components/audio.slint";
+
+component MixMuteIcon inherits Rectangle {
+    in property <image> icon;
+    in property <bool> muted;
+    callback clicked();
+    width: 28px;
+    height: 28px;
+    border-radius: Theme.r-chip;
+    background: ta.has-hover ? Theme.surface-2 : transparent;
+    Icon {
+        source: root.icon;
+        tint: root.muted ? Theme.danger : Theme.dim;
+        size: 16px;
+    }
+    if root.muted: Rectangle {
+        width: 18px;
+        height: 1.5px;
+        background: Theme.danger;
+        transform-rotation: -45deg;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component FxPill inherits Rectangle {
+    in property <bool> on;
+    callback clicked();
+    width: 36px;
+    height: 20px;
+    border-radius: 10px;
+    background: on ? Theme.ok : transparent;
+    border-width: 1px;
+    border-color: on ? Theme.ok : Theme.dim.with-alpha(0.5);
+    Icon {
+        source: Icons.activity;
+        tint: root.on ? #111112 : Theme.dim;
+        size: 13px;
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component ChannelStrip inherits Rectangle {
+    in property <ChannelRow> ch;
+
+    property <bool> selected: Ui.sheet-open && MixerState.sheet-ch.raw-name == ch.raw-name;
+
+    horizontal-stretch: 1;
+    min-width: 132px;
+    background: Theme.surface;
+    border-radius: Theme.r-card;
+    private property <bool> clipping: max(ch.peak-l, ch.peak-r) >= 1;
+    border-width: clipping ? 2px : selected ? 1px : 0px;
+    border-color: clipping ? Theme.danger : Theme.line-strong;
+
+    VerticalLayout {
+        padding: 10px;
+        spacing: 9px;
+
+        HorizontalLayout {
+            vertical-stretch: 0;
+            height: 24px;
+            spacing: 7px;
+            Rectangle {
+                y: 1px;
+                width: 22px;
+                height: 22px;
+                border-radius: 5px;
+                background: root.ch.tint;
+                Icon { source: root.ch.icon; tint: #ffffff; size: 13px; }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.ch.name;
+                color: Theme.text;
+                font-size: Theme.font;
+                font-weight: 500;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            IconButton {
+                icon: Icons.chevron-down;
+                size: 22px;
+                icon-size: 14px;
+                on: root.selected;
+                clicked => {
+                    Ui.sheet-channel = root.ch.index;
+                    MixerState.sheet-ch = root.ch;
+                    Ui.sheet-open = true;
+                }
+            }
+        }
+
+        HMeter {
+            left: root.ch.level-l;
+            right: root.ch.level-r;
+            peak: max(root.ch.peak-l, root.ch.peak-r);
+            dim: root.ch.monitor-muted && root.ch.stream-muted;
+        }
+
+        Rectangle {
+            vertical-stretch: 0;
+            height: 36px;
+            border-radius: Theme.r-control;
+            background: Theme.recessed;
+
+            if root.ch.hero: HorizontalLayout {
+                alignment: center;
+                spacing: 7px;
+                Icon {
+                    y: (parent.height - self.height) / 2;
+                    source: MicState.mic-muted ? Icons.mic-off : Icons.mic;
+                    tint: MicState.mic-muted ? Theme.danger : Theme.text;
+                    size: 15px;
+                }
+                Text {
+                    text: MicState.mic-muted ? @tr("OpenWave" => "Muted") : MicState.gain-label;
+                    color: MicState.mic-muted ? Theme.danger : Theme.dim;
+                    font-size: Theme.font-small;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                }
+            }
+            if root.ch.hero: TouchArea {
+                mouse-cursor: pointer;
+                clicked => { MicState.toggle-mic-mute(); }
+            }
+
+            if !root.ch.hero && root.ch.apps.length > 0: HorizontalLayout {
+                alignment: center;
+                spacing: 6px;
+                for app in root.ch.apps: Rectangle {
+                    width: 19px;
+                    height: 19px;
+                    y: 8.5px;
+                    if app.has-icon: AppIcon { source: app.icon; size: 19px; live: app.live; }
+                    if !app.has-icon: Icon { source: Icons.app-window; tint: app.live ? Theme.text : Theme.dim; size: 15px; }
+                }
+                if root.ch.extra-apps > 0: Rectangle {
+                    y: 8px;
+                    width: 24px;
+                    height: 20px;
+                    border-radius: 4px;
+                    background: Theme.surface-2;
+                    Text {
+                        text: "+" + root.ch.extra-apps;
+                        color: Theme.dim;
+                        font-size: Theme.font-micro;
+                        font-weight: 600;
+                    }
+                }
+            }
+
+            if !root.ch.hero && root.ch.apps.length == 0: HorizontalLayout {
+                alignment: center;
+                Icon { y: (parent.height - self.height) / 2; source: Icons.plus; tint: Theme.dim; size: 15px; }
+            }
+            if !root.ch.hero: TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    Ui.sheet-channel = root.ch.index;
+                    MixerState.sheet-ch = root.ch;
+                    Ui.sheet-open = true;
+                }
+            }
+        }
+
+        if !root.ch.available: VerticalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            spacing: 4px;
+            Text {
+                text: @tr("OpenWave" => "Unavailable");
+                color: Theme.danger;
+                font-size: Theme.font-small;
+                horizontal-alignment: center;
+            }
+            if root.ch.error-text != "": Text {
+                text: root.ch.error-text;
+                color: Theme.dim;
+                font-size: Theme.font-micro;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+
+        if root.ch.available: HorizontalLayout {
+            vertical-stretch: 1;
+            alignment: space-around;
+            padding-top: 6px;
+            padding-bottom: 4px;
+            Fader {
+                value: root.ch.monitor;
+                muted: root.ch.monitor-muted;
+                accent: Theme.fader-fill;
+                changed(v) => { MixerState.channel-level-changed(root.ch.index, root.ch.virtual-id, false, v); }
+            }
+            Fader {
+                value: root.ch.stream;
+                muted: root.ch.stream-muted;
+                accent: Theme.fader-fill;
+                changed(v) => { MixerState.channel-level-changed(root.ch.index, root.ch.virtual-id, true, v); }
+            }
+        }
+
+        HorizontalLayout {
+            vertical-stretch: 0;
+            alignment: space-around;
+            MixMuteIcon {
+                icon: Icons.headphones;
+                muted: root.ch.monitor-muted;
+                clicked => { MixerState.channel-mute-toggled(root.ch.index, root.ch.virtual-id, false); }
+            }
+            IconButton {
+                icon: Icons.link;
+                size: 24px;
+                icon-size: 13px;
+                on: root.ch.linked;
+                clicked => { MixerState.channel-link-toggled(root.ch.index, root.ch.virtual-id); }
+            }
+            MixMuteIcon {
+                icon: Icons.radio;
+                muted: root.ch.stream-muted;
+                clicked => { MixerState.channel-mute-toggled(root.ch.index, root.ch.virtual-id, true); }
+            }
+        }
+
+        HorizontalLayout {
+            vertical-stretch: 0;
+            height: 20px;
+            alignment: center;
+            FxPill {
+                on: root.ch.fx-on;
+                clicked => {
+                    MixerState.channel-open-effects(root.ch.index, root.ch.virtual-id);
+                    Ui.select-effects-channel(root.ch.index, root.ch.virtual-id);
+                    Ui.page = Page.effects;
+                }
+            }
+        }
+    }
+}
+
+component OutputRow inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <[string]> devices;
+    in property <int> current-device;
+    in property <float> level-l;
+    in property <float> level-r;
+    in property <float> value;
+    in property <bool> muted;
+    in property <bool> listening;
+    in property <bool> is-stream;
+    in property <[VirtualDeviceRow]> virtual-outputs;
+    callback add-output();
+    callback edit-output(VirtualDeviceRow);
+    height: 44px;
+    border-radius: Theme.r-card;
+    background: Theme.surface;
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 10px;
+        spacing: 12px;
+        Text {
+            width: 84px;
+            text: root.label;
+            overflow: elide;
+            color: Theme.dim;
+            font-size: Theme.font-small;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+        Dropdown {
+            y: 8px;
+            width: 244px;
+            icon: root.icon;
+            options: root.devices;
+            first-label: root.is-stream ? @tr("OpenWave" => "Off") : @tr("OpenWave" => "Windows default");
+            current: root.current-device;
+            occupied: root.is-stream ? MixerState.monitor-output-index : MixerState.stream-output-index;
+            extra-options: root.virtual-outputs;
+            menu-width: 360px;
+            opens-up: true;
+            add-label: @tr("OpenWave" => "Add virtual output…");
+            selected(i) => {
+                if root.is-stream {
+                    MixerState.stream-output-index = i;
+                } else {
+                    MixerState.monitor-output-index = i;
+                }
+                MixerState.output-changed(root.is-stream, i);
+            }
+            extra-selected(i) => { root.edit-output(root.virtual-outputs[i]); }
+            add => { root.add-output(); }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1.1;
+            alignment: center;
+            HMeter { left: root.level-l; right: root.level-r; dim: root.muted; bar-h: 5px; }
+        }
+        IconButton {
+            y: 9px;
+            icon: root.muted ? Icons.volume-x : Icons.volume-2;
+            tint: root.muted ? Theme.danger : Theme.dim;
+            clicked => { MixerState.master-mute-toggled(root.is-stream); }
+        }
+        Slider {
+            horizontal-stretch: 1;
+            y: 12px;
+            value: root.value;
+            fill: root.muted ? Theme.faint : Theme.fader-fill;
+            changed(v) => { MixerState.master-level-changed(root.is-stream, v); }
+        }
+        Rectangle {
+            y: 9px;
+            width: 28px;
+            height: 26px;
+            border-radius: Theme.r-chip;
+            background: root.listening ? Theme.ok : lta.has-hover ? Theme.surface-2 : transparent;
+            Icon {
+                source: Icons.headphones;
+                tint: root.listening ? #111112 : Theme.dim;
+                size: 14px;
+            }
+            lta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { MixerState.listen-toggled(root.is-stream); }
+            }
+        }
+    }
+}
+
+export component ChannelSheet inherits Rectangle {
+    in property <ChannelRow> ch;
+    property <bool> virtual-channel: ch.virtual-id != "";
+    property <bool> confirm-remove: false;
+    property <string> channel-id: ch.raw-name;
+    changed channel-id => { confirm-remove = false; }
+    width: 348px;
+    background: Theme.surface;
+    border-radius: Theme.r-sheet;
+    border-width: 1px;
+    border-color: Theme.line-strong;
+    cache-rendering-hint: true;
+    Rectangle {
+        x: -18px;
+        y: 4px;
+        width: 18px;
+        height: parent.height - 8px;
+        background: @linear-gradient(90deg, transparent 0%, Theme.shadow.with-alpha(0.32) 100%);
+    }
+    Flickable {
+        content-height: col.preferred-height;
+        col := VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 8px;
+                Icon { y: (parent.height - self.height) / 2; source: root.ch.icon; tint: Theme.dim; size: 17px; }
+                Text { horizontal-stretch: 1; text: root.ch.name; overflow: elide; color: Theme.text; font-size: Theme.font-xl; font-weight: 600; vertical-alignment: center; }
+                IconButton { icon: Icons.x; clicked => { root.confirm-remove = false; Ui.sheet-open = false; } }
+            }
+            VerticalLayout {
+                spacing: 5px;
+                SectionLabel { text: @tr("OpenWave" => "Name"); }
+                Rectangle {
+                    height: 30px;
+                    border-radius: Theme.r-control;
+                    background: Theme.recessed;
+                    ti := TextInput {
+                        x: 10px;
+                        width: parent.width - 20px;
+                        text: root.ch.name;
+                        color: Theme.text;
+                        font-size: Theme.font;
+                        vertical-alignment: center;
+                        accepted => {
+                            if root.virtual-channel {
+                                SettingsState.virtual-edit(root.ch.virtual-id, 0, self.text);
+                            } else {
+                                MixerState.channel-rename(root.ch.index, self.text);
+                            }
+                        }
+                    }
+                }
+            }
+            if !root.ch.hero && !root.virtual-channel: Divider { }
+            if !root.ch.hero && !root.virtual-channel: VerticalLayout {
+                spacing: 5px;
+                SectionLabel { text: @tr("OpenWave" => "Capture device"); }
+                Dropdown {
+                    options: MixerState.capture-options;
+                    first-label: @tr("OpenWave" => "None");
+                    current: root.ch.capture-index;
+                    icon: Icons.usb;
+                    selected(i) => {
+                        MixerState.sheet-ch.capture-index = i;
+                        MixerState.channel-capture-changed(root.ch.index, i);
+                    }
+                }
+            }
+            Divider { }
+            ListRow {
+                title: @tr("OpenWave" => "Link Monitor & Stream");
+                Toggle {
+                    on: root.ch.linked;
+                    toggled(_) => { MixerState.channel-link-toggled(root.ch.index, root.ch.virtual-id); }
+                }
+            }
+            if !root.ch.hero && !root.virtual-channel: ListRow {
+                title: @tr("OpenWave" => "Show in Windows");
+                Toggle {
+                    on: root.ch.show-in-windows;
+                    toggled(v) => { MixerState.channel-show-windows-toggled(root.ch.index, v); }
+                }
+            }
+            Divider { }
+            Button {
+                text: @tr("OpenWave" => "Edit in Effects");
+                trailing-icon: Icons.arrow-right;
+                kind: ButtonKind.primary;
+                h: 32px;
+                clicked => {
+                    MixerState.channel-open-effects(root.ch.index, root.ch.virtual-id);
+                    Ui.select-effects-channel(root.ch.index, root.ch.virtual-id);
+                    Ui.sheet-open = false;
+                    Ui.page = Page.effects;
+                }
+            }
+            if !root.ch.hero: HorizontalLayout {
+                alignment: center;
+                Button {
+                    text: @tr("OpenWave" => "Hide channel");
+                    icon: Icons.eye-off;
+                    kind: ButtonKind.ghost;
+                    clicked => {
+                        MixerState.channel-hide-toggled(root.ch.index, root.ch.virtual-id);
+                        Ui.sheet-open = false;
+                    }
+                }
+            }
+            if root.virtual-channel: HorizontalLayout {
+                alignment: end;
+                spacing: 6px;
+                if root.confirm-remove: Button {
+                    text: @tr("OpenWave" => "Cancel");
+                    kind: ButtonKind.ghost;
+                    clicked => { root.confirm-remove = false; }
+                }
+                Button {
+                    text: root.confirm-remove ? @tr("OpenWave" => "Remove from Windows") : @tr("OpenWave" => "Remove channel");
+                    icon: Icons.trash-2;
+                    kind: ButtonKind.danger;
+                    enabled: !SettingsState.virtual-busy;
+                    clicked => {
+                        if root.confirm-remove {
+                            SettingsState.virtual-edit(root.ch.virtual-id, 3, "");
+                            root.confirm-remove = false;
+                            Ui.sheet-open = false;
+                        } else {
+                            root.confirm-remove = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component AddChannelTile inherits Rectangle {
+    callback clicked();
+    width: 96px;
+    border-radius: Theme.r-card;
+    border-width: 1px;
+    border-color: focus.has-focus || touch.has-hover ? Theme.dim : Theme.line;
+    background: touch.has-hover ? Theme.surface-2 : Theme.surface;
+    accessible-role: button;
+    accessible-label: @tr("OpenWave" => "Add playback channel");
+    accessible-action-default => { root.clicked(); }
+    forward-focus: focus;
+    focus := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        spacing: 7px;
+        Icon { x: (parent.width - self.width) / 2; source: Icons.plus; tint: Theme.text; size: 20px; }
+        Text { text: @tr("OpenWave" => "Add channel"); color: Theme.dim; font-size: Theme.font-small; horizontal-alignment: center; }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component VirtualDeviceDialog inherits Rectangle {
+    in property <int> target;
+    in property <VirtualDeviceRow> device;
+    callback dismissed();
+    in property <bool> rename-master;
+    property <bool> editing: rename-master || device.id != "";
+    property <bool> confirm-remove: false;
+    property <bool> busy: SettingsState.virtual-busy || SettingsState.elgato-install-busy;
+    function submit() {
+        if root.rename-master {
+            MixerState.rename-mix(root.target == 2, name-field.text);
+            root.dismissed();
+        } else if !root.busy && name-field.text != "" {
+            if root.editing {
+                SettingsState.virtual-edit(root.device.id, 0, name-field.text);
+            } else {
+                SettingsState.virtual-add(root.target, name-field.text);
+            }
+            if SettingsState.virtual-busy { root.dismissed(); }
+        }
+    }
+
+    background: Theme.scrim.with-alpha(0.55);
+    TouchArea { clicked => { root.dismissed(); } }
+    Rectangle {
+        width: min(parent.width - 24px, 360px);
+        height: form.preferred-height;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: Theme.r-card;
+        border-width: 1px;
+        border-color: Theme.line-strong;
+        background: Theme.surface;
+        TouchArea {}
+        FocusScope {
+            key-pressed(event) => {
+                if event.text == Key.Escape {
+                    root.dismissed();
+                    return accept;
+                }
+                reject
+            }
+            form := VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+                Text {
+                    text: root.rename-master ? @tr("OpenWave" => "Rename") : root.editing ? @tr("OpenWave" => "Virtual output") : root.target == 0 ? @tr("OpenWave" => "Add playback channel")
+                        : root.target == 1 ? @tr("OpenWave" => "Add Monitor Mix output") : root.target == 3 ? @tr("OpenWave" => "Add custom mix") : @tr("OpenWave" => "Add Stream Mix output");
+                    font-size: Theme.font-xl;
+                    font-weight: 600;
+                    color: Theme.text;
+                }
+                VerticalLayout {
+                    spacing: 5px;
+                    SectionLabel { text: @tr("OpenWave" => "Name"); }
+                    Rectangle {
+                        height: 32px;
+                        border-radius: Theme.r-control;
+                        background: Theme.recessed;
+                        name-field := TextInput {
+                            x: 10px;
+                            width: parent.width - 20px;
+                            text: root.device.name;
+                            color: Theme.text;
+                            font-size: Theme.font;
+                            vertical-alignment: center;
+                            accessible-label: @tr("OpenWave" => "Device name");
+                            accepted => { root.submit(); }
+                        }
+                    }
+                }
+                if !root.rename-master && SettingsState.virtual-status != "": Text {
+                    text: SettingsState.virtual-status;
+                    wrap: word-wrap;
+                    color: Theme.dim;
+                    font-size: Theme.font-small;
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    if root.editing && !root.rename-master: Button {
+                        text: root.confirm-remove ? @tr("OpenWave" => "Confirm removal") : @tr("OpenWave" => "Remove");
+                        kind: ButtonKind.danger;
+                        enabled: !root.busy;
+                        clicked => {
+                            if root.confirm-remove {
+                                SettingsState.virtual-edit(root.device.id, 3, "");
+                                if SettingsState.virtual-busy { root.dismissed(); }
+                            } else {
+                                root.confirm-remove = true;
+                            }
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Button { text: @tr("OpenWave" => "Cancel"); kind: ButtonKind.ghost; clicked => { root.dismissed(); } }
+                    Button {
+                        text: root.editing ? @tr("OpenWave" => "Save") : @tr("OpenWave" => "Add");
+                        kind: ButtonKind.primary;
+                        enabled: (root.rename-master || (!root.busy && name-field.text != "")) && (!root.editing || name-field.text != root.device.name);
+                        clicked => { root.submit(); }
+                    }
+                }
+            }
+        }
+    }
+    init => { name-field.focus(); }
+}
+
+component RouteCell inherits Rectangle {
+    in property <float> gain;
+    in property <bool> muted;
+    callback edit(float);
+    height: 34px;
+    horizontal-stretch: 1;
+    background: muted ? Theme.recessed : Theme.ok.with-alpha(0.10);
+    border-radius: Theme.r-control;
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 4px;
+        spacing: 4px;
+        Slider {
+            y: 7px;
+            horizontal-stretch: 1;
+            value: root.gain;
+            fill: root.muted ? Theme.faint : Theme.ok;
+            changed(v) => { root.edit(v); }
+        }
+        IconButton {
+            y: 5px;
+            size: 24px;
+            icon: root.muted ? Icons.volume-x : Icons.volume-2;
+            tint: root.muted ? Theme.dim : Theme.ok;
+            clicked => { root.edit(-1); }
+        }
+    }
+}
+
+component RoutingMatrix inherits VerticalLayout {
+    callback edit-mix(VirtualDeviceRow);
+    callback edit-master(int, string);
+    spacing: 5px;
+    HorizontalLayout {
+        spacing: 6px;
+        height: 28px;
+        SectionLabel { width: 140px; text: @tr("OpenWave" => "Input"); }
+        for title[i] in [MixerState.monitor-name == "" ? "Monitor" : MixerState.monitor-name,
+                         MixerState.stream-name == "" ? "Stream" : MixerState.stream-name]: Rectangle {
+            horizontal-stretch: 1;
+            min-width: 124px;
+            border-radius: Theme.r-control;
+            background: edit-master.has-hover ? Theme.surface-2 : Theme.surface;
+            Text { text: title; color: Theme.text; font-size: Theme.font; font-weight: 600; overflow: elide; horizontal-alignment: center; }
+            edit-master := TouchArea { mouse-cursor: pointer; clicked => { root.edit-master(i, title); } }
+        }
+        for mix in MixerState.custom-mixes: Rectangle {
+            horizontal-stretch: 1;
+            min-width: 124px;
+            border-radius: Theme.r-control;
+            background: edit.has-hover ? Theme.surface-2 : Theme.surface;
+            Text { text: mix.name; color: Theme.text; font-size: Theme.font; font-weight: 600; overflow: elide; horizontal-alignment: center; }
+            edit := TouchArea { mouse-cursor: pointer; clicked => { root.edit-mix(mix); } }
+        }
+    }
+    HorizontalLayout {
+        height: 28px;
+        spacing: 6px;
+        SectionLabel { width: 140px; text: "Output"; }
+        Dropdown {
+            horizontal-stretch: 1;
+            min-width: 124px;
+            icon: Icons.headphones;
+            options: MixerState.output-options;
+            first-label: @tr("OpenWave" => "Windows default");
+            current: MixerState.monitor-output-index;
+            occupied: MixerState.stream-output-index;
+            menu-width: 320px;
+            selected(i) => {
+                MixerState.monitor-output-index = i;
+                MixerState.output-changed(false, i);
+            }
+        }
+        Dropdown {
+            horizontal-stretch: 1;
+            min-width: 124px;
+            icon: Icons.speaker;
+            options: MixerState.stream-output-options;
+            first-label: @tr("OpenWave" => "Off");
+            current: MixerState.stream-output-index;
+            occupied: MixerState.monitor-output-index;
+            menu-width: 320px;
+            selected(i) => {
+                MixerState.stream-output-index = i;
+                MixerState.output-changed(true, i);
+            }
+        }
+        for mix[i] in MixerState.custom-mixes: Dropdown {
+            horizontal-stretch: 1;
+            min-width: 124px;
+            icon: Icons.speaker;
+            options: MixerState.stream-output-options;
+            first-label: @tr("OpenWave" => "Off");
+            current: MixerState.custom-output-indices[i];
+            menu-width: 320px;
+            selected(opt) => { MixerState.custom-output-changed(mix.id, opt); }
+        }
+    }
+    HorizontalLayout {
+        height: 34px;
+        spacing: 6px;
+        SectionLabel { width: 140px; text: @tr("OpenWave" => "Master"); }
+        for stream in [false, true]: RouteCell {
+            gain: stream ? MixerState.stream-level : MixerState.monitor-level;
+            muted: stream ? MixerState.stream-muted : MixerState.monitor-muted;
+            edit(v) => {
+                if v < 0 { MixerState.master-mute-toggled(stream); }
+                else { MixerState.master-level-changed(stream, v); }
+            }
+        }
+        for mix[i] in MixerState.custom-mixes: RouteCell {
+            gain: MixerState.custom-levels[i].gain;
+            muted: MixerState.custom-levels[i].muted;
+            edit(v) => { MixerState.edit-custom(mix.id, "", v); }
+        }
+    }
+    Flickable {
+        vertical-stretch: 1;
+        content-height: rows.preferred-height;
+        rows := VerticalLayout {
+            spacing: 5px;
+            for ch in MixerState.channels: HorizontalLayout {
+                height: 34px;
+                spacing: 6px;
+                Text { width: 140px; text: ch.name; color: ch.available ? Theme.text : Theme.dim; font-size: Theme.font; overflow: elide; vertical-alignment: center; }
+                for stream in [false, true]: RouteCell {
+                    gain: stream ? ch.stream : ch.monitor;
+                    muted: stream ? ch.stream-muted : ch.monitor-muted;
+                    edit(v) => {
+                        if v < 0 { MixerState.channel-mute-toggled(ch.index, ch.virtual-id, stream); }
+                        else { MixerState.channel-level-changed(ch.index, ch.virtual-id, stream, v); }
+                    }
+                }
+                for mix[i] in MixerState.custom-mixes: RouteCell {
+                    private property <int> cell: (ch.index + 1) * MixerState.custom-mixes.length + i;
+                    gain: MixerState.custom-levels[cell].gain;
+                    muted: MixerState.custom-levels[cell].muted;
+                    edit(v) => { MixerState.edit-custom(mix.id, ch.raw-name, v); }
+                }
+            }
+        }
+    }
+}
+
+export component MixerPage inherits Rectangle {
+    property <int> add-target: -1;
+    property <bool> rename-master;
+    property <VirtualDeviceRow> edit-device;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 10px;
+
+        if MixerState.matrix || SettingsState.virtual-status != "" || MixerState.hidden-count > 0: HorizontalLayout {
+            if MixerState.matrix: Button {
+                text: @tr("OpenWave" => "Add mix");
+                icon: Icons.plus;
+                enabled: !SettingsState.virtual-busy && MixerState.custom-mixes.length < 3;
+                clicked => { root.add-target = 3; }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: SettingsState.virtual-status;
+                color: Theme.dim;
+                font-size: Theme.font-small;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+            vertical-stretch: 0;
+            min-height: 28px;
+            Button {
+                visible: MixerState.hidden-count > 0;
+                text: @tr("OpenWave" => "Show hidden");
+                icon: Icons.eye;
+                kind: ButtonKind.ghost;
+                h: 28px;
+                clicked => { MixerState.channel-show-all(); }
+            }
+        }
+
+        if MixerState.audio-error != "": VerticalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            spacing: 8px;
+            Text { text: MixerState.audio-error; color: Theme.danger; font-size: Theme.font; wrap: word-wrap; horizontal-alignment: center; }
+            HorizontalLayout {
+                alignment: center;
+                Button { text: @tr("OpenWave" => "Add channel"); icon: Icons.plus; clicked => { root.add-target = 0; } }
+            }
+        }
+        if MixerState.audio-error == "" && !MixerState.audio-ready: VerticalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            Text { text: @tr("OpenWave" => "Opening audio inputs…"); color: Theme.dim; font-size: Theme.font; horizontal-alignment: center; }
+        }
+        if MixerState.audio-error == "" && MixerState.audio-ready && MixerState.matrix: RoutingMatrix {
+            vertical-stretch: 1;
+            edit-mix(device) => { root.edit-device = device; }
+            edit-master(i, title) => {
+                root.rename-master = true;
+                root.edit-device = { id: "", name: title, output: false };
+                root.add-target = i + 1;
+            }
+        }
+        if MixerState.audio-error == "" && MixerState.audio-ready && !MixerState.matrix: VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 6px;
+            Rectangle {
+                vertical-stretch: 1;
+                TouchArea {
+                    scroll-event(e) => {
+                        if strips-flick.content-width > strips-flick.width {
+                            strips-flick.content-x = clamp(
+                                strips-flick.content-x + (e.delta-x != 0px ? e.delta-x : e.delta-y),
+                                strips-flick.width - strips-flick.content-width,
+                                0px
+                            );
+                            return accept;
+                        }
+                        reject
+                    }
+                }
+                strips-flick := Flickable {
+                    interactive: false;
+                    content-width: max(self.width, strip-row.preferred-width);
+                    changed content-width => {
+                        self.content-x = clamp(self.content-x, self.width - self.content-width, 0px);
+                    }
+                    strip-row := HorizontalLayout {
+                        height: parent.height;
+                        spacing: 8px;
+                        for ch in MixerState.channels: HorizontalLayout {
+                            horizontal-stretch: ch.hidden ? 0 : 1;
+                            if !ch.hidden: ChannelStrip { ch: ch; }
+                        }
+                        AddChannelTile { clicked => { root.add-target = 0; } }
+                    }
+                }
+            }
+            if strips-flick.content-width > strips-flick.width + 1px: Rectangle {
+                height: 8px;
+                border-radius: 4px;
+                background: Theme.recessed;
+                property <length> max-scroll: max(1px, strips-flick.content-width - strips-flick.width);
+                property <length> thumb-w: max(48px, self.width * (strips-flick.width / strips-flick.content-width));
+                property <length> track-w: max(1px, self.width - thumb-w);
+                Rectangle {
+                    x: parent.track-w * clamp(-strips-flick.content-x / parent.max-scroll, 0, 1);
+                    width: parent.thumb-w;
+                    height: parent.height;
+                    border-radius: 4px;
+                    background: sb-ta.pressed ? Theme.dim : sb-ta.has-hover ? Theme.faint.brighter(0.25) : Theme.surface-3;
+                }
+                sb-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                            strips-flick.content-x = -parent.max-scroll * clamp((self.mouse-x - parent.thumb-w / 2) / parent.track-w, 0, 1);
+                        }
+                    }
+                    moved => {
+                        if self.pressed {
+                            strips-flick.content-x = -parent.max-scroll * clamp((self.mouse-x - parent.thumb-w / 2) / parent.track-w, 0, 1);
+                        }
+                    }
+                }
+            }
+        }
+
+        if !MixerState.matrix: VerticalLayout {
+            vertical-stretch: 0;
+            spacing: 6px;
+            OutputRow {
+                label: MixerState.monitor-name == "" ? @tr("OpenWave" => "Monitor Mix") : MixerState.monitor-name;
+                icon: Icons.headphones;
+                devices: MixerState.output-options;
+                current-device: MixerState.monitor-output-index;
+                level-l: MixerState.monitor-l;
+                level-r: MixerState.monitor-r;
+                value: MixerState.monitor-level;
+                muted: MixerState.monitor-muted;
+                listening: MixerState.listen-active && !MixerState.listen-stream;
+                is-stream: false;
+                virtual-outputs: MixerState.monitor-virtual-outputs;
+                add-output => { root.add-target = 1; }
+                edit-output(device) => { root.edit-device = device; }
+            }
+            OutputRow {
+                label: MixerState.stream-name == "" ? @tr("OpenWave" => "Stream Mix") : MixerState.stream-name;
+                icon: Icons.speaker;
+                devices: MixerState.stream-output-options;
+                current-device: MixerState.stream-output-index;
+                level-l: MixerState.stream-l;
+                level-r: MixerState.stream-r;
+                value: MixerState.stream-level;
+                muted: MixerState.stream-muted;
+                listening: MixerState.listen-active && MixerState.listen-stream;
+                is-stream: true;
+                virtual-outputs: MixerState.stream-virtual-outputs;
+                add-output => { root.add-target = 2; }
+                edit-output(device) => { root.edit-device = device; }
+            }
+        }
+    }
+
+    Rectangle {
+        background: Theme.scrim.with-alpha(0.35);
+        opacity: Ui.sheet-open ? 1.0 : 0.0;
+        visible: self.opacity > 0.01;
+        animate opacity { duration: Theme.sheet; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+        TouchArea {
+            enabled: Ui.sheet-open;
+            clicked => { Ui.sheet-open = false; }
+        }
+    }
+    if MixerState.channels.length > Ui.sheet-channel: ChannelSheet {
+        x: Ui.sheet-open ? parent.width - self.width - 10px : parent.width + 20px;
+        y: 8px;
+        height: parent.height - 16px;
+        visible: self.x < parent.width + 18px;
+        ch: MixerState.sheet-ch;
+        animate x { duration: Theme.sheet; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+    }
+    if root.add-target >= 0 || root.edit-device.id != "": VirtualDeviceDialog {
+        target: root.add-target;
+        rename-master: root.rename-master;
+        device: root.edit-device;
+        dismissed => {
+            root.add-target = -1;
+            root.rename-master = false;
+            root.edit-device = { id: "", name: "", output: false };
+        }
+    }
+}
