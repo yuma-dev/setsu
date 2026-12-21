@@ -125,6 +125,7 @@ fn event_loop(
             mixer.controls.set_ui_interval(None, snapshot_ready);
         }
         devices.poll(mixer);
+        write_glitches();
         mixer.tick_backend();
         if health.last.elapsed() >= HEALTH_EVERY {
             health.log(mixer);
@@ -340,6 +341,8 @@ impl Health {
     fn sample(&self, mixer: &Mixer, wall: Option<Duration>) -> Value {
         let [underruns, misses, overruns] = openwave::health::snapshot();
         let [glitches, cushion] = openwave::health::playback();
+        let render_underflows =
+            openwave::health::RENDER_UNDERFLOWS.load(std::sync::atomic::Ordering::Relaxed);
         let cpu = wall.map(|wall| {
             let used = process_cpu().saturating_sub(self.cpu);
             (used.as_secs_f64() / wall.as_secs_f64().max(0.001) * 1000.0).round() / 10.0
@@ -355,6 +358,7 @@ impl Health {
             "chain_overruns": overruns,
             "playback_glitches": glitches,
             "cushion_ms": cushion,
+            "render_underflows": render_underflows,
             "mic_chains": mixer.capture_hosts.len(),
             "stream_deck": mixer.deck.is_some(),
         })
@@ -513,5 +517,28 @@ impl VirtualDevices {
         }
         self.retry_at = None;
         self.send(&m.config);
+    }
+}
+
+fn write_glitches() {
+    let glitches = openwave::health::take_glitches();
+    if glitches.is_empty() {
+        return;
+    }
+    let Some(path) = control_path().map(|p| p.with_file_name("glitches.jsonl")) else { return };
+    let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) else {
+        return;
+    };
+    for g in glitches {
+        let line = json!({
+            "t": g.unix_ms,
+            "path": &*g.path,
+            "kind": g.kind,
+            "gap_ms": g.gap_ms,
+            "fill": g.fill,
+            "target": g.target,
+            "want": g.want,
+        });
+        let _ = writeln!(file, "{line}");
     }
 }

@@ -28,3 +28,36 @@ pub fn snapshot() -> [u64; 3] {
 pub fn playback() -> [u64; 2] {
     [&PLAYBACK_GLITCHES, &MAX_CUSHION_MS].map(|c| c.load(Ordering::Relaxed))
 }
+
+// one line per glitch for glitches.jsonl, filled from the audio threads with try_lock so a
+// busy reader never blocks audio. a full queue drops events, the counters above still count
+pub struct Glitch {
+    pub unix_ms: u64,
+    pub path: std::sync::Arc<str>,
+    pub kind: &'static str,
+    // how long the source was gone, ms. none for a render underflow
+    pub gap_ms: Option<u32>,
+    pub fill: u32,
+    pub target: u32,
+    pub want: u32,
+}
+
+static GLITCHES: std::sync::Mutex<Vec<Glitch>> = std::sync::Mutex::new(Vec::new());
+pub static RENDER_UNDERFLOWS: AtomicU64 = AtomicU64::new(0);
+const MAX_QUEUED: usize = 512;
+
+pub fn record(glitch: Glitch) {
+    if let Ok(mut queue) = GLITCHES.try_lock()
+        && queue.len() < MAX_QUEUED
+    {
+        queue.push(glitch);
+    }
+}
+
+pub fn take_glitches() -> Vec<Glitch> {
+    GLITCHES.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default()
+}
+
+pub fn unix_ms() -> u64 {
+    std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis() as u64)
+}

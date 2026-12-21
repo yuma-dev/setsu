@@ -356,16 +356,19 @@ impl Mixer {
                         cursor: pcm.cursor(),
                         pcm,
                         monitor: crate::audio::DriftBuffer::new(crate::audio::queue_capacity(rate))
-                            .adaptive(),
+                            .adaptive()
+                            .labeled(format!("{} to monitor", endpoint.spec.name)),
                         stream_playback: crate::audio::DriftBuffer::new(
                             crate::audio::queue_capacity(rate),
                         )
-                        .adaptive(),
+                        .adaptive()
+                        .labeled(format!("{} to stream", endpoint.spec.name)),
                         mix,
                         peak: [0.0; 2],
                         dsp,
                         pending: crate::audio::DriftBuffer::new(crate::audio::queue_capacity(rate))
-                            .adaptive(),
+                            .adaptive()
+                            .labeled(format!("{} arriving", endpoint.spec.name)),
                         period: None,
                         startup_delay: 0,
                         processor: graph.effects.get(&endpoint.spec.id).cloned(),
@@ -412,7 +415,9 @@ impl Mixer {
                     bus: endpoint.bus,
                     master: endpoint.master,
                     playback: endpoint.playback.clone(),
-                    playback_buf: crate::audio::DriftBuffer::new(rate).adaptive(),
+                    playback_buf: crate::audio::DriftBuffer::new(rate)
+                        .adaptive()
+                        .labeled(format!("{} playback", spec.name)),
                     gains: Vec::new(),
                     physical: Vec::new(),
                 });

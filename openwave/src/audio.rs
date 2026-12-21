@@ -1398,6 +1398,10 @@ pub(crate) struct DriftBuffer {
     cushion: usize,
     base_prime: usize,
     starved: Option<Instant>,
+    // which path, for glitches.jsonl. fill and want at the moment it ran dry
+    label: Option<Arc<str>>,
+    starved_fill: usize,
+    starved_want: usize,
 }
 
 // a source that is back within this long after running dry was late, not stopped
@@ -1408,6 +1412,11 @@ const MAX_CUSHION_MS: usize = 40;
 const ADAPTIVE_CAPACITY_MS: usize = 160;
 
 impl DriftBuffer {
+    pub(crate) fn labeled(mut self, label: String) -> Self {
+        self.label = Some(Arc::from(label));
+        self
+    }
+
     pub(crate) fn adaptive(mut self) -> Self {
         let limit = frames_for_ms(SAMPLE_RATE, ADAPTIVE_CAPACITY_MS);
         if self.hard_limit < limit {
@@ -1424,7 +1433,19 @@ impl DriftBuffer {
 
     fn note_arrival(&mut self) {
         let Some(at) = self.starved.take() else { return };
-        if at.elapsed() > STARVED_WINDOW {
+        let gap = at.elapsed();
+        if let Some(label) = &self.label {
+            openwave::health::record(openwave::health::Glitch {
+                unix_ms: openwave::health::unix_ms(),
+                path: label.clone(),
+                kind: if gap > STARVED_WINDOW { "source_stopped" } else { "late" },
+                gap_ms: Some(gap.as_millis().min(u32::MAX as u128) as u32),
+                fill: self.starved_fill as u32,
+                target: self.prime_frames as u32,
+                want: self.starved_want as u32,
+            });
+        }
+        if gap > STARVED_WINDOW {
             return;
         }
         openwave::health::bump(&openwave::health::PLAYBACK_GLITCHES);
@@ -1565,6 +1586,9 @@ impl DriftBuffer {
             cushion: 0,
             base_prime: prime_frames,
             starved: None,
+            label: None,
+            starved_fill: 0,
+            starved_want: 0,
         }
     }
 
@@ -1766,6 +1790,8 @@ impl DriftBuffer {
             openwave::health::bump(&openwave::health::DRIFT_UNDERRUNS);
             if self.adaptive {
                 self.starved = Some(Instant::now());
+                self.starved_fill = available;
+                self.starved_want = mix.len();
             }
             self.clear();
         }
@@ -2149,6 +2175,8 @@ struct Render {
     target_frames: usize,
     preview_cursor: usize,
     mix: Vec<[f32; 2]>,
+    // writes so far, the first few can see an empty device legitimately
+    writes: u32,
 }
 
 impl Render {
@@ -2188,6 +2216,7 @@ impl Render {
             mode_label: "Shared",
             target_frames,
             preview_cursor: target_frames,
+            writes: 0,
             mix,
         })
     }
@@ -2225,6 +2254,7 @@ impl Render {
                 mode_label: if raw { "ULL IAudioClient3 Raw" } else { "ULL IAudioClient3" },
                 target_frames,
                 preview_cursor: target_frames,
+                writes: 0,
                 mix,
             });
         }
@@ -2286,6 +2316,7 @@ impl Render {
                 mode_label: if ultra_low_latency { "ULL Exclusive" } else { "Exclusive" },
                 target_frames,
                 preview_cursor: target_frames,
+                writes: 0,
                 mix,
             });
         }
@@ -2319,6 +2350,20 @@ impl Render {
 
     fn available(&self) -> Result<usize, WasapiError> {
         let padding = self.client.get_current_padding()? as usize;
+        // shared mode only: an empty device buffer after warmup means we missed the deadline
+        // and the device played silence, a glitch on the physical output itself
+        if padding == 0 && !self.exclusive && self.writes > 50 {
+            openwave::health::bump(&openwave::health::RENDER_UNDERFLOWS);
+            openwave::health::record(openwave::health::Glitch {
+                unix_ms: openwave::health::unix_ms(),
+                path: Arc::from(format!("render:{}", self.mode_label)),
+                kind: "render_underflow",
+                gap_ms: None,
+                fill: 0,
+                target: self.target_frames as u32,
+                want: self.target_frames as u32,
+            });
+        }
         Ok(self.target_frames.saturating_sub(padding))
     }
 
@@ -2385,6 +2430,7 @@ impl Render {
         let mix = &mut self.mix[..frames];
         let peak = self.format.encode(mix, master);
         self.render.write_to_device(self.format.bytes(mix), None)?;
+        self.writes = self.writes.saturating_add(1);
         Ok(peak)
     }
 }
