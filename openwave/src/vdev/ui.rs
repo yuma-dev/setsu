@@ -74,7 +74,8 @@ pub(super) fn wire(window: &MainWindow, mixer: &Rc<RefCell<Mixer>>, first_run: b
             }
             let current = mixer.borrow();
             let restore_default = current.config.restore_virtual_default;
-            match controller.send(Request { config: config.clone(), restore_default }) {
+            let lock = [current.config.lock_playback.clone(), current.config.lock_capture.clone()];
+            match controller.send(Request { config: config.clone(), restore_default, lock }) {
                 Ok(()) => {
                     *baseline.borrow_mut() = Some(current.config.virtual_mixer.clone());
                     *requested.borrow_mut() = Some((config, restore_default));

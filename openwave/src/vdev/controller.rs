@@ -13,6 +13,8 @@ use crate::vdev_mixer::{Config, Endpoint, Graph};
 pub(crate) struct Request {
     pub config: Config,
     pub restore_default: bool,
+    // playback and capture device names to hold as the windows defaults
+    pub lock: [Option<String>; 2],
 }
 
 pub(crate) enum Response {
@@ -115,7 +117,10 @@ impl Controller {
                                 }
                             }
                             if request.restore_default {
-                                lock = crate::vdev_failsafe::DefaultLock::start(&config);
+                                lock = crate::vdev_failsafe::DefaultLock::start(
+                                    &config,
+                                    request.lock.clone(),
+                                );
                             }
                             Ok(Response::Active(Graph {
                                 config,
@@ -169,6 +174,7 @@ fn each_virtual_device_reply_is_ready_when_the_ui_is_notified() {
             .send(Request {
                 config: Config { setup_finished, ..Default::default() },
                 restore_default: false,
+                lock: [None, None],
             })
             .unwrap();
         notifications.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
@@ -189,6 +195,10 @@ fn apply(
     let mut created = Vec::<(String, std::sync::Arc<openwave::vdev::Pcm>)>::new();
     let mut renamed = Vec::<&VirtualDeviceSpec>::new();
     let change = (|| {
+        // attach everything first and wait for the endpoints after. windows takes ~1.2 s to
+        // bring up each endpoint, one after the other that was 15 s for eleven devices
+        let mut selections: [Option<EndpointSelection>; 2] = [None, None];
+        let mut waiting = Vec::new();
         for endpoint in &config.devices {
             let spec = &endpoint.spec;
             if let Some(old) = previous.iter().find(|old| old.id == spec.id) {
@@ -206,21 +216,29 @@ fn apply(
                     renamed.push(old);
                 }
             } else {
-                let direction = match spec.direction {
-                    VirtualDirection::Input => wasapi::Direction::Render,
-                    VirtualDirection::Output => wasapi::Direction::Capture,
+                let (direction, slot) = match spec.direction {
+                    VirtualDirection::Input => (wasapi::Direction::Render, 0),
+                    VirtualDirection::Output => (wasapi::Direction::Capture, 1),
                 };
-                let selection = EndpointSelection::snapshot(direction)?;
+                // before the first attach of that direction, windows may switch to a new device
+                if selections[slot].is_none() {
+                    selections[slot] = Some(EndpointSelection::snapshot(direction)?);
+                }
                 let pcm = backend.create_device(spec.clone()).map_err(ApplyError::Attach)?;
                 created.push((spec.id.clone(), pcm));
-                let attached = crate::wave_endpoints::wait_virtual_endpoint(spec)
-                    .map_err(ApplyError::Attach)?;
+                waiting.push((spec, direction, slot));
+            }
+        }
+        for (spec, direction, slot) in waiting {
+            let attached =
+                crate::wave_endpoints::wait_virtual_endpoint(spec).map_err(ApplyError::Attach)?;
+            if let Some(selection) = &selections[slot] {
                 selection.restore_if_replaced_by(&attached)?;
-                if direction == wasapi::Direction::Capture
-                    && let Err(error) = crate::wave_endpoints::disable_effects(&attached)
-                {
-                    eprintln!("{}: effects stay on ({error})", spec.name);
-                }
+            }
+            if direction == wasapi::Direction::Capture
+                && let Err(error) = crate::wave_endpoints::disable_effects(&attached)
+            {
+                eprintln!("{}: effects stay on ({error})", spec.name);
             }
         }
         Ok(())

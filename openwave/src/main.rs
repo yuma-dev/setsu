@@ -22,6 +22,7 @@ mod plugin_library;
 mod plugins;
 mod preset;
 mod profiles;
+mod setup;
 mod sl_ui;
 mod sound_check;
 mod speech;
@@ -67,6 +68,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             driver_mix::apply_persisted_kernel_mix(&config)?;
             return Ok(());
         }
+        Some("--setup") => std::process::exit(setup::elevate(true)),
+        Some("--remove") => std::process::exit(setup::elevate(false)),
+        Some("--install-service") => {
+            let sid = args.next().and_then(|a| a.into_string().ok()).unwrap_or_default();
+            std::process::exit(setup::report(setup::install(&sid)));
+        }
+        Some("--uninstall-service") => std::process::exit(setup::report(setup::uninstall())),
         Some("--screenshot") => {
             let dir = args
                 .next()
@@ -442,6 +450,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    if headless {
+        // setsu drives any hardware, so headless is always universal mode. env is read all over,
+        // set it before any thread starts that could read it
+        let captures: Vec<&str> =
+            config.strips.iter().filter_map(|s| s.external_input.as_deref()).collect();
+        unsafe {
+            std::env::set_var("OW_UNIVERSAL", "1");
+            if std::env::var_os("OW_CAPTURES").is_none() {
+                std::env::set_var("OW_CAPTURES", captures.join(","));
+            }
+        }
+    }
+    let devices = if headless { Some(headless::VirtualDevices::start(&config)?) } else { None };
     plugins::set_sandbox_enabled(config.vst_sandbox);
     let mut capture_hosts = std::collections::HashMap::new();
     if screenshot_dir.is_none() && std::env::var_os("OW_UNIVERSAL").is_some() {
@@ -530,8 +551,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         pending_effects_restore: false,
         hidden_in_tray: start_hidden,
     };
-    if headless {
-        return headless::run(mixer);
+    if let Some(devices) = devices {
+        return headless::run(mixer, devices);
     }
     sl_ui::run(mixer, start_hidden, screenshot_dir)
 }

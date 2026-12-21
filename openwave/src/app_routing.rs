@@ -51,6 +51,13 @@ impl Application {
     }
 
     pub fn matches_restore(&self, rule: &SavedRoute) -> bool {
+        // wave link only keeps the exe name, those rules match any install path
+        if !rule.executable.contains(['\\', '/']) {
+            return std::path::Path::new(&self.path)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.eq_ignore_ascii_case(&rule.executable));
+        }
         self.path.eq_ignore_ascii_case(&rule.executable)
     }
 

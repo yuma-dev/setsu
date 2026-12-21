@@ -38,16 +38,25 @@ use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
 use super::ipc::{self, Attach};
 
-const NAME: PCWSTR = w!("OpenWaveVdev");
-const PIPE: PCWSTR = w!(r"\\.\pipe\OpenWaveVdev");
+// setsu's own service, so an upstream openwave install next to it keeps its OpenWaveVdev
+pub const SERVICE_NAME: &str = "SetsuAudio";
+const NAME: PCWSTR = w!("SetsuAudio");
+const PIPE: PCWSTR = w!(r"\\.\pipe\SetsuAudio");
+// admin only folder. the service trusts whatever exe sits at this path, so it can not be user writable
+pub const INSTALL_DIR: &str = "Setsu Audio";
+pub const ENGINE_EXE: &str = "Setsu Audio.exe";
 const HEADER: [u8; 4] = *b"OW\x01\x01";
 const PIPE_ACCESS: u32 = 0x0012_0183;
 const PIPE_BUFFER: usize = 64;
 const POLL: Duration = Duration::from_millis(25);
 static STOPPING: AtomicBool = AtomicBool::new(false);
 
+pub fn install_dir() -> Result<PathBuf, String> {
+    Ok(ipc::program_files()?.join(INSTALL_DIR))
+}
+
 fn mixer_path() -> Result<PathBuf, String> {
-    let path = ipc::program_files()?.join("OpenWave").join("openwave.exe");
+    let path = install_dir()?.join(ENGINE_EXE);
     path.canonicalize().map_err(|error| error.to_string())
 }
 

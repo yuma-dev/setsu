@@ -40,7 +40,7 @@ fn token() -> String {
     format!("{:016x}{:016x}", part(), part())
 }
 
-pub fn run(mut mixer: Mixer) -> Result<(), Box<dyn std::error::Error>> {
+pub fn run(mut mixer: Mixer, devices: VirtualDevices) -> Result<(), Box<dyn std::error::Error>> {
     mixer.apply_config();
     mixer.pending_effects_restore = true;
 
@@ -74,7 +74,7 @@ pub fn run(mut mixer: Mixer) -> Result<(), Box<dyn std::error::Error>> {
         "ready_ms": process_age_ms(),
     }));
 
-    let result = event_loop(&mut mixer, &rx);
+    let result = event_loop(&mut mixer, &rx, devices);
     mixer.persist_config();
     mixer.hardware.stop();
     mixer.finish_autosave();
@@ -89,7 +89,11 @@ pub fn run(mut mixer: Mixer) -> Result<(), Box<dyn std::error::Error>> {
     result
 }
 
-fn event_loop(mixer: &mut Mixer, rx: &Receiver<Request>) -> Result<(), Box<dyn std::error::Error>> {
+fn event_loop(
+    mixer: &mut Mixer,
+    rx: &Receiver<Request>,
+    mut devices: VirtualDevices,
+) -> Result<(), Box<dyn std::error::Error>> {
     let mut last_save = Instant::now();
     let mut health = Health::new();
     let mut next_tick = Instant::now();
@@ -120,6 +124,7 @@ fn event_loop(mixer: &mut Mixer, rx: &Receiver<Request>) -> Result<(), Box<dyn s
             meters_until = None;
             mixer.controls.set_ui_interval(None, snapshot_ready);
         }
+        devices.poll(mixer);
         mixer.tick_backend();
         if health.last.elapsed() >= HEALTH_EVERY {
             health.log(mixer);
@@ -371,5 +376,97 @@ fn append_health(line: &Value) {
     }
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
         let _ = writeln!(file, "{line}");
+    }
+}
+
+// the ui version of this lives in vdev/ui.rs on_sync_virtual_devices, this is the same
+// request and reply cycle without the settings page
+pub struct VirtualDevices {
+    controller: crate::vdev_controller::Controller,
+    // what was sent last, a config change sends again once the worker is idle
+    sent: Option<(crate::vdev_mixer::Config, bool)>,
+    busy: bool,
+    pub status: Option<String>,
+}
+
+impl VirtualDevices {
+    // called before the mic chain loads its plugins, so attaching overlaps with that
+    pub fn start(config: &crate::config::MixerConfig) -> std::io::Result<Self> {
+        let controller = crate::vdev_controller::Controller::start(|| {})?;
+        let mut devices = Self { controller, sent: None, busy: false, status: None };
+        devices.send(config);
+        Ok(devices)
+    }
+
+    fn send(&mut self, config: &crate::config::MixerConfig) {
+        let want = (config.virtual_mixer.clone(), config.restore_virtual_default);
+        if self.busy || self.sent.as_ref() == Some(&want) {
+            return;
+        }
+        if self.sent.is_none() && want.0.devices.is_empty() {
+            self.sent = Some(want);
+            return;
+        }
+        let lock = [config.lock_playback.clone(), config.lock_capture.clone()];
+        let request = crate::vdev_controller::Request {
+            config: want.0.clone(),
+            restore_default: want.1,
+            lock,
+        };
+        match self.controller.send(request) {
+            Ok(()) => {
+                self.busy = true;
+                self.sent = Some(want);
+            }
+            Err(error) => self.status = Some(error),
+        }
+    }
+
+    fn poll(&mut self, m: &mut Mixer) {
+        use crate::vdev_controller::Response;
+        if let Ok(result) = self.controller.read.try_recv() {
+            self.busy = false;
+            let current = self.sent.as_ref().is_some_and(|(c, _)| *c == m.config.virtual_mixer);
+            match result {
+                Ok(Response::Active(mut graph)) => {
+                    if current {
+                        m.config.virtual_channel_mix.retain(|id, _| {
+                            graph.config.devices.iter().any(|device| &device.spec.id == id)
+                        });
+                        m.config
+                            .virtual_racks
+                            .retain(|id, _| graph.config.devices.iter().any(|d| &d.spec.id == id));
+                        m.virtual_hosts.retain(|id, _| graph.pcm.iter().any(|(key, _)| key == id));
+                    } else {
+                        graph.restore(&m.config.settings);
+                    }
+                    graph.effects = m
+                        .virtual_hosts
+                        .iter()
+                        .filter(|(id, _)| graph.pcm.iter().any(|(key, _)| key == *id))
+                        .map(|(id, host)| (id.clone(), host.shared.clone()))
+                        .collect();
+                    graph.channel_mix = m.config.virtual_channel_mix.clone();
+                    let _ = m.controls.send(crate::audio::Control::VirtualGraph(graph.clone()));
+                    m.virtual_graph = Some(graph);
+                    self.status = None;
+                    append_health(
+                        &json!({ "event": "devices", "ok": true, "ready_ms": process_age_ms() }),
+                    );
+                }
+                Ok(Response::RestartRequired(_, error)) => {
+                    self.status =
+                        Some(error.unwrap_or_else(|| "restart windows to finish setup".into()));
+                    append_health(
+                        &json!({ "event": "devices", "ok": false, "error": self.status }),
+                    );
+                }
+                Err(error) => {
+                    append_health(&json!({ "event": "devices", "ok": false, "error": error }));
+                    self.status = Some(error);
+                }
+            }
+        }
+        self.send(&m.config);
     }
 }

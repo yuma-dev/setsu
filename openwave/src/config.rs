@@ -94,6 +94,11 @@ pub struct Settings {
     pub pending_app_routes: Vec<crate::app_routing::SavedRoute>,
     #[serde(default)]
     pub auto_app_routes: Vec<crate::app_routing::SavedRoute>,
+    // virtual device names held as the windows defaults, the OW_LOCK_* env still wins
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock_playback: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock_capture: Option<String>,
     #[serde(default = "default_sfx_send")]
     pub sfx_send: Level,
     #[serde(default, skip_serializing)]
@@ -193,6 +198,8 @@ impl Default for Settings {
             gain_lock: false,
             pending_app_routes: Vec::new(),
             auto_app_routes: Vec::new(),
+            lock_playback: None,
+            lock_capture: None,
             sfx_send: default_sfx_send(),
             mic_effect: None,
             mic_rack: Vec::new(),

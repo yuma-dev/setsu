@@ -282,6 +282,23 @@ pub fn convert(path: &Path) -> Result<Report, String> {
             if sends.is_empty() { "nothing".into() } else { sends.join(", ") }
         ));
     }
+    for (exe, input) in &app_routes {
+        // store app ids (aumid) have no exe to match on
+        if !exe.to_ascii_lowercase().ends_with(".exe") {
+            lines.push(format!("app {exe}: store app, route it again by hand"));
+            continue;
+        }
+        let device = config
+            .virtual_mixer
+            .devices
+            .iter()
+            .find(|d| d.spec.direction == VirtualDirection::Input && d.spec.name == *input);
+        if let Some(channel) = device.map(|d| d.spec.id.clone()) {
+            config
+                .auto_app_routes
+                .push(crate::app_routing::SavedRoute { executable: exe.clone(), channel });
+        }
+    }
     config.virtual_mixer.setup_finished = true;
     config.virtual_outputs =
         Some(Bus::ALL.map(|bus| config.virtual_mixer.devices.iter().any(|d| d.bus == Some(bus))));

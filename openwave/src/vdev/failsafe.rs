@@ -188,15 +188,18 @@ impl ConflictGuard {
 }
 
 impl DefaultLock {
-    pub fn start(config: &crate::vdev_mixer::Config) -> Option<Self> {
+    pub fn start(config: &crate::vdev_mixer::Config, names: [Option<String>; 2]) -> Option<Self> {
         use openwave::vdev::VirtualDirection;
         use std::sync::atomic::{AtomicBool, Ordering};
         let mut targets = Vec::new();
-        for (key, kind, flow) in [
+        for ((key, kind, flow), saved) in [
             ("OW_LOCK_PLAYBACK", VirtualDirection::Input, Direction::Render),
             ("OW_LOCK_CAPTURE", VirtualDirection::Output, Direction::Capture),
-        ] {
-            let Ok(name) = std::env::var(key) else { continue };
+        ]
+        .into_iter()
+        .zip(names)
+        {
+            let Some(name) = std::env::var(key).ok().or(saved) else { continue };
             let mut matching =
                 config.devices.iter().filter(|d| d.spec.direction == kind && d.spec.name == name);
             let Some(d) = matching.next() else { continue };
