@@ -509,9 +509,19 @@ fn get_u32(bytes: &[u8]) -> u32 {
     u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
 }
 
+// a real device clock never slips. resetting to now after every late wakeup dropped that time
+// for good, so windows sent less audio than the output played and the app buffers drained.
+// late by less than this keeps the schedule and the next urbs catch up, longer is a real pause
+const ISO_RESYNC: Duration = Duration::from_millis(100);
+
 fn next_iso_deadline(previous: Option<Instant>, now: Instant, period: Duration) -> Instant {
-    previous.filter(|&deadline| now.saturating_duration_since(deadline) < period).unwrap_or(now)
-        + period
+    let Some(deadline) = previous else { return now + period };
+    let late = now.saturating_duration_since(deadline);
+    if late >= period {
+        crate::health::bump(&crate::health::USBIP_LATE);
+        crate::health::raise(&crate::health::USBIP_LATE_MAX_US, late.as_micros() as u64);
+    }
+    if late < ISO_RESYNC.max(period) { deadline + period } else { now + period }
 }
 
 fn put_u32(bytes: &mut [u8], value: u32) {
@@ -527,7 +537,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn isochronous_deadline_absorbs_jitter_and_restarts_after_a_pause() {
+    fn isochronous_deadline_catches_up_after_a_stall_and_restarts_after_a_pause() {
         let start = Instant::now();
         let period = Duration::from_millis(1);
         let first = next_iso_deadline(None, start, period);
@@ -537,7 +547,10 @@ mod tests {
         let second = next_iso_deadline(Some(first), late, period);
         assert_eq!(second, first + period);
 
-        let resumed = second + Duration::from_millis(25);
+        let stalled = second + Duration::from_millis(25);
+        assert_eq!(next_iso_deadline(Some(second), stalled, period), second + period);
+
+        let resumed = second + Duration::from_millis(250);
         assert_eq!(next_iso_deadline(Some(second), resumed, period), resumed + period);
     }
 

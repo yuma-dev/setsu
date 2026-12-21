@@ -1391,13 +1391,14 @@ pub(crate) struct DriftBuffer {
     priming: bool,
     fade_in_remaining: usize,
     last_frame: [f32; 2],
-    // app audio paths only. a real underrun (the source came back right after) grows the
-    // cushion for the rest of the session, a scheduling stall should cost one glitch, not many.
+    // app audio paths only. passthrough starts with no cushion, a real underrun (the source came
+    // back right after) grows it and 10 clean minutes shrink it a step again.
     // never on mic paths, their delay has to stay fixed
     adaptive: bool,
     cushion: usize,
     base_prime: usize,
     starved: Option<Instant>,
+    grown: Option<Instant>,
     // which path, for glitches.jsonl. fill and want at the moment it ran dry
     label: Option<Arc<str>>,
     starved_fill: usize,
@@ -1410,6 +1411,7 @@ const CUSHION_STEP_MS: usize = 5;
 // 20 ms target plus this tops out near 60 ms, wave link sits around there too
 const MAX_CUSHION_MS: usize = 40;
 const ADAPTIVE_CAPACITY_MS: usize = 160;
+const CUSHION_DECAY: Duration = Duration::from_secs(600);
 
 impl DriftBuffer {
     pub(crate) fn labeled(mut self, label: String) -> Self {
@@ -1425,9 +1427,6 @@ impl DriftBuffer {
             self.frames.reserve(limit);
         }
         self.adaptive = true;
-        // start one step up, the 2 ms margin alone glitched under build load and game loading
-        self.cushion = frames_for_ms(SAMPLE_RATE, CUSHION_STEP_MS);
-        self.set_prime_frames(self.base_prime);
         self
     }
 
@@ -1457,6 +1456,21 @@ impl DriftBuffer {
                 (self.cushion * 1000 / SAMPLE_RATE) as u64,
             );
             self.set_prime_frames(self.base_prime);
+        }
+        self.grown = Some(Instant::now());
+    }
+
+    fn decay_cushion(&mut self) {
+        if self.cushion == 0 || self.grown.is_some_and(|at| at.elapsed() < CUSHION_DECAY) {
+            return;
+        }
+        self.cushion = self.cushion.saturating_sub(frames_for_ms(SAMPLE_RATE, CUSHION_STEP_MS));
+        self.grown = Some(Instant::now());
+        self.set_prime_frames(self.base_prime);
+        // catch_up crossfades, the extra latency goes now instead of whenever it drains
+        let keep = self.prime_frames + self.soft_low;
+        if !self.priming && self.frames.len() > keep {
+            self.catch_up(keep);
         }
     }
 
@@ -1586,6 +1600,7 @@ impl DriftBuffer {
             cushion: 0,
             base_prime: prime_frames,
             starved: None,
+            grown: None,
             label: None,
             starved_fill: 0,
             starved_want: 0,
@@ -1637,6 +1652,7 @@ impl DriftBuffer {
         }
         if self.adaptive {
             self.note_arrival();
+            self.decay_cushion();
         }
         let count = self.soft_high.saturating_sub(self.frames.len()).min(samples.len());
         if count > 0 {
@@ -1655,6 +1671,7 @@ impl DriftBuffer {
         }
         if self.adaptive {
             self.note_arrival();
+            self.decay_cushion();
         }
         for &sample in samples {
             self.push([sample[0] * scale, sample[1] * scale]);

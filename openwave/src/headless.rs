@@ -359,6 +359,8 @@ impl Health {
             "playback_glitches": glitches,
             "cushion_ms": cushion,
             "render_underflows": render_underflows,
+            "usbip_late": openwave::health::USBIP_LATE.load(std::sync::atomic::Ordering::Relaxed),
+            "usbip_late_max_ms": openwave::health::USBIP_LATE_MAX_US.load(std::sync::atomic::Ordering::Relaxed) / 1000,
             "mic_chains": mixer.capture_hosts.len(),
             "stream_deck": mixer.deck.is_some(),
         })

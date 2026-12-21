@@ -732,9 +732,7 @@ mod tests {
                 input.capture(block * ms, ratio, Some(ms));
                 let samples = &input.samples[..block * ms];
                 assert!(samples.iter().all(|s| s[0] > 0.0 && s[1] == -s[0]));
-                // app inputs start with a 240 frame cushion, counted at 48 khz
-                let expected = 816.0 - 240.0 / ratio as f32;
-                assert_eq!(samples.last().unwrap()[0], expected / 32768.0);
+                assert_eq!(samples.last().unwrap()[0], 816.0 / 32768.0);
                 pcm.push_frames([[1000, -1000]; 48]);
                 input.capture(ms, ratio, None);
                 assert!(input.samples[..ms].iter().all(|s| s[0] > 0.0));
