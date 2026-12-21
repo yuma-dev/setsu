@@ -6,7 +6,8 @@
   /* surfaces: Hynite's real near-black, not the misleading --bg-1 token (verified against the running app) */
   --color-bg-primary: rgba(5, 6, 8, 0.94);
   --color-bg-secondary: #141414;
-  /* elevated surfaces (menus/modals/toasts): neutral gray, brighter than bg, not blue-tinted (plan D10) */
+  /* old grey slab, a few feed/profile/discord surfaces still use it. menus, modals and toasts moved to
+     --color-bg-float, don't build new floating ui on this */
   --color-bg-card: #1c1c1c;
 
   /* lines/borders: hairline white-alpha over near-black */
