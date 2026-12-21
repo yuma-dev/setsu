@@ -1821,6 +1821,24 @@ fn persist_pin_repairs(config_path: &std::path::Path, states: &[clipdip_core::pi
     }
 }
 
+/// re-evaluates the audio sources after `secs`. a no-op when nothing would improve
+fn schedule_audio_recheck(
+    tx: &crossbeam_channel::Sender<LoopEvent>,
+    pending: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+    secs: u64,
+) {
+    use std::sync::atomic::Ordering;
+    if pending.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let (tx, pending) = (tx.clone(), pending.clone());
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(secs));
+        pending.store(false, Ordering::SeqCst);
+        let _ = tx.send(LoopEvent::AudioDevicesChanged);
+    });
+}
+
 /// forwards debounced WASAPI endpoint changes into the capture loop; one
 /// physical event (e.g. a headset connecting) bursts several callbacks, coalesced into one re-evaluation.
 fn spawn_audio_device_watcher(loop_tx: crossbeam_channel::Sender<LoopEvent>) {
@@ -1835,13 +1853,18 @@ fn spawn_audio_device_watcher(loop_tx: crossbeam_channel::Sender<LoopEvent>) {
         let _keep = watcher;
         while let Ok(first) = rx.recv() {
             let mut last = first;
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            // wait for the burst to go quiet, not a fixed window from the first event. a virtual
+            // mixer restart (setsu mix) brings ~11 endpoints back over ~10 s, a fixed 2 s window
+            // restarted on the first one and the rest landed mid start
+            let started = std::time::Instant::now();
             loop {
                 let now = std::time::Instant::now();
-                if now >= deadline {
+                let cap = started + std::time::Duration::from_secs(15);
+                if now >= cap {
                     break;
                 }
-                match rx.recv_timeout(deadline - now) {
+                let quiet = std::time::Duration::from_millis(1500).min(cap - now);
+                match rx.recv_timeout(quiet) {
                     Ok(ev) => last = ev,
                     Err(_) => break,
                 }
@@ -2463,6 +2486,9 @@ fn run_capture_loop(
     // a mid-recording device change parks here until the recording ends
     let mut audio_restart_deferred = false;
 
+    // one delayed AudioDevicesChanged at a time, see schedule_audio_recheck
+    let audio_recheck_pending = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+
     // start the pipeline after hotkeys are live; on failure keep the loop running so hotkeys stay registered
     let mut monitor: Option<HealthMonitor> = None;
     let cfg_for_app_block = cfg.clone();
@@ -2932,11 +2958,17 @@ fn run_capture_loop(
                     audio_restarts
                         .retain(|t| now.duration_since(*t) < std::time::Duration::from_secs(600));
                     if audio_restarts.len() >= 4 {
+                        // skipping used to be final, the sources stayed missing until the
+                        // next device event and clips lost tracks. look again once it settles
                         warn!("audio device flapping — skipping restart ({reason})");
+                        schedule_audio_recheck(&ev_tx, &audio_recheck_pending, 60);
                         continue;
                     }
                     audio_restarts.push(now);
                     info!("restarting pipeline: {reason}");
+                    // a source can fail to open while its endpoint is still coming up
+                    // (0x88890004), check once more after the restart
+                    schedule_audio_recheck(&ev_tx, &audio_recheck_pending, 10);
                 } else if matches!(event, LoopEvent::RestartAfterFailure) {
                     // storm guard: 3 failure-restarts in 10min means capture is
                     // persistently broken, stop cycling and wait for a manual restart or settings change.
