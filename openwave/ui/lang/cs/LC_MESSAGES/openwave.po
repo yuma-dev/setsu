@@ -348,8 +348,8 @@ msgid "In use"
 msgstr "Používá se"
 
 msgctxt "OpenWave"
-msgid "Open OpenWave"
-msgstr "Otevřít OpenWave"
+msgid "Open Setsu Mix"
+msgstr "Otevřít Setsu Mix"
 
 msgctxt "OpenWave"
 msgid "Monitor Mix"
@@ -556,8 +556,8 @@ msgid "Import"
 msgstr "Importovat"
 
 msgctxt "OpenWave"
-msgid "OpenWave backup"
-msgstr "Záloha OpenWave"
+msgid "Setsu Mix backup"
+msgstr "Záloha Setsu Mix"
 
 msgctxt "OpenWave"
 msgid "Save…"

@@ -370,7 +370,7 @@ fn worker_path() -> Result<PathBuf, String> {
         .map_or(worker.clone(), |directory| directory.join("openwave-vst-worker.exe"));
     if !worker.is_file() {
         return Err(format!(
-            "OpenWave's VST worker is missing at {}. Build with cargo build --bins.",
+            "Setsu Mix's VST worker is missing at {}. Build with cargo build --bins.",
             worker.display()
         ));
     }

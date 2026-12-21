@@ -220,7 +220,8 @@ pub(crate) fn virtual_endpoint(
 }
 
 pub fn wait_virtual_endpoint(spec: &openwave::vdev::VirtualDeviceSpec) -> Result<Device, String> {
-    let deadline = Instant::now() + Duration::from_secs(8);
+    // eleven devices attach at once now, windows can take well over 8 s for the first
+    let deadline = Instant::now() + Duration::from_secs(20);
     let (wake, changes) = mpsc::sync_channel(1);
     let mut callbacks = DeviceEventCallbacks::new();
     let added = wake.clone();

@@ -33,7 +33,7 @@ const APP_ICON_RESOURCE_ID: u16 = 1;
 const CALLBACK: u32 = WM_APP + 31;
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 const STARTUP: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-const STARTUP_APP: PCWSTR = w!("OpenWave");
+const STARTUP_APP: PCWSTR = w!("Setsu Mix");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StartupMode {
@@ -125,7 +125,7 @@ impl MixerInstance {
             return Ok(Some(Self(handle)));
         }
         let _ = unsafe { CloseHandle(handle) };
-        if let Ok(window) = unsafe { FindWindowW(PCWSTR::null(), w!("OpenWave")) } {
+        if let Ok(window) = unsafe { FindWindowW(PCWSTR::null(), w!("Setsu Mix")) } {
             unsafe {
                 let _ = ShowWindow(window, SW_RESTORE);
                 let _ = SetForegroundWindow(window);
@@ -346,7 +346,7 @@ fn add_icon(window: HWND) -> bool {
     data.hIcon = icon;
     data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
     data.uCallbackMessage = CALLBACK;
-    for (out, character) in data.szTip.iter_mut().zip("OpenWave".encode_utf16()) {
+    for (out, character) in data.szTip.iter_mut().zip("Setsu Mix".encode_utf16()) {
         *out = character;
     }
     unsafe {
@@ -419,7 +419,7 @@ fn menu(window: HWND) -> i32 {
             return 0;
         };
         let mut point = POINT::default();
-        let choice = if AppendMenuW(menu, MF_STRING, 1, w!("Show OpenWave")).is_ok()
+        let choice = if AppendMenuW(menu, MF_STRING, 1, w!("Show Setsu Mix")).is_ok()
             && AppendMenuW(menu, MF_STRING, 2, w!("Quick Mixer")).is_ok()
             && AppendMenuW(menu, MF_STRING, 3, w!("Quit")).is_ok()
             && GetCursorPos(&mut point).is_ok()

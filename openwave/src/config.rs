@@ -459,7 +459,7 @@ pub fn open_backup(
     let backup: Backup<MixerConfig> =
         serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
     if backup.format != BACKUP_FORMAT {
-        return Err("This OpenWave backup uses an unsupported format".into());
+        return Err("This Setsu Mix backup uses an unsupported format".into());
     }
     let mut mixer = backup.mixer;
     mixer.upgrade();

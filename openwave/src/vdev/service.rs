@@ -91,6 +91,12 @@ impl Drop for ServiceHandle {
     }
 }
 
+/// Only use the installation trusted by the running device service.
+pub fn installed_engine() -> Option<PathBuf> {
+    service_pid().ok()?;
+    mixer_path().ok()
+}
+
 fn service_pid() -> windows::core::Result<u32> {
     let manager = ServiceHandle(unsafe {
         OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CONNECT)?
@@ -111,7 +117,7 @@ fn service_pid() -> windows::core::Result<u32> {
 }
 
 pub(super) fn attach(request: Attach) -> Result<(), String> {
-    request_attach(request).map_err(|error| format!("OpenWave virtual device service: {error}"))
+    request_attach(request).map_err(|error| format!("Setsu Mix virtual device service: {error}"))
 }
 
 fn open_pipe(name: PCWSTR) -> windows::core::Result<OwnedHandle> {

@@ -339,6 +339,7 @@ impl Health {
     // cpu is percent of one core since the previous line, the same unit task manager details uses times cores
     fn sample(&self, mixer: &Mixer, wall: Option<Duration>) -> Value {
         let [underruns, misses, overruns] = openwave::health::snapshot();
+        let [glitches, cushion] = openwave::health::playback();
         let cpu = wall.map(|wall| {
             let used = process_cpu().saturating_sub(self.cpu);
             (used.as_secs_f64() / wall.as_secs_f64().max(0.001) * 1000.0).round() / 10.0
@@ -352,6 +353,8 @@ impl Health {
             "drift_underruns": underruns,
             "chain_misses": misses,
             "chain_overruns": overruns,
+            "playback_glitches": glitches,
+            "cushion_ms": cushion,
             "mic_chains": mixer.capture_hosts.len(),
             "stream_deck": mixer.deck.is_some(),
         })
@@ -371,6 +374,7 @@ fn append_health(line: &Value) {
         && let Ok(text) = std::fs::read_to_string(&path)
     {
         let keep = text.len() / 2;
+        let keep = text.ceil_char_boundary(keep);
         let cut = text[keep..].find('\n').map_or(text.len(), |i| keep + i + 1);
         let _ = std::fs::write(&path, &text[cut..]);
     }
@@ -387,22 +391,39 @@ pub struct VirtualDevices {
     sent: Option<(crate::vdev_mixer::Config, bool)>,
     busy: bool,
     pub status: Option<String>,
+    // a quick restart can race the old devices going away, so failures retry a few times
+    retry_at: Option<Instant>,
+    retries: u32,
 }
+
+const DEVICE_RETRIES: u32 = 5;
+const DEVICE_RETRY_DELAY: Duration = Duration::from_secs(3);
 
 impl VirtualDevices {
     // called before the mic chain loads its plugins, so attaching overlaps with that
     pub fn start(config: &crate::config::MixerConfig) -> std::io::Result<Self> {
         let controller = crate::vdev_controller::Controller::start(|| {})?;
-        let mut devices = Self { controller, sent: None, busy: false, status: None };
+        let mut devices = Self {
+            controller,
+            sent: None,
+            busy: false,
+            status: None,
+            retry_at: None,
+            retries: 0,
+        };
         devices.send(config);
         Ok(devices)
     }
 
     fn send(&mut self, config: &crate::config::MixerConfig) {
-        let want = (config.virtual_mixer.clone(), config.restore_virtual_default);
-        if self.busy || self.sent.as_ref() == Some(&want) {
+        if self.busy
+            || self.sent.as_ref().is_some_and(|(sent, restore)| {
+                *restore == config.restore_virtual_default && *sent == config.virtual_mixer
+            })
+        {
             return;
         }
+        let want = (config.virtual_mixer.clone(), config.restore_virtual_default);
         if self.sent.is_none() && want.0.devices.is_empty() {
             self.sent = Some(want);
             return;
@@ -429,6 +450,7 @@ impl VirtualDevices {
             let current = self.sent.as_ref().is_some_and(|(c, _)| *c == m.config.virtual_mixer);
             match result {
                 Ok(Response::Active(mut graph)) => {
+                    self.retries = 0;
                     if current {
                         m.config.virtual_channel_mix.retain(|id, _| {
                             graph.config.devices.iter().any(|device| &device.spec.id == id)
@@ -464,9 +486,32 @@ impl VirtualDevices {
                 Err(error) => {
                     append_health(&json!({ "event": "devices", "ok": false, "error": error }));
                     self.status = Some(error);
+                    if self.retries < DEVICE_RETRIES {
+                        self.retries += 1;
+                        self.sent = None;
+                        self.retry_at = Some(Instant::now() + DEVICE_RETRY_DELAY);
+                    }
                 }
             }
         }
+        // The mixer already applied fader, route and playback edits in place.
+        // Reinstalling the graph here resets its buffers during a Deck adjustment.
+        if !self.busy
+            && self.status.is_none()
+            && let Some((sent, restore)) = &mut self.sent
+            && *restore == m.config.restore_virtual_default
+            && let Some(graph) = &m.virtual_graph
+            && graph.config == m.config.virtual_mixer
+        {
+            if *sent != graph.config {
+                sent.clone_from(&graph.config);
+            }
+            return;
+        }
+        if self.retry_at.is_some_and(|at| Instant::now() < at) {
+            return;
+        }
+        self.retry_at = None;
         self.send(&m.config);
     }
 }

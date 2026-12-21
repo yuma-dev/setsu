@@ -1391,9 +1391,54 @@ pub(crate) struct DriftBuffer {
     priming: bool,
     fade_in_remaining: usize,
     last_frame: [f32; 2],
+    // app audio paths only. a real underrun (the source came back right after) grows the
+    // cushion for the rest of the session, a scheduling stall should cost one glitch, not many.
+    // never on mic paths, their delay has to stay fixed
+    adaptive: bool,
+    cushion: usize,
+    base_prime: usize,
+    starved: Option<Instant>,
 }
 
+// a source that is back within this long after running dry was late, not stopped
+const STARVED_WINDOW: Duration = Duration::from_millis(300);
+const CUSHION_STEP_MS: usize = 5;
+// 20 ms target plus this tops out near 60 ms, wave link sits around there too
+const MAX_CUSHION_MS: usize = 40;
+const ADAPTIVE_CAPACITY_MS: usize = 160;
+
 impl DriftBuffer {
+    pub(crate) fn adaptive(mut self) -> Self {
+        let limit = frames_for_ms(SAMPLE_RATE, ADAPTIVE_CAPACITY_MS);
+        if self.hard_limit < limit {
+            self.hard_limit = limit;
+            self.soft_high = limit * 3 / 4;
+            self.frames.reserve(limit);
+        }
+        self.adaptive = true;
+        // start one step up, the 2 ms margin alone glitched under build load and game loading
+        self.cushion = frames_for_ms(SAMPLE_RATE, CUSHION_STEP_MS);
+        self.set_prime_frames(self.base_prime);
+        self
+    }
+
+    fn note_arrival(&mut self) {
+        let Some(at) = self.starved.take() else { return };
+        if at.elapsed() > STARVED_WINDOW {
+            return;
+        }
+        openwave::health::bump(&openwave::health::PLAYBACK_GLITCHES);
+        let max = frames_for_ms(SAMPLE_RATE, MAX_CUSHION_MS);
+        if self.cushion < max {
+            self.cushion = (self.cushion + frames_for_ms(SAMPLE_RATE, CUSHION_STEP_MS)).min(max);
+            openwave::health::raise(
+                &openwave::health::MAX_CUSHION_MS,
+                (self.cushion * 1000 / SAMPLE_RATE) as u64,
+            );
+            self.set_prime_frames(self.base_prime);
+        }
+    }
+
     pub(crate) fn new(hard_limit: usize) -> Self {
         let hard_limit = hard_limit.max(MIN_QUEUE_FRAMES);
         Self::with_target(hard_limit, hard_limit / 2)
@@ -1416,8 +1461,9 @@ impl DriftBuffer {
     }
 
     fn set_prime_frames(&mut self, frames: usize) {
-        self.prime_frames = frames;
-        self.soft_low = frames / 3;
+        self.base_prime = frames;
+        self.prime_frames = (frames + self.cushion).min(self.hard_limit / 2);
+        self.soft_low = self.prime_frames / 3;
     }
 
     pub(crate) fn set_virtual_target(&mut self, rate: usize, period: Option<usize>) {
@@ -1515,6 +1561,10 @@ impl DriftBuffer {
             priming: true,
             fade_in_remaining: 0,
             last_frame: [0.0; 2],
+            adaptive: false,
+            cushion: 0,
+            base_prime: prime_frames,
+            starved: None,
         }
     }
 
@@ -1561,6 +1611,9 @@ impl DriftBuffer {
             self.clear();
             return;
         }
+        if self.adaptive {
+            self.note_arrival();
+        }
         let count = self.soft_high.saturating_sub(self.frames.len()).min(samples.len());
         if count > 0 {
             self.trim_phase = 0;
@@ -1575,6 +1628,9 @@ impl DriftBuffer {
         if scale == 1.0 {
             self.queue_playback(samples, true);
             return;
+        }
+        if self.adaptive {
+            self.note_arrival();
         }
         for &sample in samples {
             self.push([sample[0] * scale, sample[1] * scale]);
@@ -1708,6 +1764,9 @@ impl DriftBuffer {
         }
         if underrun {
             openwave::health::bump(&openwave::health::DRIFT_UNDERRUNS);
+            if self.adaptive {
+                self.starved = Some(Instant::now());
+            }
             self.clear();
         }
     }
@@ -2964,8 +3023,8 @@ pub fn probe_vdev() -> Result<(), Box<dyn std::error::Error>> {
                 channels: 2,
             })
         };
-        let input = spec(VirtualDirection::Input, "OpenWave Probe Speaker")?;
-        let output = spec(VirtualDirection::Output, "OpenWave Probe Microphone")?;
+        let input = spec(VirtualDirection::Input, "Setsu Mix Probe Speaker")?;
+        let output = spec(VirtualDirection::Output, "Setsu Mix Probe Microphone")?;
         let received = backend.create_device(input.clone()).map_err(attach_error)?;
         let transmitted = backend.create_device(output.clone()).map_err(attach_error)?;
         let timer = HighResTimer::new();
@@ -3033,7 +3092,7 @@ pub fn probe_vdev() -> Result<(), Box<dyn std::error::Error>> {
             first_signal.ok_or("No signal from the virtual microphone")?.as_secs_f64() * 1000.0;
         let core_pct = 100.0 * process_time()?.saturating_sub(cpu).as_secs_f64() / elapsed;
         println!(
-            "1 kHz round trip passed. First signal {latency:.1} ms after render start. OpenWave CPU {core_pct:.1}% of one core."
+            "1 kHz round trip passed. First signal {latency:.1} ms after render start. Setsu Mix CPU {core_pct:.1}% of one core."
         );
         Ok(())
     })();

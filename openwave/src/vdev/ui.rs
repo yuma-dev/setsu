@@ -275,7 +275,7 @@ pub(super) fn wire(window: &MainWindow, mixer: &Rc<RefCell<Mixer>>, first_run: b
                         m.config.virtual_mixer = config;
                         m.persist_config();
                     }
-                    let message = "Restart Windows to finish virtual audio setup. OpenWave will create your devices after restart.";
+                    let message = "Restart Windows to finish virtual audio setup. Setsu Mix will create your devices after restart.";
                     settings.set_virtual_status(match attach_error {
                         Some(error) => format!("{error}. {message}").into(),
                         None => message.into(),
@@ -353,7 +353,7 @@ fn wire_service(window: &MainWindow) {
                     settings.set_virtual_service_busy(false);
                     let status = match result {
                         Ok(()) if install && installed => {
-                            "Service installed. Relaunch OpenWave from Start.".into()
+                            "Service installed. Relaunch Setsu Mix from Start.".into()
                         }
                         Ok(()) if !install && !installed => "Service uninstalled.".into(),
                         Ok(()) => "Windows Installer left the service state unchanged.".into(),

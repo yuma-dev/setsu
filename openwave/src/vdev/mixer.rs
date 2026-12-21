@@ -39,7 +39,7 @@ impl Config {
     pub fn validate(&self) -> Result<(), String> {
         use std::collections::HashSet;
         if self.devices.len() > 30 {
-            return Err("USBip supports up to 30 OpenWave devices".into());
+            return Err("USBip supports up to 30 Setsu Mix devices".into());
         }
         let mut ids = HashSet::new();
         let mut inputs: HashSet<_> = crate::driver_mix::CHANNELS.into_iter().collect();
@@ -72,7 +72,7 @@ impl Config {
             }
         }
         if self.custom_outputs().count() > 3 {
-            return Err("OpenWave supports three additional mixes".into());
+            return Err("Setsu Mix supports three additional mixes".into());
         }
         let mut sends = HashSet::new();
         for route in &self.routes {
@@ -355,14 +355,17 @@ impl Mixer {
                         id: Arc::from(endpoint.spec.id.as_str()),
                         cursor: pcm.cursor(),
                         pcm,
-                        monitor: crate::audio::DriftBuffer::new(crate::audio::queue_capacity(rate)),
+                        monitor: crate::audio::DriftBuffer::new(crate::audio::queue_capacity(rate))
+                            .adaptive(),
                         stream_playback: crate::audio::DriftBuffer::new(
                             crate::audio::queue_capacity(rate),
-                        ),
+                        )
+                        .adaptive(),
                         mix,
                         peak: [0.0; 2],
                         dsp,
-                        pending: crate::audio::DriftBuffer::new(crate::audio::queue_capacity(rate)),
+                        pending: crate::audio::DriftBuffer::new(crate::audio::queue_capacity(rate))
+                            .adaptive(),
                         period: None,
                         startup_delay: 0,
                         processor: graph.effects.get(&endpoint.spec.id).cloned(),
@@ -409,7 +412,7 @@ impl Mixer {
                     bus: endpoint.bus,
                     master: endpoint.master,
                     playback: endpoint.playback.clone(),
-                    playback_buf: crate::audio::DriftBuffer::new(rate),
+                    playback_buf: crate::audio::DriftBuffer::new(rate).adaptive(),
                     gains: Vec::new(),
                     physical: Vec::new(),
                 });
@@ -724,7 +727,9 @@ mod tests {
                 input.capture(block * ms, ratio, Some(ms));
                 let samples = &input.samples[..block * ms];
                 assert!(samples.iter().all(|s| s[0] > 0.0 && s[1] == -s[0]));
-                assert_eq!(samples.last().unwrap()[0], 816.0 / 32768.0);
+                // app inputs start with a 240 frame cushion, counted at 48 khz
+                let expected = 816.0 - 240.0 / ratio as f32;
+                assert_eq!(samples.last().unwrap()[0], expected / 32768.0);
                 pcm.push_frames([[1000, -1000]; 48]);
                 input.capture(ms, ratio, None);
                 assert!(input.samples[..ms].iter().all(|s| s[0] > 0.0));

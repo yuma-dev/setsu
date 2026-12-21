@@ -239,7 +239,7 @@ fn archive(file: impl Write + Seek, model: Model, channels: &[(&str, &str)]) -> 
         &mut archive,
         &format!("{root}/manifest.json"),
         &json!({
-            "Name": "OpenWave",
+            "Name": "Setsu Mix",
             "Device": {"Model": model.code, "UUID": ""},
             "Pages": {"Current": page_ids[0], "Default": page_ids[0], "Pages": page_ids},
             "Version": "3.0"

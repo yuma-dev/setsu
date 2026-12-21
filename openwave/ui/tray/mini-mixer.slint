@@ -16,7 +16,7 @@ export component CompactMixer inherits Rectangle {
             spacing: 8px;
             Text {
                 horizontal-stretch: 1;
-                text: MixerState.device-connected ? MixerState.device-label : "OpenWave";
+                text: MixerState.device-connected ? MixerState.device-label : "Setsu Mix";
                 color: Theme.dim;
                 font-size: Theme.font-small;
                 font-weight: 600;
@@ -137,7 +137,7 @@ export component CompactMixer inherits Rectangle {
         }
 
         if !root.embedded: Button {
-            text: @tr("OpenWave" => "Open OpenWave");
+            text: @tr("OpenWave" => "Open Setsu Mix");
             trailing-icon: Icons.arrow-right;
             clicked => { root.open-main-window(); }
         }
@@ -145,7 +145,7 @@ export component CompactMixer inherits Rectangle {
 }
 
 export component MiniMixerWindow inherits Window {
-    title: "OpenWave Quick Mixer";
+    title: "Setsu Mix Quick Mixer";
     icon: @image-url("../../assets/icon.png");
     width: 340px;
     height: 416px;

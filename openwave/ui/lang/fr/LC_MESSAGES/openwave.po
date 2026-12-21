@@ -348,8 +348,8 @@ msgid "In use"
 msgstr "Utilisé"
 
 msgctxt "OpenWave"
-msgid "Open OpenWave"
-msgstr "Ouvrir OpenWave"
+msgid "Open Setsu Mix"
+msgstr "Ouvrir Setsu Mix"
 
 msgctxt "OpenWave"
 msgid "Monitor Mix"
@@ -556,8 +556,8 @@ msgid "Import"
 msgstr "Importer"
 
 msgctxt "OpenWave"
-msgid "OpenWave backup"
-msgstr "Sauvegarde OpenWave"
+msgid "Setsu Mix backup"
+msgstr "Sauvegarde Setsu Mix"
 
 msgctxt "OpenWave"
 msgid "Save…"

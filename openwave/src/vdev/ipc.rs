@@ -22,7 +22,7 @@ pub struct Attach {
 impl Attach {
     pub fn new(port: u16, device: u16) -> Result<Self, String> {
         if port < 1024 || !(1..=30).contains(&device) {
-            return Err("Invalid OpenWave USB/IP address".into());
+            return Err("Invalid Setsu Mix USB/IP address".into());
         }
         Ok(Self { port, device })
     }
@@ -52,7 +52,7 @@ pub(super) fn program_files() -> Result<PathBuf, String> {
 pub fn driver_path() -> Result<PathBuf, String> {
     let path = program_files()?.join("USBip").join("usbip.exe");
     if !path.is_file() {
-        return Err("The OpenWave virtual audio driver setup has not completed.".into());
+        return Err("The Setsu Mix virtual audio driver setup has not completed.".into());
     }
     Ok(path)
 }
@@ -68,7 +68,7 @@ pub(crate) fn attach(request: Attach, driver: &Path) -> Result<(), String> {
         .map_err(|error| error.to_string())?
         .with_file_name("openwave-vdev.exe");
     if !helper.is_file() {
-        return Err("The OpenWave virtual device helper is missing".into());
+        return Err("The Setsu Mix virtual device helper is missing".into());
     }
     let target = HSTRING::from(helper.as_os_str());
     let parameters = HSTRING::from(format!("attach {} {}", request.port, request.device));

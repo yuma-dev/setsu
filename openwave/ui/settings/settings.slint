@@ -434,7 +434,7 @@ export component SettingsPage inherits Rectangle {
                         VerticalLayout {
                             ListRow { title: "Stream Deck bridge"; Toggle { on: SettingsState.stream-deck-enabled; toggled(v) => { SettingsState.toggle-stream-deck(v); } } }
                             Divider { }
-                            ListRow { title: "OpenWave plugin"; Button { text: "Install"; kind: ButtonKind.primary; clicked => { SettingsState.install-plugin(); } } }
+                            ListRow { title: "Setsu Mix plugin"; Button { text: "Install"; kind: ButtonKind.primary; clicked => { SettingsState.install-plugin(); } } }
                             Divider { }
                             ListRow { title: "Mixer profile"; Button { text: "Send to Stream Deck"; clicked => { SettingsState.send-deck-profile(); } } }
                         }
@@ -502,7 +502,7 @@ export component SettingsPage inherits Rectangle {
                             }
                             Divider { }
                             ListRow {
-                                title: @tr("OpenWave" => "OpenWave backup");
+                                title: @tr("OpenWave" => "Setsu Mix backup");
                                 HorizontalLayout {
                                     spacing: 8px;
                                     Button { text: @tr("OpenWave" => "Save…"); icon: Icons.save; clicked => { SettingsState.save-backup(); } }
@@ -637,7 +637,7 @@ export component SettingsPage inherits Rectangle {
                     Panel {
                         VerticalLayout {
                             ListRow {
-                                title: "OpenWave";
+                                title: "Setsu Mix";
                                 sub: SettingsState.app-version;
                                 Button {
                                     text: "GitHub";

@@ -68,7 +68,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             driver_mix::apply_persisted_kernel_mix(&config)?;
             return Ok(());
         }
-        Some("--setup") => std::process::exit(setup::elevate(true)),
+        Some("--setup") if openwave::vdev::service::installed_engine().is_some() => return Ok(()),
+        Some("--setup" | "--repair") => std::process::exit(setup::elevate(true)),
+        None | Some("--headless") => {
+            if let Some(installed) = openwave::vdev::service::installed_engine() {
+                if std::env::current_exe()?.canonicalize()? != installed {
+                    std::process::Command::new(installed).arg("--headless").args(args).spawn()?;
+                    return Ok(());
+                }
+            } else if mode.is_some() {
+                return Err("Setsu Mix needs its device service. Run --setup once.".into());
+            }
+        }
         Some("--remove") => std::process::exit(setup::elevate(false)),
         Some("--install-service") => {
             let sid = args.next().and_then(|a| a.into_string().ok()).unwrap_or_default();
@@ -335,7 +346,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         Some("--probe-vdev") => {
             let _instance = tray::MixerInstance::open()?
-                .ok_or("Quit the OpenWave mixer before testing virtual devices")?;
+                .ok_or("Quit the Setsu Mix mixer before testing virtual devices")?;
             return audio::probe_vdev();
         }
         Some("--probe-device") => {
@@ -388,7 +399,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .ok_or("Usage: openwave --update-firmware <installed image version>")?;
             let target = target.to_str().ok_or("Firmware version must be text")?;
             let _instance = tray::MixerInstance::open()?
-                .ok_or("Quit the OpenWave mixer before updating device firmware")?;
+                .ok_or("Quit the Setsu Mix mixer before updating device firmware")?;
             return Ok(wave3::update_firmware(target, None, |message| println!("{message}"))?);
         }
         _ => {}
@@ -402,7 +413,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             None => {
                 if initial_import.is_some() {
                     return Err(
-                        "OpenWave is already running. Import Wave Link settings from Settings > Backups."
+                        "Setsu Mix is already running. Import Wave Link settings from Settings > Backups."
                             .into(),
                     );
                 }
@@ -414,7 +425,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let extra_args: Vec<String> = args.filter_map(|arg| arg.into_string().ok()).collect();
     let start_hidden =
         mode == Some("--start-hidden") || extra_args.iter().any(|arg| arg == "--start-hidden");
-    let headless = mode == Some("--headless") || extra_args.iter().any(|arg| arg == "--headless");
+    let headless = mode == Some("--headless")
+        || (mode.is_none() && openwave::vdev::service::installed_engine().is_some())
+        || extra_args.iter().any(|arg| arg == "--headless");
     // headless is what setsu runs, the deck bridge is the reason to run it without wave link
     let experimental_stream_deck = headless
         || mode == Some("--experimental-stream-deck")
@@ -1455,9 +1468,9 @@ impl Mixer {
             let hardware = self.prepare_backup();
             config::save_backup(path, &self.config, hardware).map(|()| {
                 if hardware.is_some() {
-                    "OpenWave backup saved with Wave:3 settings"
+                    "Setsu Mix backup saved with Wave:3 settings"
                 } else {
-                    "OpenWave backup saved"
+                    "Setsu Mix backup saved"
                 }
             })
         } else {
@@ -1503,7 +1516,7 @@ impl Mixer {
                 self.hardware_restore = hardware.map(HardwareRestore::Waiting);
                 self.apply_config();
                 self.hardware.restore_effects(&mut self.config);
-                "OpenWave backup restored"
+                "Setsu Mix backup restored"
             })
         }
     }
@@ -1540,7 +1553,7 @@ impl Mixer {
                 Err(TryRecvError::Disconnected) => Some(HardwareRestore::Waiting(settings)),
                 Ok(result) => {
                     self.backup_status =
-                        Some(result.map(|()| "OpenWave backup restored with Wave:3 settings"));
+                        Some(result.map(|()| "Setsu Mix backup restored with Wave:3 settings"));
                     let _ = self.controls.send(audio::Control::GainLock(self.config.gain_lock));
                     None
                 }

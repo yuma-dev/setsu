@@ -34,10 +34,10 @@ fn main() {
         env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| format!("{major}.{minor}.{patch}"));
 
     let bins = [
-        ("openwave", "OpenWave Audio Mixer", "openwave.exe", true),
-        ("openwave-vdev", "OpenWave Virtual Audio Device Helper", "openwave-vdev.exe", false),
-        ("openwave-vdev-svc", "OpenWave Virtual Audio Service", "openwave-vdev-svc.exe", false),
-        ("openwave-vst-worker", "OpenWave VST Audio Worker", "openwave-vst-worker.exe", false),
+        ("openwave", "Setsu Mix Audio Mixer", "openwave.exe", true),
+        ("openwave-vdev", "Setsu Mix Virtual Audio Device Helper", "openwave-vdev.exe", false),
+        ("openwave-vdev-svc", "Setsu Mix Virtual Audio Service", "openwave-vdev-svc.exe", false),
+        ("openwave-vst-worker", "Setsu Mix VST Audio Worker", "openwave-vst-worker.exe", false),
     ];
 
     for (bin_name, description, filename, include_icon) in bins {
@@ -58,13 +58,13 @@ BEGIN\r\n\
     BEGIN\r\n\
         BLOCK \"040904b0\"\r\n\
         BEGIN\r\n\
-            VALUE \"CompanyName\", \"OpenWave\\0\"\r\n\
+            VALUE \"CompanyName\", \"Setsu Mix\\0\"\r\n\
             VALUE \"FileDescription\", \"{description}\\0\"\r\n\
             VALUE \"FileVersion\", \"{version}.0\\0\"\r\n\
             VALUE \"InternalName\", \"{bin_name}\\0\"\r\n\
             VALUE \"LegalCopyright\", \"Copyright (c) 2026 OpenWave contributors\\0\"\r\n\
             VALUE \"OriginalFilename\", \"{filename}\\0\"\r\n\
-            VALUE \"ProductName\", \"OpenWave\\0\"\r\n\
+            VALUE \"ProductName\", \"Setsu Mix\\0\"\r\n\
             VALUE \"ProductVersion\", \"{version}\\0\"\r\n\
         END\r\n\
     END\r\n\

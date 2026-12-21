@@ -159,7 +159,7 @@ pub fn install(sid: &str) -> Result<bool, String> {
             CreateServiceW(
                 manager.0,
                 &name,
-                w!("Setsu Audio"),
+                w!("Setsu Mix"),
                 SERVICE_ALL_ACCESS,
                 SERVICE_WIN32_OWN_PROCESS,
                 SERVICE_AUTO_START,
@@ -175,7 +175,7 @@ pub fn install(sid: &str) -> Result<bool, String> {
         .map_err(|e| format!("create service: {e}"))?,
     );
     let mut text: Vec<u16> =
-        "Attaches the Setsu Audio virtual devices.".encode_utf16().chain([0]).collect();
+        "Attaches the Setsu Mix virtual devices.".encode_utf16().chain([0]).collect();
     let description = SERVICE_DESCRIPTIONW { lpDescription: PWSTR(text.as_mut_ptr()) };
     let _ = unsafe {
         ChangeServiceConfig2W(
@@ -195,7 +195,7 @@ fn copy(from: &Path, to: &Path) -> Result<(), String> {
     std::fs::copy(from, to).map(drop).map_err(|e| {
         // 32 is a sharing violation, the engine from there is still running
         if e.raw_os_error() == Some(32) {
-            format!("{} is in use, quit Setsu Audio first", to.display())
+            format!("{} is in use, quit Setsu Mix first", to.display())
         } else {
             format!("copy {}: {e}", from.display())
         }

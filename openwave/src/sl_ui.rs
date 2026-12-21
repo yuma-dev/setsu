@@ -654,7 +654,7 @@ pub fn run(
     });
     let window = window?;
     let (wave_driver, first_run, service) = match setup {
-        Some(result) => result.map_err(|_| "OpenWave startup worker failed")?,
+        Some(result) => result.map_err(|_| "Setsu Mix startup worker failed")?,
         None => prepare(),
     };
     let mixer = Rc::new(RefCell::new(mixer));
@@ -1721,7 +1721,7 @@ fn wire_settings_callbacks(
                             String::new()
                         }
                         Ok(InstallOutcome::Installed) => {
-                            "Restart OpenWave to check the Elgato driver.".into()
+                            "Restart Setsu Mix to check the Elgato driver.".into()
                         }
                         Ok(InstallOutcome::RestartRequired) => {
                             let message = "Restart Windows to finish Elgato setup.";
@@ -3043,7 +3043,7 @@ fn build_update_card(updater: &crate::updater::Updater) -> UpdateCardData {
                     meta.push(format_bytes(asset.size));
                 }
                 let sub = if meta.is_empty() { String::new() } else { meta.join(", ") };
-                (format!("OpenWave v{}", rel.version), sub, rel.asset.is_some())
+                (format!("Setsu Mix v{}", rel.version), sub, rel.asset.is_some())
             } else {
                 ("Update available".to_owned(), running, false)
             };
@@ -3098,7 +3098,7 @@ fn build_update_card(updater: &crate::updater::Updater) -> UpdateCardData {
             let title = updater
                 .release
                 .as_ref()
-                .map(|r| format!("OpenWave v{}", r.version))
+                .map(|r| format!("Setsu Mix v{}", r.version))
                 .unwrap_or_else(|| "Update ready".to_owned());
             UpdateCardData {
                 look: SharedString::from("ok"),

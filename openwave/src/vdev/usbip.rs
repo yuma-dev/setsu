@@ -257,6 +257,9 @@ impl Server {
                     if thread::Builder::new()
                         .name("openwave-usbip-connection".into())
                         .spawn(move || {
+                            // these carry every app's audio, a normal priority thread got
+                            // starved under load and the playback buffers ran dry
+                            let _audio = crate::realtime::AudioThreadGuard::enter();
                             let _ = serve(socket, &exports);
                             count.fetch_sub(1, Ordering::Relaxed);
                         })

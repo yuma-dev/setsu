@@ -1910,3 +1910,25 @@ fn probe_ultra_low_latency_modes() -> Result<(), Box<dyn std::error::Error>> {
     unsafe { wasapi::deinitialize() };
     res
 }
+
+#[test]
+fn adaptive_buffer_grows_after_a_late_source_and_not_after_a_stop() {
+    let ms = SAMPLE_RATE / 1000;
+    let mut queue = DriftBuffer::new(queue_capacity(SAMPLE_RATE)).adaptive();
+    queue.set_virtual_target(SAMPLE_RATE, None);
+    let base = queue.prime_frames;
+    let packet = vec![[0.5; 2]; base];
+    queue.queue_playback(&packet, true);
+    let mut out = vec![[0.0; 2]; base + ms];
+    queue.mix_virtual(&mut out, 1.0);
+    queue.queue_playback(&packet[..ms], true);
+    assert_eq!(queue.prime_frames, base + 5 * ms);
+
+    let mut plain = DriftBuffer::new(queue_capacity(SAMPLE_RATE));
+    plain.set_virtual_target(SAMPLE_RATE, None);
+    let plain_base = plain.prime_frames;
+    plain.queue_playback(&packet, true);
+    plain.mix_virtual(&mut out, 1.0);
+    plain.queue_playback(&packet[..ms], true);
+    assert_eq!(plain.prime_frames, plain_base);
+}

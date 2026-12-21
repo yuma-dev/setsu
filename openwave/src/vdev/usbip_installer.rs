@@ -81,7 +81,7 @@ pub(crate) fn ensure_installed(stopping: &AtomicBool) -> Result<SetupOutcome, St
         DriverState::Missing => {}
     }
     if !cfg!(target_arch = "x86_64") {
-        return Err("OpenWave virtual audio driver setup is available on Windows x64.".into());
+        return Err("Setsu Mix virtual audio driver setup is available on Windows x64.".into());
     }
     let temporary = tempfile::tempdir().map_err(|error| error.to_string())?;
     let path = temporary.path().join("OpenWave-Virtual-Audio-Setup.exe");
@@ -193,7 +193,8 @@ fn launch(path: &Path, stopping: &AtomicBool) -> Result<u32, String> {
             }
             WAIT_TIMEOUT if stopping.load(Ordering::Acquire) => {
                 return Err(
-                    "OpenWave closed while Windows was installing the virtual audio driver.".into(),
+                    "Setsu Mix closed while Windows was installing the virtual audio driver."
+                        .into(),
                 );
             }
             WAIT_TIMEOUT if Instant::now() < deadline => {}

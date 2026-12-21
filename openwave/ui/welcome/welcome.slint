@@ -133,7 +133,7 @@ export component WelcomePage inherits Rectangle {
                 wrap: word-wrap;
             }
             if SettingsState.elgato-install-available && SettingsState.virtual-setup: Text {
-                text: "OpenWave presets";
+                text: "Setsu Mix presets";
                 color: Theme.text;
                 font-size: Theme.font;
                 font-weight: 600;
@@ -188,7 +188,7 @@ export component WelcomePage inherits Rectangle {
                 }
                 if SettingsState.virtual-setup: WelcomeButton {
                     h: 36px;
-                    text: SettingsState.elgato-install-available ? "Use OpenWave preset" : "Continue";
+                    text: SettingsState.elgato-install-available ? "Use Setsu Mix preset" : "Continue";
                     kind: SettingsState.elgato-install-available ? ButtonKind.secondary : ButtonKind.primary;
                     enabled: root.choosing;
                     clicked => { SettingsState.virtual-preset(root.preset); }
