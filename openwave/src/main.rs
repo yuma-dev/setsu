@@ -85,6 +85,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let sid = args.next().and_then(|a| a.into_string().ok()).unwrap_or_default();
             std::process::exit(setup::report(setup::install(&sid)));
         }
+        Some("--apply-update") => std::process::exit(setup::report(
+            openwave::vdev::service::apply_update().map(|()| false),
+        )),
         Some("--uninstall-service") => std::process::exit(setup::report(setup::uninstall())),
         Some("--screenshot") => {
             let dir = args

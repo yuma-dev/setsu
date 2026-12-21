@@ -12,15 +12,15 @@ use windows::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSe
 use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, FILE_SHARE_MODE,
-    OPEN_EXISTING, PIPE_ACCESS_DUPLEX, ReadFile, SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
-    WriteFile,
+    FILE_FLAGS_AND_ATTRIBUTES, OPEN_EXISTING, PIPE_ACCESS_DUPLEX, ReadFile,
+    SECURITY_IDENTIFICATION, SECURITY_IMPERSONATION, SECURITY_SQOS_PRESENT, WriteFile,
 };
 use windows::Win32::System::IO::{
     CancelIoEx, GetOverlappedResult, GetOverlappedResultEx, OVERLAPPED,
 };
 use windows::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeClientProcessId,
-    GetNamedPipeServerProcessId, PIPE_READMODE_MESSAGE, PIPE_REJECT_REMOTE_CLIENTS,
+    GetNamedPipeServerProcessId, ImpersonateNamedPipeClient, PIPE_READMODE_MESSAGE, PIPE_REJECT_REMOTE_CLIENTS,
     PIPE_TYPE_MESSAGE, PeekNamedPipe, SetNamedPipeHandleState, TransactNamedPipe, WaitNamedPipeW,
 };
 use windows::Win32::System::Services::{
@@ -31,9 +31,12 @@ use windows::Win32::System::Services::{
     SERVICE_STATUS_PROCESS, SERVICE_STOP_PENDING, SERVICE_STOPPED, SERVICE_TABLE_ENTRYW,
     SERVICE_WIN32_OWN_PROCESS, SetServiceStatus, StartServiceCtrlDispatcherW,
 };
+use windows::Win32::Security::{RevertToSelf, TOKEN_IMPERSONATE, TOKEN_QUERY};
 use windows::Win32::System::Threading::{
-    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    GetCurrentThread, OpenProcess, OpenThreadToken, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
+use windows::Win32::UI::Shell::GetUserProfileDirectoryW;
 use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
 use super::ipc::{self, Attach};
@@ -46,6 +49,13 @@ const PIPE: PCWSTR = w!(r"\\.\pipe\SetsuAudio");
 pub const INSTALL_DIR: &str = "Setsu Audio";
 pub const ENGINE_EXE: &str = "Setsu Audio.exe";
 const HEADER: [u8; 4] = *b"OW\x01\x01";
+const UPDATE: [u8; 8] = *b"OW\x01\x02\0\0\0\0";
+// the engine and its plugin worker run as the user, swapping them gives nothing the user could not
+// do already. the service exe and openwave-vdev.exe run as system and never come from here
+const UPDATABLE: [&str; 2] = [ENGINE_EXE, "openwave-vst-worker.exe"];
+// under the owner's profile, read while impersonating them so a junction can not point the
+// service at a file only system may read
+pub const UPDATE_DIR: &str = r"AppData\Local\Setsu Audio\update";
 const PIPE_ACCESS: u32 = 0x0012_0183;
 const PIPE_BUFFER: usize = 64;
 const POLL: Duration = Duration::from_millis(25);
@@ -121,6 +131,13 @@ pub(super) fn attach(request: Attach) -> Result<(), String> {
 }
 
 fn open_pipe(name: PCWSTR) -> windows::core::Result<OwnedHandle> {
+    open_pipe_as(name, SECURITY_IDENTIFICATION)
+}
+
+fn open_pipe_as(
+    name: PCWSTR,
+    level: FILE_FLAGS_AND_ATTRIBUTES,
+) -> windows::core::Result<OwnedHandle> {
     let pipe = unsafe {
         CreateFileW(
             name,
@@ -128,18 +145,39 @@ fn open_pipe(name: PCWSTR) -> windows::core::Result<OwnedHandle> {
             FILE_SHARE_MODE(0),
             None,
             OPEN_EXISTING,
-            SECURITY_IDENTIFICATION | SECURITY_SQOS_PRESENT | FILE_FLAG_OVERLAPPED,
+            level | SECURITY_SQOS_PRESENT | FILE_FLAG_OVERLAPPED,
             None,
         )?
     };
     Ok(unsafe { OwnedHandle::from_raw_handle(pipe.0) })
 }
 
-fn request_attach(request: Attach) -> Result<(), Box<dyn std::error::Error>> {
+fn request_attach(attach: Attach) -> Result<(), Box<dyn std::error::Error>> {
+    match request(&encode(attach), SECURITY_IDENTIFICATION, 13_000)? {
+        0 => Ok(()),
+        _ => Err("The service could not attach the USB/IP device".into()),
+    }
+}
+
+/// run from the installed exe. the service copies the staged build over the running one, the
+/// engine picks it up on its next start. no elevation, the service already is
+pub fn apply_update() -> Result<(), String> {
+    match request(&UPDATE, SECURITY_IMPERSONATION, 30_000) {
+        Ok(0) => Ok(()),
+        Ok(_) => Err(format!("the service could not install the files in %USERPROFILE%\\{UPDATE_DIR}")),
+        Err(error) => Err(format!("Setsu Mix virtual device service: {error}")),
+    }
+}
+
+fn request(
+    packet: &[u8; 8],
+    level: FILE_FLAGS_AND_ATTRIBUTES,
+    timeout_ms: u32,
+) -> Result<u8, Box<dyn std::error::Error>> {
     let expected = service_pid()?;
     let deadline = Instant::now() + Duration::from_secs(3);
     let pipe = loop {
-        match open_pipe(PIPE) {
+        match open_pipe_as(PIPE, level) {
             Ok(pipe) => break pipe,
             Err(error) if matches_error(&error, ERROR_PIPE_BUSY.0) && Instant::now() < deadline => {
                 let remaining = deadline.saturating_duration_since(Instant::now());
@@ -159,10 +197,71 @@ fn request_attach(request: Attach) -> Result<(), Box<dyn std::error::Error>> {
     if actual != expected || service_pid()? != actual {
         return Err("The named pipe is owned by a different process".into());
     }
-    match transact(pipe_handle, &encode(request), 13_000)? {
-        0 => Ok(()),
-        _ => Err("The service could not attach the USB/IP device".into()),
+    Ok(transact(pipe_handle, packet, timeout_ms)?)
+}
+
+fn read_staged(pipe: HANDLE) -> Result<Vec<(&'static str, Vec<u8>)>, Box<dyn std::error::Error>> {
+    unsafe { ImpersonateNamedPipeClient(pipe)? };
+    let result = (|| {
+        let mut token = HANDLE::default();
+        unsafe {
+            OpenThreadToken(GetCurrentThread(), TOKEN_QUERY | TOKEN_IMPERSONATE, true, &mut token)?
+        };
+        let token = unsafe { OwnedHandle::from_raw_handle(token.0) };
+        let mut profile = vec![0_u16; 1024];
+        let mut size = profile.len() as u32;
+        unsafe {
+            GetUserProfileDirectoryW(
+                HANDLE(token.as_raw_handle()),
+                Some(PWSTR(profile.as_mut_ptr())),
+                &mut size,
+            )?
+        };
+        let profile = String::from_utf16_lossy(&profile[..size.saturating_sub(1) as usize]);
+        let dir = PathBuf::from(profile).join(UPDATE_DIR);
+        let mut files = Vec::new();
+        for name in UPDATABLE {
+            match std::fs::read(dir.join(name)) {
+                Ok(bytes) => files.push((name, bytes)),
+                Err(error) if error.kind() == io::ErrorKind::NotFound && name != ENGINE_EXE => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok::<_, Box<dyn std::error::Error>>(files)
+    })();
+    let _ = unsafe { RevertToSelf() };
+    result
+}
+
+fn install_staged(pipe: HANDLE, installed: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = installed.parent().ok_or("engine has no folder")?;
+    for (name, bytes) in read_staged(pipe)? {
+        replace_running(&dir.join(name), &bytes)?;
     }
+    Ok(())
+}
+
+/// windows lets a running exe be renamed but not overwritten, the old process keeps its file
+pub fn replace_running(target: &std::path::Path, bytes: &[u8]) -> io::Result<()> {
+    let name = target.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_owned();
+    let dir = target.parent().unwrap_or(std::path::Path::new("."));
+    // leftovers from earlier swaps, still locked while an old engine runs from them
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            if entry.file_name().to_string_lossy().starts_with(&format!("{name}.old")) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    let stamp = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis());
+    let old = dir.join(format!("{name}.old-{stamp}"));
+    let moved = target.exists() && std::fs::rename(target, &old).is_ok();
+    std::fs::write(target, bytes).inspect_err(|_| {
+        if moved {
+            let _ = std::fs::remove_file(target);
+            let _ = std::fs::rename(&old, target);
+        }
+    })
 }
 
 fn pipe_io(
@@ -334,13 +433,17 @@ fn serve(
             Err(error) => return Err(error),
         }
         if !stopping() && client_is_mixer(pipe, installed) {
-            let result =
-                receive(pipe).and_then(|packet| decode(packet).ok()).is_some_and(|request| {
+            let packet = receive::<8>(pipe);
+            let result = if packet == Some(UPDATE) {
+                install_staged(pipe, installed).is_ok()
+            } else {
+                packet.and_then(|packet| decode(packet).ok()).is_some_and(|request| {
                     !stopping()
                         && ipc::driver_path()
                             .and_then(|driver| ipc::invoke(request, &driver))
                             .is_ok()
-                });
+                })
+            };
             if write(pipe, &[u8::from(!result)]).is_ok() && !stopping() {
                 let _ = receive::<1>(pipe);
             }
@@ -427,6 +530,22 @@ mod tests {
         let mut invalid = packet;
         invalid[6..8].copy_from_slice(&31_u16.to_le_bytes());
         assert!(decode(invalid).is_err());
+    }
+
+    #[test]
+    fn replace_running_swaps_the_file_and_clears_older_leftovers() -> io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("setsu-swap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let target = dir.join("engine.exe");
+        std::fs::write(&target, b"one")?;
+        replace_running(&target, b"two")?;
+        std::thread::sleep(Duration::from_millis(5));
+        replace_running(&target, b"three")?;
+        assert_eq!(std::fs::read(&target)?, b"three");
+        let leftovers = std::fs::read_dir(&dir)?.count();
+        std::fs::remove_dir_all(&dir)?;
+        assert_eq!(leftovers, 2);
+        Ok(())
     }
 
     #[test]

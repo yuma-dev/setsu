@@ -192,7 +192,9 @@ fn copy(from: &Path, to: &Path) -> Result<(), String> {
     if from == to {
         return Ok(());
     }
-    std::fs::copy(from, to).map(drop).map_err(|e| {
+    // rename aside so a repair works while the engine still runs from the old file
+    let bytes = std::fs::read(from).map_err(|e| format!("read {}: {e}", from.display()))?;
+    openwave::vdev::service::replace_running(to, &bytes).map_err(|e| {
         // 32 is a sharing violation, the engine from there is still running
         if e.raw_os_error() == Some(32) {
             format!("{} is in use, quit Setsu Mix first", to.display())
