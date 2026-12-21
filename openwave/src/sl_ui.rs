@@ -1083,7 +1083,7 @@ fn publish_master(ms: &MixerState<'_>, bus: Bus, config: &config::MixerConfig) {
     }
 }
 
-fn edit_channel_level(
+pub(crate) fn edit_channel_level(
     mixer: &mut Mixer,
     index: i32,
     id: &str,

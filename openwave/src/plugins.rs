@@ -1023,7 +1023,11 @@ pub fn probe(path: &Path) -> Result<(), String> {
 
 // normalized values only, the protocol carries no display text
 pub fn dump_parameters(saved: &SavedEffect) -> Result<Vec<(u32, String, String, f64)>, String> {
-    let config = Configuration { offline: true, sandbox: current_sandbox(), ..Configuration::default() };
+    let config = Configuration {
+        offline: true,
+        sandbox: current_sandbox(),
+        ..Configuration::default()
+    };
     let state = saved.decode()?;
     let (instance, _, _, _) = load(&saved.path, &config, state.as_deref())?;
     let mut out = Vec::new();

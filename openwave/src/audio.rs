@@ -364,7 +364,10 @@ pub fn start_with_buffers(buffers: Buffers) -> (Latest<Snapshot>, Controls) {
     (receiver, control)
 }
 
-pub fn start_worker(format: StreamFormat, primary: Option<String>) -> (Latest<Snapshot>, Controls, thread::JoinHandle<()>) {
+pub fn start_worker(
+    format: StreamFormat,
+    primary: Option<String>,
+) -> (Latest<Snapshot>, Controls, thread::JoinHandle<()>) {
     start_with_hosts(format, primary, &Default::default())
 }
 
@@ -1704,6 +1707,7 @@ impl DriftBuffer {
             }
         }
         if underrun {
+            openwave::health::bump(&openwave::health::DRIFT_UNDERRUNS);
             self.clear();
         }
     }
@@ -3039,8 +3043,14 @@ pub fn probe_vdev() -> Result<(), Box<dyn std::error::Error>> {
 
 // eval only: N virtual speakers + M virtual mics streaming for `secs`, run elevated so attach needs no prompt.
 // render k loops back into mic k (k < M). prints READY when streaming starts so an outside sampler can line up.
-pub fn bench_vdev(renders: usize, captures: usize, secs: u64) -> Result<(), Box<dyn std::error::Error>> {
-    use openwave::vdev::{UsbipVirtualBackend, VirtualBackend, VirtualDeviceSpec, VirtualDirection};
+pub fn bench_vdev(
+    renders: usize,
+    captures: usize,
+    secs: u64,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use openwave::vdev::{
+        UsbipVirtualBackend, VirtualBackend, VirtualDeviceSpec, VirtualDirection,
+    };
     use std::io::Write as _;
     use windows::Win32::Foundation::FILETIME;
     use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
@@ -3085,7 +3095,11 @@ pub fn bench_vdev(renders: usize, captures: usize, secs: u64) -> Result<(), Box<
             let ring = backend.create_device(s.clone())?;
             let endpoint = wave_endpoints::wait_virtual_endpoint(&s)?;
             if std::env::var_os("OW_KEEP_FX").is_none() {
-                println!("disable effects mic {}: {:?}", k + 1, wave_endpoints::disable_effects(&endpoint));
+                println!(
+                    "disable effects mic {}: {:?}",
+                    k + 1,
+                    wave_endpoints::disable_effects(&endpoint)
+                );
             }
             created.push((s, ring));
         }
@@ -3101,7 +3115,10 @@ pub fn bench_vdev(renders: usize, captures: usize, secs: u64) -> Result<(), Box<
         for (ring, _, cursor) in &mut speakers {
             *cursor = ring.cursor();
         }
-        println!("setup {:.1} s for {renders} speakers + {captures} mics", setup.elapsed().as_secs_f64());
+        println!(
+            "setup {:.1} s for {renders} speakers + {captures} mics",
+            setup.elapsed().as_secs_f64()
+        );
         println!("READY");
         let _ = std::io::stdout().flush();
         let timer = HighResTimer::new();
@@ -3119,9 +3136,16 @@ pub fn bench_vdev(renders: usize, captures: usize, secs: u64) -> Result<(), Box<
             .map(|k| {
                 let dir = std::path::PathBuf::from(std::env::var_os("OW_SRC_DIR")?);
                 let bytes = std::fs::read(dir.join(format!("src{}.wav", k + 1))).ok()?;
-                Some(bytes.get(44..)?.chunks_exact(4).map(|b| {
-                    [i16::from_le_bytes([b[0], b[1]]), i16::from_le_bytes([b[2], b[3]])].map(|x| f32::from(x) / 32768.0)
-                }).collect())
+                Some(
+                    bytes
+                        .get(44..)?
+                        .chunks_exact(4)
+                        .map(|b| {
+                            [i16::from_le_bytes([b[0], b[1]]), i16::from_le_bytes([b[2], b[3]])]
+                                .map(|x| f32::from(x) / 32768.0)
+                        })
+                        .collect(),
+                )
             })
             .collect();
         let mut energy_in = vec![0.0_f64; renders];
@@ -3135,7 +3159,9 @@ pub fn bench_vdev(renders: usize, captures: usize, secs: u64) -> Result<(), Box<
                 let available = render.available()?;
                 for frame in &mut render.mix[..available] {
                     let n = clock[k];
-                    if let Some(Some(source)) = sources.get(k).filter(|s| s.as_ref().is_some_and(|s| !s.is_empty())) {
+                    if let Some(Some(source)) =
+                        sources.get(k).filter(|s| s.as_ref().is_some_and(|s| !s.is_empty()))
+                    {
                         *frame = source[(n as usize) % source.len()];
                         clock[k] += 1;
                         continue;
@@ -3171,7 +3197,9 @@ pub fn bench_vdev(renders: usize, captures: usize, secs: u64) -> Result<(), Box<
                 *peak = packet.iter().fold(*peak, |p, f| p.max(f[0].abs()));
                 energy_out[m] += packet.iter().map(|f| f64::from(f[0]).powi(2)).sum::<f64>();
                 if wav_out[m].len() < WAV_FRAMES {
-                    wav_out[m].extend(packet.iter().map(|f| f.map(|x| (x.clamp(-1.0, 1.0) * 32767.0) as i16)));
+                    wav_out[m].extend(
+                        packet.iter().map(|f| f.map(|x| (x.clamp(-1.0, 1.0) * 32767.0) as i16)),
+                    );
                 }
             }
             timer.sleep(Duration::from_millis(1));
@@ -3183,8 +3211,21 @@ pub fn bench_vdev(renders: usize, captures: usize, secs: u64) -> Result<(), Box<
             println!("speaker {}: {} loud frames from windows", k + 1, loud_in[k]);
         }
         for (k, (_, _, heard, zeros, peak, total)) in mics.iter().enumerate() {
-            println!("mic {}: {} frames captured, {} exact zero, peak {:.4}, level out vs in {:+.1} dB", k + 1, total, zeros, peak, 10.0 * (energy_out[k] / energy_in[k].max(1e-12)).log10());
-            println!("mic {}: {} frames looped in, {} loud frames captured ({:.0}%)", k + 1, looped[k], heard, 100.0 * *heard as f64 / (elapsed * SAMPLE_RATE as f64));
+            println!(
+                "mic {}: {} frames captured, {} exact zero, peak {:.4}, level out vs in {:+.1} dB",
+                k + 1,
+                total,
+                zeros,
+                peak,
+                10.0 * (energy_out[k] / energy_in[k].max(1e-12)).log10()
+            );
+            println!(
+                "mic {}: {} frames looped in, {} loud frames captured ({:.0}%)",
+                k + 1,
+                looped[k],
+                heard,
+                100.0 * *heard as f64 / (elapsed * SAMPLE_RATE as f64)
+            );
         }
         if let Some(dir) = wav_dir {
             for (k, frames) in wav_in.iter().enumerate() {

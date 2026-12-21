@@ -178,6 +178,7 @@ impl CaptureRack {
         let Ok(mut bus) = self.shared.try_lock() else {
             packet.fill([0.; 2]);
             self.misses += 1;
+            openwave::health::bump(&openwave::health::CHAIN_MISSES);
             return;
         };
         for sample in packet {
@@ -191,7 +192,8 @@ impl CaptureRack {
             let seq = bus.seq;
             bus.seq += 1;
             if bus.send.push(Packet { seq, audio: self.input }).is_err() {
-                self.overruns += 1
+                self.overruns += 1;
+                openwave::health::bump(&openwave::health::CHAIN_OVERRUNS);
             }
             bus.worker.unpark();
             self.count += 1;
@@ -208,6 +210,7 @@ impl CaptureRack {
             let missing = !bus.read.peek().is_ok_and(|p| p.seq == due);
             if missing {
                 self.misses += 1;
+                openwave::health::bump(&openwave::health::CHAIN_MISSES);
             } else if let Ok(p) = bus.read.pop() {
                 self.output = p.audio;
             }

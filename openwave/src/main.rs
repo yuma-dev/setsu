@@ -12,6 +12,7 @@ mod driver_mix;
 mod effect_rack;
 #[path = "vdev/elgato_installer.rs"]
 mod elgato_installer;
+mod headless;
 mod latest;
 mod legacy_effects;
 mod level;
@@ -244,7 +245,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Ok(());
         }
         Some("--render-speech") => {
-            let input = args.next().map(PathBuf::from).ok_or("Expected stereo 48 kHz f32le input")?;
+            let input =
+                args.next().map(PathBuf::from).ok_or("Expected stereo 48 kHz f32le input")?;
             let output = args.next().map(PathBuf::from).ok_or("Expected output path")?;
             let strength = args
                 .next()
@@ -258,7 +260,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 });
             }
             let raw = std::fs::read(&input).map_err(|e| e.to_string())?;
-            let frames = bytemuck::try_cast_slice::<u8, [f32; 2]>(&raw).map_err(|e| e.to_string())?;
+            let frames =
+                bytemuck::try_cast_slice::<u8, [f32; 2]>(&raw).map_err(|e| e.to_string())?;
             let mut enhancer = speech::SpeechEnhancer::new(48_000, strength);
             let mono: Vec<f32> = frames.iter().map(|f| 0.5 * (f[0] + f[1])).collect();
             let mut out = vec![0.0; mono.len()];
@@ -281,21 +284,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         Some("--dump-wl3-params") => {
             let settings = args.next().map(PathBuf::from).ok_or("Expected WL3 settings path")?;
-            let label = args.next().and_then(|v| v.into_string().ok()).ok_or("Expected input name")?;
+            let label =
+                args.next().and_then(|v| v.into_string().ok()).ok_or("Expected input name")?;
             wl3_import::dump_rack_parameters(&settings, &label)?;
             return Ok(());
         }
         Some("--render-wl3") => {
             let settings = args.next().map(PathBuf::from).ok_or("Expected WL3 settings path")?;
-            let label = args.next().and_then(|v| v.into_string().ok()).ok_or("Expected input name")?;
-            let input = args.next().map(PathBuf::from).ok_or("Expected stereo 48 kHz f32le input")?;
+            let label =
+                args.next().and_then(|v| v.into_string().ok()).ok_or("Expected input name")?;
+            let input =
+                args.next().map(PathBuf::from).ok_or("Expected stereo 48 kHz f32le input")?;
             let output = args.next().map(PathBuf::from).ok_or("Expected output directory")?;
             wl3_import::render_rack(&settings, &label, &input, &output)?;
             return Ok(());
         }
         Some("--import-wave-link-3") => {
-            let source = args.next().map(PathBuf::from).ok_or("Usage: openwave --import-wave-link-3 <Settings.json> <config.json>")?;
-            let target = args.next().map(PathBuf::from).ok_or("A config.json output path is required")?;
+            let source = args
+                .next()
+                .map(PathBuf::from)
+                .ok_or("Usage: openwave --import-wave-link-3 <Settings.json> <config.json>")?;
+            let target =
+                args.next().map(PathBuf::from).ok_or("A config.json output path is required")?;
             let mut report = wl3_import::convert(&source)?;
             for line in &report.lines {
                 println!("{line}");
@@ -309,7 +319,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Ok(());
         }
         Some("--bench-vdev") => {
-            let mut num = |d: u64| -> u64 { args.next().and_then(|v| v.to_str().and_then(|v| v.parse().ok())).unwrap_or(d) };
+            let mut num = |d: u64| -> u64 {
+                args.next().and_then(|v| v.to_str().and_then(|v| v.parse().ok())).unwrap_or(d)
+            };
             let (renders, captures, secs) = (num(1), num(1), num(60));
             return audio::bench_vdev(renders as usize, captures as usize, secs);
         }
@@ -394,7 +406,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let extra_args: Vec<String> = args.filter_map(|arg| arg.into_string().ok()).collect();
     let start_hidden =
         mode == Some("--start-hidden") || extra_args.iter().any(|arg| arg == "--start-hidden");
-    let experimental_stream_deck = mode == Some("--experimental-stream-deck")
+    let headless = mode == Some("--headless") || extra_args.iter().any(|arg| arg == "--headless");
+    // headless is what setsu runs, the deck bridge is the reason to run it without wave link
+    let experimental_stream_deck = headless
+        || mode == Some("--experimental-stream-deck")
         || extra_args.iter().any(|arg| arg == "--experimental-stream-deck");
     let use_deck = experimental_stream_deck
         && (mode == Some("--stream-deck") || extra_args.iter().any(|arg| arg == "--stream-deck"));
@@ -417,6 +432,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         } else if deck.is_some() {
             config.stream_deck_enabled = true;
+        }
+        let no_deck = extra_args.iter().any(|arg| arg == "--no-stream-deck");
+        if headless && !no_deck && deck.is_none() && deck_error.is_none() {
+            match stream_deck::Bridge::open() {
+                Ok(bridge) => deck = Some(bridge),
+                Err(error) => deck_error = Some(error.to_string()),
+            }
         }
     }
 
@@ -508,6 +530,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         pending_effects_restore: false,
         hidden_in_tray: start_hidden,
     };
+    if headless {
+        return headless::run(mixer);
+    }
     sl_ui::run(mixer, start_hidden, screenshot_dir)
 }
 
@@ -1030,8 +1055,11 @@ impl Mixer {
             .send(audio::Control::Refresh(format, self.config.selected_device_id.clone()))
             .is_err()
         {
-            let (readings, controls, worker) =
-                audio::start_with_hosts(format, self.config.selected_device_id.clone(), &self.capture_hosts);
+            let (readings, controls, worker) = audio::start_with_hosts(
+                format,
+                self.config.selected_device_id.clone(),
+                &self.capture_hosts,
+            );
             self.readings = readings;
             self.controls = controls;
             self.audio_worker = Some(worker);

@@ -1200,7 +1200,6 @@ impl BuiltinEffectChain {
     }
 }
 
-
 impl BiquadCoeffs {
     fn low_pass(sample_rate: f64, freq_hz: f64, q: f64) -> Self {
         let f0 = freq_hz.clamp(10.0, sample_rate * 0.45);
@@ -1318,9 +1317,7 @@ impl EqBand {
         let (f, g, q) = (f64::from(self.freq_hz), f64::from(self.gain_db), f64::from(self.q));
         match self.shape {
             BandShape::Bell => BiquadCoeffs::matched_bell(sample_rate, f, q * FRAC_1_SQRT_2, g),
-            BandShape::LowShelf => {
-                BiquadCoeffs::low_shelf(sample_rate, f, q * PROQ_LOW_SHELF_Q, g)
-            }
+            BandShape::LowShelf => BiquadCoeffs::low_shelf(sample_rate, f, q * PROQ_LOW_SHELF_Q, g),
             BandShape::HighShelf => {
                 BiquadCoeffs::high_shelf(sample_rate, f, q * PROQ_HIGH_SHELF_Q, g)
             }
@@ -1858,7 +1855,8 @@ mod parametric_eq_tests {
 
     // band values read from the user's Pro-Q 3 state, targets measured from Pro-Q's own output
     fn users_proq_curve() -> ParametricEqConfig {
-        let shelf = |shape, freq_hz, gain_db, q| EqBand { enabled: true, shape, freq_hz, gain_db, q };
+        let shelf =
+            |shape, freq_hz, gain_db, q| EqBand { enabled: true, shape, freq_hz, gain_db, q };
         ParametricEqConfig {
             enabled: true,
             bands: vec![

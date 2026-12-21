@@ -51,7 +51,9 @@ impl Endpoints {
                 // OW_UNIVERSAL: elgato endpoints are plain windows devices, and only OW_CAPTURES ids are captured
                 let channel = if universal_forced() {
                     if direction == Direction::Capture
-                        && !allowed_captures().iter().any(|id| Some(id) == device.get_id().ok().as_ref())
+                        && !allowed_captures()
+                            .iter()
+                            .any(|id| Some(id) == device.get_id().ok().as_ref())
                     {
                         continue;
                     }
@@ -130,7 +132,10 @@ impl Endpoints {
             let default_capture_id = if universal_forced() {
                 allowed_captures().into_iter().next()
             } else {
-                enumerator.get_default_device(Direction::Capture).ok().and_then(|device| device.get_id().ok())
+                enumerator
+                    .get_default_device(Direction::Capture)
+                    .ok()
+                    .and_then(|device| device.get_id().ok())
             };
             for (input_index, channel_name) in
                 plan_universal_sources(&external_choices, default_capture_id.as_deref())
@@ -142,7 +147,9 @@ impl Endpoints {
                     let Some(slot) = ids.iter().position(|id| id == &endpoint.id) else { continue };
                     let Some(name) = UNIVERSAL_CHANNEL_NAMES.get(slot) else { continue };
                     *name
-                } else { channel_name };
+                } else {
+                    channel_name
+                };
                 if channel_name == "Mic In" {
                     microphone = Some(device.clone());
                 }
@@ -150,7 +157,8 @@ impl Endpoints {
                 if let Some(capture) = &mut source.1
                     && let Some(shared) = processors.get(&endpoint.id)
                 {
-                    capture.rack = Some(Box::new(crate::mic_chain::CaptureRack::new(shared.clone())));
+                    capture.rack =
+                        Some(Box::new(crate::mic_chain::CaptureRack::new(shared.clone())));
                 }
                 sources.push(source);
             }
@@ -195,7 +203,9 @@ fn universal_forced() -> bool {
 
 fn allowed_captures() -> Vec<String> {
     std::env::var("OW_CAPTURES")
-        .map(|ids| ids.split(',').map(str::trim).filter(|id| !id.is_empty()).map(str::to_owned).collect())
+        .map(|ids| {
+            ids.split(',').map(str::trim).filter(|id| !id.is_empty()).map(str::to_owned).collect()
+        })
         .unwrap_or_default()
 }
 
