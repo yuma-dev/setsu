@@ -120,6 +120,11 @@ pub(super) fn invoke(request: Attach, driver: &Path) -> Result<(), String> {
             &format!("1-{}", request.device),
             "--once",
             "--terse",
+            // the default zero-copy mode gives each device its own receive thread at normal
+            // priority 8, a busy cpu starved it for up to 158 ms and app audio crackled. event
+            // mode completes urbs in the wsk callback, on loopback that is our mmcss sender
+            "--receive-mode",
+            "low-latency",
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
