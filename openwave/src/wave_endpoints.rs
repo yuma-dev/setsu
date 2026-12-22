@@ -32,13 +32,16 @@ const KS_PATH: PROPERTYKEY = PROPERTYKEY {
 const GAIN_LOCK_EVENT: GUID = GUID::from_u128(0xad190c95_21cf_4e03_b741_76909f0371c1);
 
 #[windows::core::implement(IAudioEndpointVolumeCallback)]
-struct VolumeChanges(Arc<AtomicBool>);
+struct VolumeChanges(Arc<AtomicBool>, Option<std::thread::Thread>);
 
 impl IAudioEndpointVolumeCallback_Impl for VolumeChanges_Impl {
     fn OnNotify(&self, data: *mut AUDIO_VOLUME_NOTIFICATION_DATA) -> windows::core::Result<()> {
         if unsafe { data.as_ref() }.is_some_and(|change| change.guidEventContext != GAIN_LOCK_EVENT)
         {
             self.0.store(true, Ordering::Release);
+            if let Some(waiting) = &self.1 {
+                waiting.unpark();
+            }
         }
         Ok(())
     }
@@ -57,7 +60,7 @@ impl MicGainLock {
             unsafe { device.as_immdevice().Activate(CLSCTX_ALL, None)? };
         let gain = unsafe { volume.GetMasterVolumeLevelScalar()? };
         let pending = Arc::new(AtomicBool::new(true));
-        let callback = VolumeChanges(pending.clone()).into();
+        let callback = VolumeChanges(pending.clone(), None).into();
         unsafe { volume.RegisterControlChangeNotify(&callback)? };
         Ok(Self { volume, callback, pending, gain })
     }
@@ -78,6 +81,109 @@ impl Drop for MicGainLock {
     fn drop(&mut self) {
         let _ = unsafe { self.volume.UnregisterControlChangeNotify(&self.callback) };
     }
+}
+
+/// keeps the windows volume of our own mics at 0 db. apps with automatic gain (anything on chrome's
+/// voice code) turn the default mic down while they listen and leave it there. the mix fader is the
+/// volume, it sits before this
+pub fn hold_mix_volumes() {
+    let held = std::thread::Builder::new().name("mic volumes".into()).spawn(|| {
+        let _ = wasapi::initialize_mta().ok();
+        let pending = Arc::new(AtomicBool::new(true));
+        let relist = Arc::new(AtomicBool::new(true));
+        // asleep until windows says a volume or a device changed, nothing in here polls
+        let wake = |relist: &Arc<AtomicBool>| {
+            let (relist, waiting) = (relist.clone(), std::thread::current());
+            move || {
+                relist.store(true, Ordering::Release);
+                waiting.unpark();
+            }
+        };
+        let mut callbacks = DeviceEventCallbacks::new();
+        let added = wake(&relist);
+        callbacks.set_device_added_callback(move |_| added());
+        let state = wake(&relist);
+        callbacks.set_device_state_callback(move |_, _| state());
+        let enumerator = DeviceEnumerator::new().ok();
+        let _registration =
+            enumerator.as_ref().and_then(|e| e.register_notification_callback(callbacks).ok());
+        let mut mics = Vec::new();
+        loop {
+            let mut retry = false;
+            if relist.swap(false, Ordering::AcqRel)
+                && let Err(error) = find_mix_volumes(&mut mics, &pending)
+            {
+                eprintln!("mic volumes: {error}");
+                relist.store(true, Ordering::Release);
+                retry = true;
+            }
+            if pending.swap(false, Ordering::AcqRel) {
+                mics.retain(|mic: &MixVolume| mic.reset().is_ok());
+            }
+            // a device with its own range (uac2.rs) plays on unchanged while an app moves this, on
+            // one from before that the app's volume is heard until it is back
+            if retry {
+                std::thread::park_timeout(Duration::from_secs(1));
+            } else {
+                std::thread::park();
+            }
+        }
+    });
+    if let Err(error) = held {
+        eprintln!("mic volumes: {error}");
+    }
+}
+
+struct MixVolume {
+    id: String,
+    volume: IAudioEndpointVolume,
+    callback: IAudioEndpointVolumeCallback,
+}
+
+impl MixVolume {
+    fn reset(&self) -> windows::core::Result<()> {
+        let (mut low, mut high, mut step) = (0.0, 0.0, 0.0);
+        unsafe {
+            self.volume.GetVolumeRange(&mut low, &mut high, &mut step)?;
+            let flat = 0.0_f32.clamp(low, high.max(low));
+            if (self.volume.GetMasterVolumeLevel()? - flat).abs() > 0.05 {
+                self.volume.SetMasterVolumeLevel(flat, &GAIN_LOCK_EVENT)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for MixVolume {
+    fn drop(&mut self) {
+        let _ = unsafe { self.volume.UnregisterControlChangeNotify(&self.callback) };
+    }
+}
+
+fn find_mix_volumes(
+    mics: &mut Vec<MixVolume>,
+    pending: &Arc<AtomicBool>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut seen = Vec::new();
+    for device in &DeviceEnumerator::new()?.get_device_collection(Direction::Capture)? {
+        let device = device?;
+        let id = device.get_id()?;
+        let known = mics.iter().any(|mic| mic.id == id);
+        if !known && virtual_serial(&device).is_none() {
+            continue;
+        }
+        if !known {
+            let volume: IAudioEndpointVolume =
+                unsafe { device.as_immdevice().Activate(CLSCTX_ALL, None)? };
+            let callback = VolumeChanges(pending.clone(), Some(std::thread::current())).into();
+            unsafe { volume.RegisterControlChangeNotify(&callback)? };
+            mics.push(MixVolume { id: id.clone(), volume, callback });
+            pending.store(true, Ordering::Release);
+        }
+        seen.push(id);
+    }
+    mics.retain(|mic| seen.contains(&mic.id));
+    Ok(())
 }
 
 #[repr(transparent)]

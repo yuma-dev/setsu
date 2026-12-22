@@ -487,7 +487,7 @@ fn transfers(
             let mut setup = [0; 8];
             setup.copy_from_slice(&request[40..48]);
             let control =
-                (u32::from(setup[0] >> 7) == direction).then(|| device.control(&setup)).flatten();
+                (u32::from(setup[0] >> 7) == direction).then(|| device.control(&setup, &buffer)).flatten();
             if !device.is_streaming() {
                 deadline = None;
             } else if !streaming {

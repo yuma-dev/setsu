@@ -23,24 +23,31 @@ const DEVICE: [u8; 18] = [
     3,
     1,
 ];
+// what windows draws the mic's volume slider over, in 1/256 db. without a range of its own windows
+// makes one from -96 to +30, then 100% is 30 db too loud and nothing changed sits at 54%
+const VOLUME_MIN: i16 = -96 * 256;
+const VOLUME_MAX: i16 = 0;
+const FEATURE_UNIT: u8 = 3;
 const QUALIFIER: [u8; 10] = [10, 6, 0, 2, 0xef, 2, 1, 64, 1, 0];
 
 pub struct Device {
     spec: VirtualDeviceSpec,
     configuration: u8,
     alternate: u8,
+    // only remembered. the mix fader is the volume, the engine puts this one back to 0 db
+    volume: i16,
 }
 
 impl Device {
     pub fn new(spec: VirtualDeviceSpec) -> Self {
-        Self { spec, configuration: 0, alternate: 0 }
+        Self { spec, configuration: 0, alternate: 0, volume: VOLUME_MAX }
     }
 
     pub fn is_streaming(&self) -> bool {
         self.configuration == 1 && self.alternate == 1
     }
 
-    pub fn control(&mut self, setup: &[u8; 8]) -> Option<Vec<u8>> {
+    pub fn control(&mut self, setup: &[u8; 8], data: &[u8]) -> Option<Vec<u8>> {
         let [kind, request, low, high, index_lo, index_hi, length_lo, length_hi] = *setup;
         let value = u16::from_le_bytes([low, high]);
         let index = u16::from_le_bytes([index_lo, index_hi]);
@@ -78,10 +85,29 @@ impl Device {
                 range
             }
             (0xa1, 1) if index == 0x1000 && value == 0x0200 => vec![1],
+            (0xa1, 1) if self.is_volume(index, value) => self.volume.to_le_bytes().to_vec(),
+            (0xa1, 2) if self.is_volume(index, value) => {
+                let mut range = vec![1, 0];
+                for part in [VOLUME_MIN, VOLUME_MAX, 128] {
+                    range.extend(part.to_le_bytes());
+                }
+                range
+            }
+            (0x21, 1) if self.is_volume(index, value) => {
+                self.volume =
+                    i16::from_le_bytes([*data.first()?, *data.get(1)?]).clamp(VOLUME_MIN, VOLUME_MAX);
+                Vec::new()
+            }
             _ => return None,
         };
         reply.truncate(usize::from(u16::from_le_bytes([length_lo, length_hi])));
         Some(reply)
+    }
+
+    fn is_volume(&self, index: u16, value: u16) -> bool {
+        self.spec.direction == VirtualDirection::Output
+            && index == u16::from(FEATURE_UNIT) << 8
+            && value == 0x0200
     }
 }
 
@@ -95,7 +121,8 @@ pub fn configuration(spec: &VirtualDeviceSpec, full_speed: bool) -> Vec<u8> {
     let mut config = vec![9, if full_speed { 7 } else { 2 }, 0, 0, 2, 1, 0, 0x80, 50];
     config.extend([8, 11, 0, 2, 1, 0, 0x20, 2]);
     config.extend([9, 4, 0, 0, 0, 1, 1, 0x20, 0]);
-    config.extend([9, 0x24, 1, 0, 2, if input { 1 } else { 3 }, 46, 0, 0]);
+    let feature = if input { 0 } else { 6 + 4 * (channels + 1) };
+    config.extend([9, 0x24, 1, 0, 2, if input { 1 } else { 3 }, 46 + feature, 0, 0]);
     config.extend([8, 0x24, 0x0a, 0x10, 3, 5, 0, 0]);
     let it = if input { [1, 1] } else { [1, 2] };
     let ot = if input { [1, 3] } else { [1, 1] };
@@ -118,7 +145,15 @@ pub fn configuration(spec: &VirtualDeviceSpec, full_speed: bool) -> Vec<u8> {
         0,
         0,
     ]);
-    config.extend([12, 0x24, 3, 2, ot[0], ot[1], 0, 1, 0x10, 0, 0, 0]);
+    let mut source = 1;
+    if !input {
+        // master volume only. mute stays with windows, claiming it here and not muting would leave
+        // the mic open
+        source = FEATURE_UNIT;
+        config.extend([feature, 0x24, 6, FEATURE_UNIT, 1, 0x0c, 0, 0, 0]);
+        config.extend(std::iter::repeat_n(0, 4 * usize::from(channels) + 1));
+    }
+    config.extend([12, 0x24, 3, 2, ot[0], ot[1], 0, source, 0x10, 0, 0, 0]);
     config.extend([9, 4, 1, 0, 0, 1, 2, 0x20, 0]);
     config.extend([9, 4, 1, 1, 1, 1, 2, 0x20, 0]);
     config.extend([
@@ -192,18 +227,37 @@ mod tests {
     }
 
     #[test]
+    fn a_mic_has_a_volume_that_ends_at_0_db() {
+        let config = configuration(&spec(VirtualDirection::Output), false);
+        // the control header's total covers the feature unit
+        let header = config.windows(3).position(|w| w == [9, 0x24, 1]).unwrap();
+        let total = usize::from(config[header + 6]);
+        let end = config[header + total..].starts_with(&[9, 4, 1]);
+        assert!(end, "the audio control block is {total} bytes");
+        assert!(config.windows(6).any(|w| w == [18, 0x24, 6, 3, 1, 0x0c]));
+
+        let mut mic = Device::new(spec(VirtualDirection::Output));
+        assert_eq!(mic.control(&[0xa1, 2, 0, 2, 0, 3, 8, 0], &[]), Some(vec![1, 0, 0, 0xa0, 0, 0, 128, 0]));
+        assert_eq!(mic.control(&[0x21, 1, 0, 2, 0, 3, 2, 0], &[0, 0xfa]), Some(vec![]));
+        assert_eq!(mic.control(&[0xa1, 1, 0, 2, 0, 3, 2, 0], &[]), Some(vec![0, 0xfa]));
+        assert_eq!(mic.control(&[0x21, 1, 0, 2, 0, 3, 2, 0], &[]), None);
+        let mut speaker = Device::new(spec(VirtualDirection::Input));
+        assert_eq!(speaker.control(&[0xa1, 2, 0, 2, 0, 3, 8, 0], &[]), None);
+    }
+
+    #[test]
     fn clock_range_and_stream_activation() {
         let mut device = Device::new(spec(VirtualDirection::Input));
-        assert_eq!(device.control(&[0xa1, 2, 0, 1, 0, 16, 2, 0]), Some(vec![1, 0]));
+        assert_eq!(device.control(&[0xa1, 2, 0, 1, 0, 16, 2, 0], &[]), Some(vec![1, 0]));
         assert_eq!(
-            device.control(&[0xa1, 1, 0, 1, 0, 16, 4, 0]),
+            device.control(&[0xa1, 1, 0, 1, 0, 16, 4, 0], &[]),
             Some(48_000_u32.to_le_bytes().to_vec())
         );
         assert!(!device.is_streaming());
-        device.control(&[0, 9, 1, 0, 0, 0, 0, 0]);
-        device.control(&[1, 11, 1, 0, 1, 0, 0, 0]);
+        device.control(&[0, 9, 1, 0, 0, 0, 0, 0], &[]);
+        device.control(&[1, 11, 1, 0, 1, 0, 0, 0], &[]);
         assert!(device.is_streaming());
-        device.control(&[0, 9, 0, 0, 0, 0, 0, 0]);
+        device.control(&[0, 9, 0, 0, 0, 0, 0, 0], &[]);
         assert!(!device.is_streaming());
     }
 }

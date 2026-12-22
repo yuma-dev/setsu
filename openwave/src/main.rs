@@ -498,6 +498,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         direct_headphones_requested: None,
         pending_effects_restore: false,
     };
+    wave_endpoints::hold_mix_volumes();
     headless::run(mixer, devices)
 }
 
