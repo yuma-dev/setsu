@@ -45,8 +45,106 @@ impl Drop for Transport {
     }
 }
 
+const TAP: usize = 4096;
+/// points from 20 Hz to 20 kHz, evenly spaced on a log scale
+const SPECTRUM: usize = 160;
+
+// the last 85 ms of what leaves the mic, for the spectrum behind the eq. written only while
+// someone looks, a torn read is one wrong frame on screen
+struct Tap {
+    ring: Box<[AtomicU32]>,
+    at: AtomicUsize,
+    // samples left to write, every read tops it up to a second
+    listen: AtomicUsize,
+}
+
+impl Default for Tap {
+    fn default() -> Self {
+        Self {
+            ring: (0..TAP).map(|_| AtomicU32::new(0)).collect(),
+            at: AtomicUsize::new(0),
+            listen: AtomicUsize::new(0),
+        }
+    }
+}
+
+impl Tap {
+    fn write(&self, packet: &[Frame]) {
+        let left = self.listen.load(Ordering::Relaxed);
+        if left == 0 {
+            return;
+        }
+        self.listen.store(left.saturating_sub(packet.len()), Ordering::Relaxed);
+        let mut at = self.at.load(Ordering::Relaxed);
+        for frame in packet {
+            self.ring[at % TAP].store((0.5 * (frame[0] + frame[1])).to_bits(), Ordering::Relaxed);
+            at = at.wrapping_add(1);
+        }
+        self.at.store(at, Ordering::Release);
+    }
+
+    // dBFS of a sine at each point
+    fn spectrum(&self) -> Vec<f32> {
+        self.listen.store(48_000, Ordering::Relaxed);
+        let at = self.at.load(Ordering::Acquire);
+        let mut re: Vec<f32> = (0..TAP)
+            .map(|i| {
+                let hann = 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / TAP as f32).cos();
+                f32::from_bits(self.ring[at.wrapping_add(i) % TAP].load(Ordering::Relaxed)) * hann
+            })
+            .collect();
+        let mut im = vec![0.0; TAP];
+        fft(&mut re, &mut im);
+        let db = |bin: usize| {
+            let power = re[bin] * re[bin] + im[bin] * im[bin];
+            // a full scale sine through the window peaks at a quarter of the length
+            10.0 * (power / (TAP as f32 / 4.0).powi(2)).max(1e-12).log10()
+        };
+        let bin = |i: f32| 20.0 * 1000f32.powf(i / (SPECTRUM - 1) as f32) * TAP as f32 / 48_000.0;
+        (0..SPECTRUM)
+            .map(|i| {
+                let (low, high) = (bin(i as f32 - 0.5), bin(i as f32 + 0.5));
+                if high - low < 1.0 {
+                    // several points share a bin down here, a line between bins looks less like stairs
+                    let mid = bin(i as f32);
+                    let (a, t) = (mid as usize, mid.fract());
+                    return db(a) * (1.0 - t) + db(a + 1) * t;
+                }
+                (low.ceil() as usize..=high as usize).map(db).fold(-120.0, f32::max)
+            })
+            .collect()
+    }
+}
+
+fn fft(re: &mut [f32], im: &mut [f32]) {
+    let n = re.len();
+    let bits = n.trailing_zeros();
+    for i in 0..n {
+        let j = i.reverse_bits() >> (usize::BITS - bits);
+        if i < j {
+            re.swap(i, j);
+        }
+    }
+    let mut size = 2;
+    while size <= n {
+        let half = size / 2;
+        for k in 0..half {
+            let (sin, cos) = (-std::f32::consts::TAU * k as f32 / size as f32).sin_cos();
+            for a in (k..n).step_by(size) {
+                let b = a + half;
+                let (x, y) = (re[b] * cos - im[b] * sin, re[b] * sin + im[b] * cos);
+                (re[b], im[b]) = (re[a] - x, im[a] - y);
+                re[a] += x;
+                im[a] += y;
+            }
+        }
+        size *= 2;
+    }
+}
+
 #[derive(Default)]
 pub struct Status {
+    tap: Tap,
     // off means the capture skips the chain and adds no delay
     active: AtomicBool,
     latency: AtomicUsize,
@@ -65,6 +163,10 @@ impl Status {
 
     pub fn latency_frames(&self) -> usize {
         if self.active() { self.latency.load(Ordering::Relaxed) } else { 0 }
+    }
+
+    pub fn spectrum(&self) -> Vec<f32> {
+        self.tap.spectrum()
     }
 
     pub fn misses(&self) -> u64 {
@@ -818,6 +920,11 @@ impl CaptureRack {
     }
 
     pub fn process(&mut self, packet: &mut [Frame]) {
+        self.run(packet);
+        self.status.tap.write(packet);
+    }
+
+    fn run(&mut self, packet: &mut [Frame]) {
         let on = self.status.active.load(Ordering::Acquire);
         if on != self.on {
             self.on = on;
@@ -905,6 +1012,25 @@ impl CaptureRack {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_spectrum_peaks_where_the_tone_is() {
+        let tap = Tap::default();
+        tap.write(&[[1.0; 2]; 8]);
+        assert_eq!(tap.at.load(Ordering::Relaxed), 0, "nobody is looking");
+        for hz in [100.0_f32, 1000.0, 9000.0] {
+            tap.spectrum();
+            let tone: Vec<Frame> = (0..TAP)
+                .map(|i| [0.5 * (std::f32::consts::TAU * hz * i as f32 / 48_000.0).sin(); 2])
+                .collect();
+            tap.write(&tone);
+            let got = tap.spectrum();
+            let top = (0..SPECTRUM).max_by(|&a, &b| got[a].total_cmp(&got[b])).unwrap();
+            let at = 20.0 * 1000f32.powf(top as f32 / (SPECTRUM - 1) as f32);
+            assert!((at / hz - 1.0).abs() < 0.08, "{hz} Hz showed at {at}");
+            assert!((got[top] + 6.0).abs() < 2.0, "{hz} Hz at {} dB", got[top]);
+        }
+    }
 
     #[test]
     fn missing_block_never_shifts_subsequent_audio() {

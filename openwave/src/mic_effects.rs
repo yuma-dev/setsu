@@ -9,6 +9,9 @@ use crate::{Mixer, audio, driver_mix};
 use openwave::builtin_dsp::{BandShape, BuiltinEffectConfig, BuiltinKind, EqBand};
 use serde_json::{Value, json};
 
+/// strips that take a hardware mic, by driver_mix::CHANNELS index: Mic In, Aux 1, Aux 2
+const MIC_STRIPS: [usize; 3] = [0, 7, 8];
+
 const BUILTINS: [&str; 4] = ["gate", "shape", "even", "voice"];
 
 fn kind(id: &str) -> Option<BuiltinKind> {
@@ -283,6 +286,21 @@ impl Mixer {
         Ok(json!({ "ok": true, "effect": added }))
     }
 
+    pub(crate) fn mic_spectrum(&self, strip: usize) -> Option<Vec<f32>> {
+        let db = self.mic_host(strip)?.status.spectrum();
+        Some(db.into_iter().map(|db| (db * 10.0).round() / 10.0).collect())
+    }
+
+    /// add or remove a hardware mic. captures and their plugin hosts are made at start, so the
+    /// caller restarts the engine after this
+    pub(crate) fn mic_input(&mut self, body: &Value) -> Result<Value, String> {
+        let strip = edit_inputs(&mut self.config, body)?;
+        let id = crate::stream_deck::deck_id(driver_mix::CHANNELS[strip]);
+        self.persist_config();
+        self.finish_autosave();
+        Ok(json!({ "ok": true, "restart": true, "id": id }))
+    }
+
     /// settings changed in plugin windows, and new plugins that did not load
     pub(crate) fn sync_mic_effects(&mut self) {
         for index in 0..self.config.strips.len() {
@@ -386,6 +404,66 @@ impl Mixer {
     }
 }
 
+fn edit_inputs(config: &mut crate::config::Settings, body: &Value) -> Result<usize, String> {
+    let fresh = |index: usize| {
+        let mut strip = crate::config::Settings::default().strips[index].clone();
+        // in no mix yet, a new mic must not go live on its own
+        for level in [&mut strip.monitor, &mut strip.stream] {
+            *level = crate::level::Level { muted: true, ..crate::level::Level::new(1.0) };
+        }
+        strip
+    };
+    let index = match body["op"].as_str().unwrap_or_default() {
+        "add" => {
+            let device = body["device"].as_str().unwrap_or_default();
+            // the list goes through an env variable split at commas
+            if device.is_empty() || device.len() > 200 || device.contains(',') {
+                return Err("device".into());
+            }
+            if config.strips.iter().any(|s| s.external_input.as_deref() == Some(device)) {
+                return Err("That mic is already in Setsu Mix".into());
+            }
+            let index = MIC_STRIPS
+                .into_iter()
+                .find(|&i| config.strips[i].external_input.is_none())
+                .ok_or("Setsu Mix takes three mics, remove one first")?;
+            let mut strip = fresh(index);
+            strip.external_input = Some(device.into());
+            let name = body["name"].as_str().unwrap_or_default().trim();
+            strip.alias = (!name.is_empty()).then(|| name.chars().take(120).collect());
+            config.strips[index] = strip;
+            index
+        }
+        "remove" => {
+            let index = body["strip"].as_u64().map(|i| i as usize).ok_or("strip")?;
+            if config.strips.get(index).is_none_or(|s| s.external_input.is_none()) {
+                return Err("That mic is gone".into());
+            }
+            config.strips[index] = fresh(index);
+            index
+        }
+        other => return Err(format!("unknown op {other:?}")),
+    };
+    // whatever was on this strip before says nothing about the next mic
+    let name = driver_mix::CHANNELS[index];
+    let id = crate::stream_deck::deck_id(name);
+    config.looks.remove(&id);
+    config.virtual_mixer.routes.retain(|route| route.input != name && route.input != id);
+    Ok(index)
+}
+
+/// mics windows has right now, without setsu's own
+pub(crate) fn inputs() -> Value {
+    match audio::capture_devices() {
+        Ok(devices) => json!({
+            "ok": true,
+            "inputs": devices.iter().map(|d| json!({ "id": d.id, "name": d.label })).collect::<Vec<_>>(),
+            "max": MIC_STRIPS.len(),
+        }),
+        Err(error) => json!({ "error": error.to_string() }),
+    }
+}
+
 /// every plugin in the usual vst folders. walks the disk, not for the event loop
 pub(crate) fn installed() -> Value {
     let plugins: Vec<Value> = crate::plugins::installed()
@@ -404,6 +482,25 @@ pub(crate) fn installed() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_mic_takes_a_free_strip_and_goes_nowhere_yet() {
+        let mut c = crate::config::Settings::default();
+        let add = |c: &mut crate::config::Settings, id: &str| {
+            edit_inputs(c, &json!({ "op": "add", "device": id, "name": "Desk" }))
+        };
+        assert_eq!(add(&mut c, "a"), Ok(0));
+        assert_eq!(add(&mut c, "b"), Ok(7));
+        assert!(add(&mut c, "b").is_err());
+        assert_eq!(add(&mut c, "c"), Ok(8));
+        assert!(add(&mut c, "d").is_err());
+        assert!(c.strips[7].stream.muted && c.strips[7].monitor.muted);
+        assert_eq!(c.strips[7].alias.as_deref(), Some("Desk"));
+        assert_eq!(edit_inputs(&mut c, &json!({ "op": "remove", "strip": 0 })), Ok(0));
+        // the others stay on their own strip
+        assert_eq!(audio::capture_list(&c.strips), ",b,c,,,,,,");
+        assert_eq!(add(&mut c, "d"), Ok(0));
+    }
 
     fn strip(plugins: usize) -> Strip {
         let mut strip = crate::config::Settings::default().strips[0].clone();

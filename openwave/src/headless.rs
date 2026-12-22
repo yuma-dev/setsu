@@ -4,6 +4,8 @@
 // the deck plugin uses "deck" (wl3 methods), "route", "effect" (virtual rack on/off), "wave" (the mic's own mute, gain, headphone
 // volume and pc mix) and "wait", which answers once the deck model differs from the rev it was given
 // the mic page uses "mic_effect" (add, remove, enable, move, rename, set, window) and "plugins", the vst scan
+// "mic_input" adds or removes a hardware mic, "inputs" lists them, "eq_preset" saves or removes one
+// "backup" saves the setup to a file or restores one, a restore and mic_input end the engine so it starts on the new config
 
 use crate::wave_hid::WaveHid;
 use crate::{Bus, Level, Mixer};
@@ -202,6 +204,9 @@ fn event_loop(
                     if request.body["mics"] == true {
                         reply["mics"] = mixer.mic_meters();
                     }
+                    if let Some(strip) = request.body["spectrum"].as_u64() {
+                        reply["spectrum"] = json!(mixer.mic_spectrum(strip as usize));
+                    }
                     let _ = request.reply.send(reply);
                     continue;
                 }
@@ -215,7 +220,14 @@ fn event_loop(
                 }
                 let quit = request.body["cmd"] == "quit";
                 let reply = handle(mixer, &request.body, wave.as_ref());
+                let restart = reply["restart"] == true;
                 let _ = request.reply.send(reply);
+                if restart {
+                    // the reply goes out on the client's thread. no release and no saving on the way
+                    // out: the service keeps the devices and relaunches, config.json is already the new one
+                    std::thread::sleep(Duration::from_millis(200));
+                    std::process::exit(0);
+                }
                 if quit {
                     return Ok(());
                 }
@@ -316,8 +328,12 @@ fn serve_client(stream: TcpStream, token: &str, tx: &Sender<Request>) {
             }
             continue;
         }
-        if body["cmd"] == "plugins" {
-            let mut reply = crate::mic_effects::installed();
+        if body["cmd"] == "plugins" || body["cmd"] == "inputs" {
+            let mut reply = if body["cmd"] == "inputs" {
+                crate::mic_effects::inputs()
+            } else {
+                crate::mic_effects::installed()
+            };
             reply["id"] = id;
             if writeln!(writer, "{reply}").is_err() {
                 return;
@@ -539,6 +555,44 @@ fn add_looks(list: &mut Value, looks: &HashMap<String, crate::config::Look>) {
     }
 }
 
+fn eq_preset(presets: &mut Vec<crate::config::EqPreset>, body: &Value) -> Result<(), String> {
+    use openwave::builtin_dsp::ParametricEqConfig;
+    let name: String = body["name"].as_str().unwrap_or_default().trim().chars().take(40).collect();
+    if name.is_empty() {
+        return Err("The preset needs a name".into());
+    }
+    let at = presets.iter().position(|p| p.name == name);
+    if body["op"] == "remove" {
+        presets.remove(at.ok_or("That preset is gone")?);
+        return Ok(());
+    }
+    let bands = serde_json::from_value(body["bands"].clone()).map_err(|e| e.to_string())?;
+    let bands = ParametricEqConfig { enabled: true, bands }.sanitize().bands;
+    match at {
+        Some(at) => presets[at].bands = bands,
+        None if presets.len() >= 50 => return Err("50 presets is the most".into()),
+        None => presets.push(crate::config::EqPreset { name, bands }),
+    }
+    Ok(())
+}
+
+fn backup(mixer: &mut Mixer, body: &Value) -> Result<Value, String> {
+    let path = PathBuf::from(body["path"].as_str().unwrap_or_default());
+    let known = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("setsumix") || e.eq_ignore_ascii_case("openwave"));
+    if !path.is_absolute() || !known {
+        return Err("Not a Setsu Mix backup file".into());
+    }
+    if body["op"] == "restore" {
+        let (before, blocked) = mixer.restore_backup_from(&path)?;
+        return Ok(json!({ "ok": true, "restart": true, "before": before, "blocked": blocked }));
+    }
+    mixer.save_backup_to(&path)?;
+    Ok(json!({ "ok": true }))
+}
+
 fn mic_muted(mixer: &Mixer, wave: Option<&WaveHid>) -> bool {
     wave.and_then(WaveHid::state).map_or_else(|| mixer.mic_muted(), |s| s.muted)
 }
@@ -582,7 +636,16 @@ fn handle(mixer: &mut Mixer, body: &Value, wave: Option<&WaveHid>) -> Value {
                 Err(error) => json!({ "error": error }),
             }
         }
+        "backup" => backup(mixer, body).unwrap_or_else(|error| json!({ "error": error })),
         "mic_effect" => mixer.mic_effect(body).unwrap_or_else(|error| json!({ "error": error })),
+        "mic_input" => mixer.mic_input(body).unwrap_or_else(|error| json!({ "error": error })),
+        "eq_preset" => match eq_preset(&mut mixer.config.eq_presets, body) {
+            Ok(()) => {
+                mixer.persist_config();
+                json!({ "ok": true })
+            }
+            Err(error) => json!({ "error": error }),
+        },
         "wave" => match wave.map_or(Err("No Wave microphone found".into()), |w| w.set(body)) {
             Ok(s) => json!({ "ok": true, "wave": s.json() }),
             Err(error) => json!({ "error": error }),

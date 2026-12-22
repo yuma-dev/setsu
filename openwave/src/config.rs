@@ -142,6 +142,15 @@ pub struct Settings {
     // kept out of virtual_mixer so a colour change never reapplies the devices
     #[serde(default)]
     pub looks: HashMap<String, Look>,
+    // the user's own, on top of the ones in src/renderer/mix/eq.ts
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub eq_presets: Vec<EqPreset>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct EqPreset {
+    pub name: String,
+    pub bands: Vec<openwave::builtin_dsp::EqBand>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
@@ -257,6 +266,7 @@ impl Default for Settings {
             keep_kernel_mix_on_quit: false,
             hidden_channels: [false; CHANNELS.len()],
             looks: HashMap::new(),
+            eq_presets: Vec::new(),
         }
     }
 }

@@ -130,7 +130,7 @@ impl Endpoints {
         let universal_mode = sources.is_empty();
         if universal_mode && !external_inputs.is_empty() {
             let default_capture_id = if universal_forced() {
-                allowed_captures().into_iter().next()
+                allowed_captures().into_iter().find(|id| !id.is_empty())
             } else {
                 enumerator
                     .get_default_device(Direction::Capture)
@@ -201,10 +201,34 @@ fn universal_forced() -> bool {
     std::env::var_os("OW_UNIVERSAL").is_some()
 }
 
+/// OW_CAPTURES by strip, an empty slot stays empty. squeezed together, removing the first mic
+/// would move the second one onto its strip
+pub(crate) fn capture_list(strips: &[crate::config::Strip]) -> String {
+    let id = |name: &&str| {
+        let strip = driver_mix::channel(name).and_then(|index| strips.get(index));
+        strip.and_then(|s| s.external_input.as_deref()).unwrap_or_default().to_owned()
+    };
+    UNIVERSAL_CHANNEL_NAMES.iter().map(id).collect::<Vec<_>>().join(",")
+}
+
+/// every mic in windows but the ones setsu makes. asks windows, not for the event loop
+pub(crate) fn capture_devices() -> Result<Vec<AudioEndpoint>, WasapiError> {
+    // the control threads never touch com otherwise
+    let _ = wasapi::initialize_mta().ok();
+    let mut found = Vec::new();
+    for device in &DeviceEnumerator::new()?.get_device_collection(Direction::Capture)? {
+        let device = device?;
+        if wave_endpoints::virtual_serial(&device).is_none() {
+            found.push(AudioEndpoint { id: device.get_id()?, label: device.get_friendlyname()? });
+        }
+    }
+    Ok(found)
+}
+
 fn allowed_captures() -> Vec<String> {
     std::env::var("OW_CAPTURES")
         .map(|ids| {
-            ids.split(',').map(str::trim).filter(|id| !id.is_empty()).map(str::to_owned).collect()
+            ids.split(',').map(|id| id.trim().to_owned()).collect()
         })
         .unwrap_or_default()
 }

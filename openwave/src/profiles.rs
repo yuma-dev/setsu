@@ -6,6 +6,8 @@ use crate::{Mixer, config};
 
 const DAILY: &str = "Daily ";
 const KEEP: usize = 7;
+const BEFORE: &str = "Before restore ";
+const KEEP_BEFORE: usize = 10;
 
 fn directory() -> Result<PathBuf, String> {
     let path =
@@ -57,6 +59,44 @@ fn prune(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+// what the setup was before a restore, so it can be undone
+fn before_path(dir: &Path) -> Result<PathBuf, String> {
+    let mut old: Vec<PathBuf> = fs::read_dir(dir)
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension().is_some_and(|e| config::BACKUP_EXT.strip_prefix('.').is_some_and(|x| e == x))
+                && path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(BEFORE))
+        })
+        .collect();
+    // the date in the name sorts them
+    old.sort_unstable();
+    for path in old.iter().rev().skip(KEEP_BEFORE - 1) {
+        let _ = fs::remove_file(path);
+    }
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    Ok(dir.join(format!(
+        "{BEFORE}{:04}-{:02}-{:02} {:02}-{:02}-{:02}-{:03}{}",
+        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, config::BACKUP_EXT
+    )))
+}
+
+// the save dialog already asked about replacing, save_backup itself never overwrites
+fn save_over(
+    path: &Path,
+    config: &config::MixerConfig,
+    hardware: Option<crate::wave3::HardwareSettings>,
+) -> Result<(), String> {
+    let fresh = path.with_extension("setsumix-new");
+    let _ = fs::remove_file(&fresh);
+    config::save_backup(&fresh, config, hardware)?;
+    fs::rename(&fresh, path).map_err(|e| {
+        let _ = fs::remove_file(&fresh);
+        e.to_string()
+    })
+}
+
 #[derive(Default)]
 pub(crate) struct Profiles {
     pub names: Vec<String>,
@@ -94,6 +134,26 @@ impl Mixer {
         })();
         self.backup_status = Some(result);
         self.refresh_profiles();
+    }
+
+    pub(crate) fn save_backup_to(&mut self, path: &Path) -> Result<(), String> {
+        let hardware = self.prepare_backup();
+        save_over(path, &self.config, hardware)
+    }
+
+    /// writes the backup as config.json, the caller ends the process and the service starts it again
+    /// on that. backup_path swaps the config live instead, but never learned about the mic chain.
+    /// mic gain and the like stay as they are on the mic
+    pub(crate) fn restore_backup_from(&mut self, path: &Path) -> Result<(PathBuf, usize), String> {
+        let (mut loaded, _) = config::open_backup(path)?;
+        let config = config::config_path().ok_or("Windows app data is unavailable")?;
+        let before = before_path(&directory()?)?;
+        self.save_backup_to(&before)?;
+        // its last write has to land before ours
+        self.finish_autosave();
+        let blocked = loaded.import_effect_issues.len();
+        loaded.save_if_changed(&config).map_err(|e| e.to_string())?;
+        Ok((before, blocked))
     }
 
     pub(crate) fn poll_backups(&mut self) {
@@ -168,6 +228,31 @@ mod tests {
         assert_eq!(names.len(), KEEP + 1);
         assert_eq!(names.last().unwrap(), "Daily 2026-02-03");
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), KEEP + 3);
+    }
+
+    #[test]
+    fn the_copies_from_before_a_restore_rotate() {
+        let dir = tempfile::tempdir().unwrap();
+        for day in 10..=25 {
+            fs::write(dir.path().join(format!("{BEFORE}2020-01-{day} 10-00-00-000.setsumix")), []).unwrap();
+        }
+        fs::write(dir.path().join("Profile Work.setsumix"), []).unwrap();
+        let next = before_path(dir.path()).unwrap();
+        config::save_backup(&next, &config::MixerConfig::default(), None).unwrap();
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), KEEP_BEFORE + 1);
+        assert!(dir.path().join(format!("{BEFORE}2020-01-25 10-00-00-000.setsumix")).exists());
+    }
+
+    #[test]
+    fn saving_over_a_backup_replaces_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mine.setsumix");
+        fs::write(&path, "old").unwrap();
+        let mut config = config::MixerConfig::default();
+        config.settings.low_cut = true;
+        save_over(&path, &config, None).unwrap();
+        assert!(config::open_backup(&path).unwrap().0.settings.low_cut);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]

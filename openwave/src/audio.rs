@@ -30,6 +30,7 @@ use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForMultipleO
 
 mod endpoints;
 
+pub(crate) use endpoints::{capture_devices, capture_list};
 use endpoints::{Endpoints, MonitorOutput, is_wave_headphones, resolved_output};
 #[cfg(test)]
 use endpoints::{MonitorTarget, default_monitor_device, plan_universal_sources};

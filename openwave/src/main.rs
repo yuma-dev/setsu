@@ -415,12 +415,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // setsu drives any hardware, so it is always universal mode. env is read all over, set it
     // before any thread starts that could read it
-    let captures: Vec<&str> =
-        config.strips.iter().filter_map(|s| s.external_input.as_deref()).collect();
+    let captures = audio::capture_list(&config.strips);
     unsafe {
         std::env::set_var("OW_UNIVERSAL", "1");
         if std::env::var_os("OW_CAPTURES").is_none() {
-            std::env::set_var("OW_CAPTURES", captures.join(","));
+            std::env::set_var("OW_CAPTURES", captures);
         }
     }
     let devices = headless::VirtualDevices::start(&config)?;
@@ -651,7 +650,7 @@ impl Mixer {
         }
     }
 
-    fn finish_autosave(&mut self) {
+    pub(crate) fn finish_autosave(&mut self) {
         if let Some(writer) = self.autosave.take() {
             let _ = writer.finish(&mut self.config);
         }
@@ -1336,7 +1335,7 @@ impl Mixer {
         self.backup_status = Some(self.backup_path(&path, save));
     }
 
-    fn prepare_backup(&mut self) -> Option<wave3::HardwareSettings> {
+    pub(crate) fn prepare_backup(&mut self) -> Option<wave3::HardwareSettings> {
         self.remember_effect();
         self.config.virtual_outputs = Some(self.virtual_requested);
         self.device
