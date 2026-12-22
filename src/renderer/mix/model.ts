@@ -55,8 +55,12 @@ export interface Source {
   sends: Record<string, Send>;
   /** the same level in every mix, the engine keeps them together */
   linked: boolean;
-  /** exe paths routed here by rule */
+  /** exe paths that play here, moved by hand or sorted by their group */
   apps: string[];
+  /** the ones their group brought here */
+  sorted: string[];
+  /** what fills this source on its own */
+  groups: Group[];
   /** effect names in chain order */
   rack: { name: string; enabled: boolean }[];
   /** index into settings.strips for hardware mics */
@@ -86,6 +90,10 @@ export interface Mix {
   isDefault: boolean;
 }
 
+/** kinds of apps the engine sorts on its own, openwave/src/auto_apps.rs */
+export type Group = "games" | "voice" | "music" | "browser";
+export const GROUPS: Record<Group, string> = { games: "Games", voice: "Voice chat", music: "Music", browser: "Browsers" };
+
 export interface Output {
   id: string;
   name: string;
@@ -96,6 +104,10 @@ export interface MixState {
   mixes: Mix[];
   outputs: Output[];
   micMuted: boolean;
+  /** false on a new install, until the onboarding made the first sources and mixes */
+  ready: boolean;
+  /** missing on engines before eval.25 */
+  autoApps?: { group: Group; on: boolean; channel: string }[];
   wave: WaveState | null;
   /** virtual source id -> effects with ids, for the effect command */
   effects: Record<string, { id: string; name: string; enabled: boolean }[]>;
@@ -119,9 +131,10 @@ export interface WaveState {
 const SOURCE_DEFAULTS: Record<string, [string, string]> = {
   System: ["monitor", "#5bd9f8"], Music: ["music", "#b6ed4b"], "Voice Chat": ["chat", "#8695ff"],
   Effects: ["zap", "#ffc55d"], SFX: ["zap", "#ffc55d"], Speaker: ["volume", "#5ce0ba"], Laggy: ["radio", "#f88b7b"],
-  Game: ["game", "#f88b7b"], Browser: ["browser", "#5bd9f8"],
+  Game: ["game", "#f88b7b"], Games: ["game", "#f88b7b"], Browser: ["browser", "#57d6ad"],
 };
 const MIX_DEFAULTS: Record<string, [string, string, string]> = {
+  "Headphones Mix": ["headphones", "#70b5ff", "Headphones"],
   "Monitor Mix": ["headphones", "#70b5ff", "Headphones"], "Personal Mix": ["headphones", "#70b5ff", "Headphones"],
   "Stream Mix": ["radio", "#cc86eb", "Stream"], "Microphone FX": ["mic", "#ffc64f", "Microphone FX"],
   "TV ONLY": ["tv", "#57d6ad", "TV only"], "Voice Chat Nomalized": ["chat", "#ff83bf", "Voice chat"],
@@ -159,6 +172,9 @@ export function derive(model: Raw, settings: Raw): MixState {
   const devices: Raw[] = settings?.virtual_mixer?.devices ?? [];
   const routes: Raw[] = settings?.auto_app_routes ?? [];
   const selected: Record<string, string> = model?.selectedOutput ?? {};
+  const autos: NonNullable<MixState["autoApps"]> | undefined = model?.autoApps;
+  const moved: Raw[] = model?.autoMoved ?? [];
+  const here = (list: Raw[], id: string) => list.filter((r) => r.channel === id).map((r) => String(r.executable));
 
   const mixes: Mix[] = (model?.mixes ?? []).map((m: Raw, i: number): Mix => {
     const kind = m.id === LOCAL ? "headphones" : m.id === STREAM ? "stream" : "custom";
@@ -210,7 +226,9 @@ export function derive(model: Raw, settings: Raw): MixState {
       bypassed: !!c.isBypassed,
       sends,
       linked: !!look.linked,
-      apps: hardware ? [] : routes.filter((r) => r.channel === c.id).map((r) => String(r.executable)),
+      apps: hardware ? [] : [...new Set([...here(routes, c.id), ...here(moved, c.id)])],
+      sorted: hardware ? [] : here(moved, c.id),
+      groups: (autos ?? []).filter((a) => a.on && a.channel === c.id).map((a) => a.group),
       rack,
     });
   }
@@ -224,6 +242,8 @@ export function derive(model: Raw, settings: Raw): MixState {
     mixes,
     outputs: (model?.outputs ?? []).map((o: Raw) => ({ id: String(o.id), name: String(o.name) })),
     micMuted: !!model?.micMuted,
+    ready: settings?.virtual_mixer?.setup_finished !== false,
+    autoApps: autos,
     wave: model?.wave ?? null,
     effects: model?.effects ?? {},
     eqPresets: settings?.eq_presets ?? [],

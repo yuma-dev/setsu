@@ -1,6 +1,6 @@
 [package]
 name = "openwave"
-version = "0.1.2-eval.24"
+version = "0.1.2-eval.25"
 edition = "2024"
 rust-version = "1.99"
 publish = false
@@ -9,6 +9,8 @@ default-run = "openwave"
 
 [dependencies]
 rtrb = "0.4.1"
+# "is this exe a game", the recorder's matcher on the list the recorder downloads
+clipdip-gamedb = { path = "../clipdip/crates/gamedb", default-features = false }
 base64 = "0.22.1"
 bytemuck = "1.25"
 crc32fast = "1.5"

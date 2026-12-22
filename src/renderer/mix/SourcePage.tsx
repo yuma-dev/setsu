@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { ChevronLeft, Pencil, Plus, Trash2 } from "lucide-react";
+import { Check, ChevronLeft, Pencil, Plus, Trash2 } from "lucide-react";
 import Icon from "./Icon";
 import LookEditor from "./LookEditor";
 import { call, refresh } from "./engine";
@@ -8,7 +8,7 @@ import Effects from "./Effects";
 import MicPicker from "./MicPicker";
 import RecordRow from "./RecordRow";
 import { MicArt } from "./mics";
-import { LOCAL, type MixState, type Source } from "./model";
+import { GROUPS, LOCAL, type Group, type MixState, type Source } from "./model";
 import { APP_DRAG, AppIcon, HSlider, Toggle, addSend, setLinked, setLook, setSend, tint, useDismiss, useThrottle } from "./parts";
 
 // one page per source, reached from its settings button. identity on the left (look, name, level), the
@@ -95,7 +95,7 @@ export default function SourcePage({ state, id, fresh, back, open, add, notice }
       <div className="sm-micbody">
         {looking ? <LookPanel source={source} fresh={!!fresh} close={() => setLooking(false)} picture={picture} /> : null}
         {picking && mic ? (
-          <MicPicker look={source.mic} name={source.name} color={source.color} pick={(look) => void setLook(source.id, { icon: "mic-" + look })} close={() => setPicking(false)} />
+          <MicPicker look={source.mic} name={source.name} device={source.device} color={source.color} pick={(look) => void setLook(source.id, { icon: "mic-" + look })} close={() => setPicking(false)} />
         ) : null}
         <section className="sm-identity" data-kind={source.kind}>
           <div className="sm-idbtns">
@@ -127,6 +127,7 @@ export default function SourcePage({ state, id, fresh, back, open, add, notice }
             ))}
           </div>
           {mic ? null : <Apps source={source} />}
+          {mic || source.isDefault || !state.autoApps ? null : <Fills source={source} autos={state.autoApps} sources={state.sources} />}
           {wave ? <Gain wave={wave} /> : null}
           {mic ? (
             <div className="sm-row">
@@ -194,6 +195,37 @@ function Apps({ source: s }: { source: Source }) {
       }}
     >
       {s.apps.length ? s.apps.map((p) => <AppIcon key={p} path={p} size={24} />) : <small>Drag an app here from the sidebar to play it through this.</small>}
+    </div>
+  );
+}
+
+// kinds of apps that come here on their own. each goes to one source only, picking it here takes it
+// from the other
+function Fills({ source: s, autos, sources }: { source: Source; autos: NonNullable<MixState["autoApps"]>; sources: Source[] }) {
+  const set = async (group: Group, on: boolean) => {
+    await call({ cmd: "auto_apps", group, on, ...(on ? { channel: s.id } : {}) }).catch(() => undefined);
+    await refresh();
+  };
+  return (
+    <div className="sm-fills">
+      <span>Fills itself with</span>
+      <div role="group" aria-label="Fills itself with">
+        {(Object.keys(GROUPS) as Group[]).map((group) => {
+          const on = s.groups.includes(group);
+          const other = on ? undefined : sources.find((o) => o.id !== s.id && o.groups.includes(group));
+          return (
+            <button key={group} className="sm-chip" aria-pressed={on} title={other ? `Goes to ${other.name} now` : undefined} onClick={() => void set(group, !on)}>
+              {on ? <Check /> : null}
+              {GROUPS[group]}
+            </button>
+          );
+        })}
+      </div>
+      <p className="sm-hint">
+        {autos.some((a) => a.on && a.channel === s.id)
+          ? "Setsu moves the ones it knows here when they play. Anything you drag somewhere yourself stays there."
+          : "Pick one and Setsu moves those apps here on its own. Or drag apps in yourself."}
+      </p>
     </div>
   );
 }

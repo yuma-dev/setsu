@@ -6,6 +6,7 @@
 mod app_icons;
 mod app_routing;
 mod asio;
+mod auto_apps;
 mod audio;
 #[path = "vdev/authenticode.rs"]
 mod authenticode;
@@ -30,6 +31,7 @@ mod profiles;
 mod setup;
 mod sound_check;
 mod speech;
+mod starter;
 mod stream_deck;
 mod take;
 #[path = "vdev/usbip_installer.rs"]
@@ -755,7 +757,16 @@ impl Mixer {
         self.serve_stream_deck();
         if let Some(restore) = &self.routing_restore {
             match restore.result.try_recv() {
-                Ok(Ok(pending)) => {
+                Ok(Ok(app_routing::Restored { pending, mut moved, chosen })) => {
+                    for route in chosen {
+                        auto_apps::forget(&mut moved, &route.executable);
+                        app_routing::set_rule(&mut self.config.auto_app_routes, &route.executable, &route.channel);
+                        self.persist_config();
+                    }
+                    if moved != self.config.auto_moved {
+                        self.config.auto_moved = moved;
+                        self.persist_config();
+                    }
                     let auto_set: std::collections::HashSet<String> = self
                         .config
                         .auto_app_routes
@@ -776,12 +787,18 @@ impl Mixer {
         }
         if self.routing_restore.is_none()
             && (!self.config.pending_app_routes.is_empty()
-                || !self.config.auto_app_routes.is_empty())
+                || !self.config.auto_app_routes.is_empty()
+                || !self.config.auto_apps.is_empty()
+                || !self.config.auto_moved.is_empty())
             && Instant::now() >= self.next_route_restore
         {
             let mut rules = self.config.pending_app_routes.clone();
             rules.extend(self.config.auto_app_routes.iter().cloned());
-            self.routing_restore = Some(app_routing::restore_saved(rules));
+            self.routing_restore = Some(app_routing::restore_saved(
+                rules,
+                self.config.auto_apps.clone(),
+                self.config.auto_moved.clone(),
+            ));
             self.next_route_restore = Instant::now()
                 + Duration::from_secs(if self.config.pending_app_routes.is_empty() {
                     5

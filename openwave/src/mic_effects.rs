@@ -669,7 +669,7 @@ fn lifts(mut from: Vec<u64>, to: &[u64]) -> Vec<u64> {
     out
 }
 
-fn edit_inputs(config: &mut crate::config::Settings, body: &Value) -> Result<usize, String> {
+pub(crate) fn edit_inputs(config: &mut crate::config::Settings, body: &Value) -> Result<usize, String> {
     let fresh = |index: usize| {
         let mut strip = crate::config::Settings::default().strips[index].clone();
         // in no mix yet, a new mic must not go live on its own
@@ -720,11 +720,18 @@ fn edit_inputs(config: &mut crate::config::Settings, body: &Value) -> Result<usi
 /// mics windows has right now, without setsu's own
 pub(crate) fn inputs() -> Value {
     match audio::capture_devices() {
-        Ok(devices) => json!({
-            "ok": true,
-            "inputs": devices.iter().map(|d| json!({ "id": d.id, "name": d.label })).collect::<Vec<_>>(),
-            "max": MIC_STRIPS.len(),
-        }),
+        Ok(devices) => {
+            let (mic, speaker) = audio::windows_defaults();
+            let input = |d: &audio::AudioEndpoint| {
+                json!({ "id": d.id, "name": d.label, "isDefault": mic.as_ref() == Some(&d.id) })
+            };
+            json!({
+                "ok": true,
+                "inputs": devices.iter().map(input).collect::<Vec<_>>(),
+                "max": MIC_STRIPS.len(),
+                "speaker": speaker,
+            })
+        }
         Err(error) => json!({ "error": error.to_string() }),
     }
 }

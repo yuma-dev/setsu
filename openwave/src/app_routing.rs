@@ -53,14 +53,7 @@ impl Application {
     }
 
     pub fn matches_restore(&self, rule: &SavedRoute) -> bool {
-        // wave link only keeps the exe name, those rules match any install path
-        if !rule.executable.contains(['\\', '/']) {
-            return std::path::Path::new(&self.path)
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.eq_ignore_ascii_case(&rule.executable));
-        }
-        self.path.eq_ignore_ascii_case(&rule.executable)
+        rule.is_for(&self.path)
     }
 
     fn running_processes(&self) -> Vec<u32> {
@@ -127,8 +120,17 @@ fn apply_pending(
     }
 }
 
+pub struct Restored {
+    /// rules whose app is not running or whose source is not up yet
+    pub pending: Vec<SavedRoute>,
+    /// apps their group sent somewhere, auto_apps.rs
+    pub moved: Vec<SavedRoute>,
+    /// apps the user gave another output in windows since, these become rules
+    pub chosen: Vec<SavedRoute>,
+}
+
 pub struct Restore {
-    pub result: Receiver<Result<Vec<SavedRoute>, String>>,
+    pub result: Receiver<Result<Restored, String>>,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -144,6 +146,52 @@ type Targets = BTreeMap<String, String>;
 pub struct SavedRoute {
     pub executable: String,
     pub channel: String,
+}
+
+impl SavedRoute {
+    pub fn is_for(&self, path: &str) -> bool {
+        // wave link only keeps the exe name, those rules match any install path
+        if !self.executable.contains(['\\', '/']) {
+            return Path::new(path)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.eq_ignore_ascii_case(&self.executable));
+        }
+        same_app(&self.executable, path)
+    }
+}
+
+// discord and others live in a folder per version, ...\Discord\app-1.0.9275\Discord.exe, and would
+// lose their rule with every update
+fn same_app(a: &str, b: &str) -> bool {
+    let parts = |path: &str| -> Vec<String> {
+        path.split(['\\', '/'])
+            .map(|part| match part.strip_prefix("app-") {
+                Some(rest) if rest.starts_with(|c: char| c.is_ascii_digit()) => "app-".into(),
+                _ => part.to_lowercase(),
+            })
+            .collect()
+    };
+    parts(a) == parts(b)
+}
+
+/// the user's word on one app, instead of any rule it had. "" is the windows default, and its group
+/// keeps its hands off
+pub fn set_rule(rules: &mut Vec<SavedRoute>, path: &str, channel: &str) {
+    rules.retain(|rule| !rule.is_for(path));
+    rules.push(SavedRoute { executable: path.into(), channel: channel.into() });
+}
+
+// where each running app was put, by pid. one that is somewhere else later was moved by the user in
+// windows' volume mixer, and that counts as much as a drag in setsu. without this the rule put it back
+// every 5 s (zen, 2026-12-23)
+static PLACED: Mutex<BTreeMap<u32, (String, String)>> = Mutex::new(BTreeMap::new());
+
+/// `at` like in auto_apps::decide. Some = the user moved it, to that source or "" for anything else
+fn moved_in_windows(placed: Option<&(String, String)>, path: &str, at: Option<Option<&str>>) -> Option<String> {
+    let (was, channel) = placed?;
+    let now = at.flatten().unwrap_or_default();
+    (was.eq_ignore_ascii_case(path) && now != channel).then(|| now.to_owned())
 }
 
 pub fn snapshot_wave_routes() -> Result<Vec<SavedRoute>, String> {
@@ -168,7 +216,11 @@ pub fn snapshot_wave_routes() -> Result<Vec<SavedRoute>, String> {
     Ok(routes.into_values().collect())
 }
 
-pub fn restore_saved(rules: Vec<SavedRoute>) -> Restore {
+pub fn restore_saved(
+    mut rules: Vec<SavedRoute>,
+    autos: Vec<crate::auto_apps::Auto>,
+    mut moved: Vec<SavedRoute>,
+) -> Restore {
     let (sender, receiver) = mpsc::channel();
     let cancelled = Arc::new(AtomicBool::new(false));
     let stop = cancelled.clone();
@@ -178,8 +230,17 @@ pub fn restore_saved(rules: Vec<SavedRoute>) -> Restore {
             let policy = Policy::open()?;
             let outputs = Outputs::open()?;
             let apps = outputs.applications();
+            let mut placed = PLACED.lock().unwrap_or_else(|e| e.into_inner());
+            placed.retain(|pid, (path, _)| apps.get(pid).is_some_and(|app| app.path == *path));
+            let chosen = moved_by_user(&policy, &outputs, &apps, &mut placed);
+            for route in &chosen {
+                set_rule(&mut rules, &route.executable, &route.channel);
+            }
+            if !stop.load(Ordering::Acquire) && (!autos.is_empty() || !moved.is_empty()) {
+                sort_apps(&policy, &outputs, &apps, &rules, &autos, &mut moved);
+            }
             let mut pending = Vec::new();
-            for rule in rules {
+            for rule in rules.clone() {
                 if stop.load(Ordering::Acquire) {
                     break;
                 }
@@ -207,17 +268,112 @@ pub fn restore_saved(rules: Vec<SavedRoute>) -> Restore {
                     });
                     if !already_routed && policy.set(app.pid, Some(target)).is_err() {
                         all_ok = false;
+                    } else {
+                        placed.insert(app.pid, (app.path.clone(), rule.channel.clone()));
                     }
                 }
                 if !routed_any || !all_ok {
                     pending.push(rule);
                 }
             }
-            Ok(pending)
+            // what the groups put somewhere counts too
+            for app in apps.values() {
+                if !rules.iter().any(|rule| app.matches_restore(rule))
+                    && let Some(route) = moved.iter().find(|route| route.is_for(&app.path))
+                    && let Some(target) = outputs.targets().get(&route.channel)
+                    && policy.get(app.pid, 1).ok().flatten().is_some_and(|id| id.eq_ignore_ascii_case(target))
+                {
+                    placed.insert(app.pid, (app.path.clone(), route.channel.clone()));
+                }
+            }
+            Ok(Restored { pending, moved, chosen })
         })();
         let _ = sender.send(result);
     });
     Restore { result: receiver, cancelled }
+}
+
+fn moved_by_user(
+    policy: &Policy,
+    outputs: &Outputs,
+    apps: &Applications,
+    placed: &mut BTreeMap<u32, (String, String)>,
+) -> Vec<SavedRoute> {
+    let mut chosen = Vec::new();
+    for app in apps.values() {
+        // a source that is gone or not up yet says nothing about the user
+        if placed.get(&app.pid).is_none_or(|(_, channel)| !outputs.targets().contains_key(channel)) {
+            continue;
+        }
+        let Ok(endpoint) = policy.get(app.pid, 1) else { continue };
+        let at = endpoint.as_deref().map(|id| outputs.channel(id));
+        if let Some(channel) = moved_in_windows(placed.get(&app.pid), &app.path, at) {
+            placed.remove(&app.pid);
+            set_rule(&mut chosen, &app.path, &channel);
+        }
+    }
+    chosen
+}
+
+// apps without a rule of their own go to their group's source, see auto_apps.rs
+fn sort_apps(
+    policy: &Policy,
+    outputs: &Outputs,
+    apps: &Applications,
+    rules: &[SavedRoute],
+    autos: &[crate::auto_apps::Auto],
+    moved: &mut Vec<SavedRoute>,
+) {
+    use crate::auto_apps::{Move, decide, forget, groups};
+    let running: Vec<_> = apps.values().map(|app| (app.pid, app.path.clone())).collect();
+    let groups = groups(&running);
+    for app in apps.values() {
+        let by_hand = rules.iter().any(|rule| app.matches_restore(rule));
+        if by_hand {
+            forget(moved, &app.path);
+            continue;
+        }
+        let Ok(endpoint) = policy.get(app.pid, 1) else { continue };
+        let ours = moved
+            .iter()
+            .find(|route| route.executable.eq_ignore_ascii_case(&app.path))
+            .map(|route| route.channel.clone());
+        let at = match endpoint.as_deref() {
+            None => None,
+            Some(id) => match outputs.channel(id) {
+                Some(channel) => Some(Some(channel)),
+                // our source was deleted, windows plays it on the default already
+                None if ours.is_some() && !outputs.has(id) => None,
+                None => Some(None),
+            },
+        };
+        let group = groups.get(&app.path.to_lowercase()).copied();
+        match decide(group, by_hand, ours.as_deref(), at, autos) {
+            Move::Leave => {}
+            Move::Ours(channel) => remember(moved, &app.path, channel),
+            Move::Send(channel) => {
+                // a source that is not up yet gets it on the next pass
+                if let Some(target) = outputs.targets().get(&channel)
+                    && process_path(app.pid).as_deref() == Some(&app.path)
+                    && policy.set(app.pid, Some(target)).is_ok()
+                {
+                    remember(moved, &app.path, channel);
+                }
+            }
+            Move::Release => {
+                if policy.set(app.pid, None).is_ok() {
+                    forget(moved, &app.path);
+                }
+            }
+        }
+    }
+}
+
+fn remember(moved: &mut Vec<SavedRoute>, path: &str, channel: String) {
+    match moved.iter_mut().find(|route| route.executable.eq_ignore_ascii_case(path)) {
+        Some(route) => route.channel = channel,
+        None => moved.push(SavedRoute { executable: path.to_owned(), channel }),
+    }
 }
 
 fn foreground_window() -> Option<(*mut c_void, u32)> {
@@ -385,6 +541,12 @@ impl Outputs {
                 })
                 .collect()
         })
+    }
+
+    fn has(&self, endpoint: &str) -> bool {
+        self.devices
+            .iter()
+            .any(|device| device.get_id().is_ok_and(|id| pack(&id).eq_ignore_ascii_case(endpoint)))
     }
 
     fn channel(&self, endpoint: &str) -> Option<&str> {
@@ -647,6 +809,33 @@ fn status(operation: &str, code: i32) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_change_in_windows_is_the_users_word() {
+        let zen = r"C:\Program Files\Zen Browser\zen.exe";
+        let placed = (zen.to_owned(), "speaker".to_owned());
+        let moved = |at| moved_in_windows(Some(&placed), zen, at);
+        assert_eq!(moved(Some(Some("speaker"))), None);
+        assert_eq!(moved(None).as_deref(), Some(""));
+        assert_eq!(moved(Some(None)).as_deref(), Some(""));
+        assert_eq!(moved(Some(Some("music"))).as_deref(), Some("music"));
+        // never placed yet, the rule comes first
+        assert_eq!(moved_in_windows(None, zen, None), None);
+        // the pid belongs to something else by now
+        assert_eq!(moved_in_windows(Some(&placed), r"C:\other.exe", None), None);
+    }
+
+    #[test]
+    fn a_new_rule_replaces_the_one_from_wave_link() {
+        let rule = |executable: &str, channel: &str| SavedRoute { executable: executable.into(), channel: channel.into() };
+        let zen = r"C:\Program Files\Zen Browser\zen.exe";
+        let mut rules = vec![rule("zen.exe", "speaker"), rule("Spotify.exe", "music")];
+        set_rule(&mut rules, zen, "");
+        assert!(rules == [rule("Spotify.exe", "music"), rule(zen, "")]);
+        let discord = rule(r"C:\Users\x\AppData\Local\Discord\app-1.0.9275\Discord.exe", "chat");
+        assert!(discord.is_for(r"C:\Users\x\AppData\Local\Discord\app-1.0.9301\discord.exe"));
+        assert!(!discord.is_for(r"C:\Users\x\AppData\Local\DiscordPTB\app-1.0.9275\Discord.exe"));
+    }
 
     #[test]
     fn rapid_drops_keep_latest_destination_and_continue_after_failure() {

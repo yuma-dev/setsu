@@ -4,6 +4,8 @@
 // the deck plugin uses "deck" (wl3 methods), "route", "effect" (virtual rack on/off), "wave" (the mic's own mute, gain, headphone
 // volume and pc mix) and "wait", which answers once the deck model differs from the rev it was given
 // a source's page uses "mic_effect" (strip for a mic, source for the rest. add, remove, enable, move, rename, set, window) and "plugins", the vst scan
+// "auto_apps" is the switch per kind of app (auto_apps.rs), "auto_found" what this pc has of each,
+// "starter" the onboarding's setup (starter.rs),
 // "mic_input" adds or removes a hardware mic, "inputs" lists them, "eq_preset" saves or removes one
 // "mic_file" saves one mic to a file or loads one, on another mic only its effects (mic_file.rs)
 // "backup" saves the setup to a file or restores one, a restore and mic_input end the engine so it starts on the new config
@@ -266,6 +268,7 @@ fn event_loop(
             wave.set_fast(!waiters.is_empty());
         }
         devices.poll(mixer);
+        adopt_groups(mixer);
         write_glitches();
         mixer.tick_backend();
         if health.last.elapsed() >= HEALTH_EVERY {
@@ -276,6 +279,20 @@ fn event_loop(
             last_save = Instant::now();
         }
         next_tick = Instant::now() + if meters_until.is_some() { METER_TICK } else { IDLE_TICK };
+    }
+}
+
+// a source the user calls Games, Music, ... fills itself from then on
+fn adopt_groups(mixer: &mut Mixer) {
+    let settings = &mut *mixer.config;
+    let sources = settings
+        .virtual_mixer
+        .devices
+        .iter()
+        .filter(|d| d.spec.direction == openwave::vdev::VirtualDirection::Input)
+        .map(|d| (d.spec.id.as_str(), d.spec.name.as_str()));
+    if crate::auto_apps::adopt(&mut settings.auto_apps, sources) {
+        mixer.persist_config();
     }
 }
 
@@ -329,11 +346,11 @@ fn serve_client(stream: TcpStream, token: &str, tx: &Sender<Request>) {
             }
             continue;
         }
-        if body["cmd"] == "plugins" || body["cmd"] == "inputs" {
-            let mut reply = if body["cmd"] == "inputs" {
-                crate::mic_effects::inputs()
-            } else {
-                crate::mic_effects::installed()
+        if ["plugins", "inputs", "auto_found"].iter().any(|cmd| body["cmd"] == *cmd) {
+            let mut reply = match body["cmd"].as_str() {
+                Some("inputs") => crate::mic_effects::inputs(),
+                Some("auto_found") => json!({ "ok": true, "found": crate::auto_apps::found(recent::paths()) }),
+                _ => crate::mic_effects::installed(),
             };
             reply["id"] = id;
             if writeln!(writer, "{reply}").is_err() {
@@ -450,6 +467,11 @@ mod recent {
         map.clone()
     }
 
+    pub(super) fn paths() -> Vec<(u32, String)> {
+        let Ok(guard) = heard().lock() else { return Vec::new() };
+        guard.0.values().map(|(path, _)| (0, path.clone())).collect()
+    }
+
     pub(super) fn watch() {
         let _ = std::thread::Builder::new().name("recent-apps".into()).spawn(|| loop {
             std::thread::sleep(Duration::from_secs(10));
@@ -494,7 +516,8 @@ fn app_icons(body: &Value) -> Value {
 }
 
 // app_route {path, channel}: moves every running copy of that exe, channel null sends it back to the
-// windows default. answers with the remember request for the event loop, so the next start does it too
+// windows default, auto true lets its group sort it again. answers with the remember request for the
+// event loop, so the next start does it too
 fn apps_command(body: &Value) -> Result<Option<Value>, String> {
     if body["cmd"] == "apps" {
         return Ok(None);
@@ -508,11 +531,16 @@ fn apps_command(body: &Value) -> Result<Option<Value>, String> {
         .into_iter()
         .find(|app| app.exe_path().to_string_lossy().eq_ignore_ascii_case(path))
     {
-        wait_apps(&crate::app_routing::update(Some((app, channel.clone()))))?;
+        let moved = wait_apps(&crate::app_routing::update(Some((app, channel.clone()))));
+        // a source made a second ago has no speaker in windows yet, and an app can close in between.
+        // the rule is kept and the next pass of restore_saved does it, no reason to lose the drop
+        if channel.is_none() {
+            moved?;
+        }
     } else if !std::path::Path::new(path).is_file() {
         return Err("That app is not on this PC anymore".into());
     }
-    Ok(Some(json!({ "cmd": "remember_route", "path": path, "channel": channel })))
+    Ok(Some(json!({ "cmd": "remember_route", "path": path, "channel": channel, "auto": body["auto"] })))
 }
 
 fn bus(value: &Value) -> Option<Bus> {
@@ -545,6 +573,9 @@ fn deck_model(mixer: &mut Mixer, wave: Option<&WaveHid>) -> Value {
     model["mics"] = mixer.mic_model();
     model["chains"] = mixer.source_model();
     model["sourceOrder"] = json!(mixer.config.source_order);
+    // in here and not only in the state, so the page notices when an app was sorted
+    model["autoApps"] = json!(mixer.config.auto_apps);
+    model["autoMoved"] = json!(mixer.config.auto_moved);
     model["wave"] = state.map_or(Value::Null, |s| s.json());
     model
 }
@@ -594,6 +625,25 @@ fn backup(mixer: &mut Mixer, body: &Value) -> Result<Value, String> {
     }
     mixer.save_backup_to(&path)?;
     Ok(json!({ "ok": true }))
+}
+
+// what the onboarding picked. a mic opens at start only, so the engine restarts after this
+fn starter(mixer: &mut Mixer, body: &Value) -> Result<Value, String> {
+    if let Some(output) = body["output"].as_str().filter(|id| !id.is_empty()) {
+        // a device unplugged since the list was made leaves the windows default
+        let _ = mixer.control_deck("setOutputDevice", &json!({ "id": output }));
+    }
+    let mut next = mixer.config.settings.clone();
+    crate::starter::apply(&mut next, body)?;
+    let mic = next.strips.iter().position(|s| s.external_input.is_some() && s.external_input.as_deref() == body["mic"]["id"].as_str());
+    if let (Some(strip), Some(look)) = (mic, body["mic"]["look"].as_str()) {
+        let id = crate::stream_deck::deck_id(crate::driver_mix::CHANNELS[strip]);
+        set_look(&mut next.looks, &json!({ "id": id, "icon": format!("mic-{look}") }))?;
+    }
+    mixer.config.settings = next;
+    mixer.persist_config();
+    mixer.finish_autosave();
+    Ok(json!({ "ok": true, "restart": true }))
 }
 
 fn mic_muted(mixer: &Mixer, wave: Option<&WaveHid>) -> bool {
@@ -672,14 +722,34 @@ fn handle(mixer: &mut Mixer, body: &Value, wave: Option<&WaveHid>) -> Value {
         }
         "remember_route" => {
             let path = body["path"].as_str().unwrap_or_default();
-            let routes = &mut mixer.config.auto_app_routes;
-            routes.retain(|r| !r.executable.eq_ignore_ascii_case(path));
-            if let Some(channel) = body["channel"].as_str() {
-                routes.push(crate::app_routing::SavedRoute { executable: path.into(), channel: channel.into() });
+            let settings = &mut *mixer.config;
+            let routes = &mut settings.auto_app_routes;
+            if body["auto"] == true {
+                routes.retain(|rule| !rule.is_for(path));
+            } else {
+                crate::app_routing::set_rule(routes, path, body["channel"].as_str().unwrap_or_default());
             }
+            crate::auto_apps::forget(&mut settings.auto_moved, path);
+            mixer.next_route_restore = Instant::now() + Duration::from_millis(500);
             mixer.persist_config();
             json!({ "ok": true })
         }
+        "auto_apps" => {
+            let settings = &mut *mixer.config;
+            let devices = &settings.virtual_mixer.devices;
+            let is_source = |id: &str| {
+                devices.iter().any(|d| d.spec.id == id && d.spec.direction == openwave::vdev::VirtualDirection::Input)
+            };
+            match crate::auto_apps::edit(&mut settings.auto_apps, body, is_source) {
+                Ok(()) => {
+                    mixer.next_route_restore = Instant::now();
+                    mixer.persist_config();
+                    json!({ "ok": true })
+                }
+                Err(error) => json!({ "error": error }),
+            }
+        }
+        "starter" => starter(mixer, body).unwrap_or_else(|error| json!({ "error": error })),
         "look" => match set_look(&mut mixer.config.looks, body) {
             Ok(()) => {
                 mixer.persist_config();
@@ -691,6 +761,8 @@ fn handle(mixer: &mut Mixer, body: &Value, wave: Option<&WaveHid>) -> Value {
             Ok((config, id)) => {
                 if body["op"] == "remove" {
                     mixer.config.looks.remove(&id);
+                    // apps sent there by hand are free again, their group may take them
+                    mixer.config.auto_app_routes.retain(|route| route.channel != id);
                 }
                 // the default device lock goes by name, a rename has to take it along
                 let name = |c: &crate::vdev_mixer::Config| {

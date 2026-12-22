@@ -13,4 +13,9 @@ tracing.workspace = true
 parking_lot.workspace = true
 directories.workspace = true
 # discord's detectable list, fetched weekly with If-None-Match; gzip cuts 13 MB to ~2 MB
-ureq = { version = "2", features = ["json"] }
+ureq = { version = "2", features = ["json"], optional = true }
+
+[features]
+default = ["fetch"]
+# the audio engine (openwave) only reads the cached list, without it there is no http client
+fetch = ["dep:ureq"]

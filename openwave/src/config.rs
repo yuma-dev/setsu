@@ -97,6 +97,11 @@ pub struct Settings {
     pub pending_app_routes: Vec<crate::app_routing::SavedRoute>,
     #[serde(default)]
     pub auto_app_routes: Vec<crate::app_routing::SavedRoute>,
+    // which source each kind of app goes to on its own, and what that moved so far (auto_apps.rs)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub auto_apps: Vec<crate::auto_apps::Auto>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub auto_moved: Vec<crate::app_routing::SavedRoute>,
     // virtual device names held as the windows defaults, the OW_LOCK_* env still wins
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lock_playback: Option<String>,
@@ -251,6 +256,8 @@ impl Default for Settings {
             gain_lock: false,
             pending_app_routes: Vec::new(),
             auto_app_routes: Vec::new(),
+            auto_apps: Vec::new(),
+            auto_moved: Vec::new(),
             lock_playback: None,
             lock_capture: None,
             sfx_send: default_sfx_send(),
@@ -489,6 +496,7 @@ impl Settings {
         };
         self.pending_app_routes.truncate(MAX_APP_ROUTES);
         self.auto_app_routes.truncate(MAX_APP_ROUTES);
+        self.auto_moved.truncate(MAX_APP_ROUTES);
     }
 }
 

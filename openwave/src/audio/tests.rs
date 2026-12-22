@@ -1393,8 +1393,8 @@ fn round_trips_wave3_sample_rate_and_recovers_mixer() -> Result<(), Box<dyn std:
     );
 
     if !before_routes.is_empty() {
-        let restore = app_routing::restore_saved(before_routes.clone());
-        let pending = restore.result.recv_timeout(Duration::from_secs(10))??;
+        let restore = app_routing::restore_saved(before_routes.clone(), Vec::new(), Vec::new());
+        let pending = restore.result.recv_timeout(Duration::from_secs(10))??.pending;
         println!("app route restore: {} saved, {} pending", before_routes.len(), pending.len());
     }
     Ok(())

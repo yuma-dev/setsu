@@ -225,6 +225,16 @@ pub(crate) fn capture_devices() -> Result<Vec<AudioEndpoint>, WasapiError> {
     Ok(found)
 }
 
+/// what windows uses right now: the id of the mic, the name of the speaker
+pub(crate) fn windows_defaults() -> (Option<String>, Option<String>) {
+    let _ = wasapi::initialize_mta().ok();
+    let default = |direction| DeviceEnumerator::new().ok()?.get_default_device(direction).ok();
+    (
+        default(Direction::Capture).and_then(|d| d.get_id().ok()),
+        default(Direction::Render).and_then(|d| d.get_friendlyname().ok()),
+    )
+}
+
 fn allowed_captures() -> Vec<String> {
     std::env::var("OW_CAPTURES")
         .map(|ids| {

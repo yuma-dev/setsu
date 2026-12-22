@@ -3,8 +3,10 @@
 //! keeps id, name, aliases, icon, store ids and windows exe rules.
 
 use std::collections::HashMap;
+#[cfg(feature = "fetch")]
 use std::io::Read;
 use std::path::Path;
+#[cfg(feature = "fetch")]
 use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
@@ -12,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::norm;
 
+#[cfg(feature = "fetch")]
 const DETECTABLE_URL: &str = "https://discord.com/api/v9/applications/detectable";
 /// bump when the cache layout changes, older files get refetched
 const CACHE_FORMAT: u32 = 1;
@@ -107,9 +110,11 @@ pub(crate) struct Index {
     pub by_epic: HashMap<String, u32>,
     pub etag: Option<String>,
     pub last_modified: Option<String>,
+    #[cfg_attr(not(feature = "fetch"), allow(dead_code))]
     pub fetched_at: i64,
 }
 
+#[cfg_attr(not(feature = "fetch"), allow(dead_code))]
 impl Index {
     pub fn empty() -> Self {
         Self::build(Vec::new(), None, None, 0)
@@ -209,11 +214,13 @@ impl Index {
     }
 }
 
+#[cfg(feature = "fetch")]
 pub(crate) enum Fetched {
     NotModified,
     New(Index),
 }
 
+#[cfg(feature = "fetch")]
 /// Conditional GET against Discord. `NotModified` when the ETag still matches.
 pub(crate) fn fetch(prev: &Index, now: i64) -> Result<Fetched> {
     let agent = ureq::AgentBuilder::new()

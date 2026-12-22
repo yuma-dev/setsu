@@ -16,18 +16,24 @@ mod launchers;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+#[cfg(feature = "fetch")]
+use std::time::Duration;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
-use index::{Fetched, Index};
+#[cfg(feature = "fetch")]
+use index::Fetched;
+use index::Index;
 use launchers::Launchers;
 
 /// Discord's list changes daily but games we care about rarely move
+#[cfg(feature = "fetch")]
 const MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
+#[cfg(feature = "fetch")]
 const RETRY_AFTER_FAILURE: Duration = Duration::from_secs(6 * 3600);
 
 /// emulators and runtimes whose window title names the game they run
@@ -100,7 +106,9 @@ pub struct Game {
 pub struct GameDb {
     index: RwLock<Arc<Index>>,
     launchers: Launchers,
+    #[cfg_attr(not(feature = "fetch"), allow(dead_code))]
     cache_path: Option<PathBuf>,
+    #[cfg_attr(not(feature = "fetch"), allow(dead_code))]
     refresh_lock: Mutex<()>,
 }
 
@@ -145,6 +153,7 @@ impl GameDb {
         self.index.read().apps.len()
     }
 
+    #[cfg(feature = "fetch")]
     fn age(&self) -> Option<Duration> {
         let fetched = self.index.read().fetched_at;
         if fetched <= 0 {
@@ -153,6 +162,7 @@ impl GameDb {
         Some(Duration::from_secs((now_unix() - fetched).max(0) as u64))
     }
 
+    #[cfg(feature = "fetch")]
     /// Blocking. Refetches when the cache is missing or older than a week.
     /// Returns true when the index changed.
     pub fn refresh_if_stale(&self) -> Result<bool> {
@@ -162,6 +172,7 @@ impl GameDb {
         self.refresh()
     }
 
+    #[cfg(feature = "fetch")]
     fn refresh(&self) -> Result<bool> {
         let _guard = self.refresh_lock.lock();
         let current = self.index.read().clone();
@@ -188,6 +199,7 @@ impl GameDb {
         }
     }
 
+    #[cfg(feature = "fetch")]
     fn persist(&self, idx: &Index) {
         if let Some(p) = &self.cache_path {
             if let Err(e) = idx.save(p) {
@@ -196,6 +208,7 @@ impl GameDb {
         }
     }
 
+    #[cfg(feature = "fetch")]
     /// Background thread that keeps the cache under a week old.
     pub fn spawn_refresher(self: &Arc<Self>) {
         let db = Arc::clone(self);
