@@ -41,15 +41,14 @@ test('every builder geometry has a unique 640px transparent shell and matching m
   const pictures = new Set();
   for(const key of geometries){
     const read = suffix => fs.readFileSync(path.join(shells,key+suffix));
-    const data = read('.webp');
-    assert.equal(data.toString('ascii',8,16),'WEBPVP8X');
-    assert.ok(data[20]&16);
-    assert.deepEqual([data.readUIntLE(24,3)+1,data.readUIntLE(27,3)+1],[640,640]);
+    const data = read('.avif');
+    assert.equal(data.toString('ascii',4,12),'ftypavif');
+    // the alpha plane is an item of its own
+    assert.ok(data.includes('urn:mpeg:mpegB:cicp:systems:auxiliary:alpha'));
+    const ispe = data.indexOf('ispe')+8;
+    assert.deepEqual([data.readUInt32BE(ispe),data.readUInt32BE(ispe+4)],[640,640]);
     pictures.add(data.toString('base64'));
-    const mask = read('-mask.webp');
-    assert.equal(mask.toString('ascii',8,16),'WEBPVP8L');
-    const size = mask.readUInt32LE(21);
-    assert.deepEqual([(size&0x3fff)+1,((size>>14)&0x3fff)+1],[640,640]);
+    for(const suffix of ['-mask.webp','-light.webp']) assert.equal(read(suffix).toString('ascii',8,12),'WEBP');
   }
   assert.equal(pictures.size,geometries.length);
   for(const code of Object.values(builder.presets)) assert.ok(builder.image(code));
@@ -57,7 +56,7 @@ test('every builder geometry has a unique 640px transparent shell and matching m
   assert.equal(builder.swatches.length,16);
   assert.equal(builder.finishInfo('223a').name,'Mint');
   const svg = Buffer.from(builder.image('223#123abc').split(',')[1],'base64').toString();
-  assert.match(svg,/data:image\/webp;base64/);
+  assert.match(svg,/data:image\/avif;base64/);
   for(const code of ['9999','223x','223#123']) assert.throws(()=>builder.image(code),RangeError);
 });
 

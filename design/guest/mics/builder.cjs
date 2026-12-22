@@ -36,7 +36,7 @@ function image(code) {
   const read = suffix => fs.readFileSync(path.join(shells,key+suffix)).toString('base64');
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="640" height="640" viewBox="0 0 640 640">
     <defs>
-      <image id="base" width="640" height="640" xlink:href="data:image/webp;base64,${read('.webp')}"/>
+      <image id="base" width="640" height="640" xlink:href="data:image/avif;base64,${read('.avif')}"/>
       <mask id="shell" maskUnits="userSpaceOnUse" x="0" y="0" width="640" height="640">
         <image width="640" height="640" xlink:href="data:image/webp;base64,${read('-mask.webp')}"/>
       </mask>

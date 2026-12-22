@@ -5,14 +5,14 @@ const fs = require('node:fs');
 const blender = process.env.BLENDER || (process.platform === 'win32'
   ? 'C:/Program Files/Blender Foundation/Blender 5.0/blender.exe' : 'blender');
 if (process.argv.includes('--builder')) {
-  const {geometries,shells:dest} = require('./builder.cjs');
+  const {geometries} = require('./builder.cjs');
   const out = path.resolve(__dirname,'../../../export-out/mic-hd');
-  if (!process.argv.includes('--publish-only')) {
+  if (!process.argv.includes('--check')) {
     const device = process.argv.includes('--optix') ? ['--optix'] : [];
     execFileSync(blender,['-b','--disable-autoexec','-t','6','--python-exit-code','1',
       '--python',path.join(__dirname,'builder.py'),'--',out,...device],{stdio:'inherit'});
   }
-  const assets = geometries.flatMap(code=>[code+'.webp',code+'-mask.png']);
+  const assets = geometries.flatMap(code=>[code+'.webp',code+'-mask.png',code+'-light.png']);
   for (const asset of assets) {
     const data = fs.readFileSync(path.join(out,asset));
     const valid = asset.endsWith('.webp')
@@ -20,13 +20,7 @@ if (process.argv.includes('--builder')) {
       : data.toString('ascii',1,4)==='PNG' && data.readUInt32BE(16)===640 && data.readUInt32BE(20)===640;
     if (!valid) throw Error('Bad render '+asset);
   }
-  fs.mkdirSync(dest,{recursive:true});
-  for (const asset of assets) {
-    if (asset.endsWith('.webp')) fs.copyFileSync(path.join(out,asset),path.join(dest,asset));
-    // lossless, a third of the png
-    else execFileSync('ffmpeg',['-y','-loglevel','error','-i',path.join(out,asset),'-c:v','libwebp','-lossless','1',path.join(dest,asset.replace('.png','.webp'))]);
-  }
-  console.log('Published',geometries.length,'microphones with matching shell masks');
+  console.log(geometries.length+' microphones in '+out+', sizes.py use puts them in the app');
   return;
 }
 const imported = process.argv.includes('--sourced');

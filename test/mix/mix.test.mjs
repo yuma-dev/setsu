@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { MICS, searchMics, micFor } from '../../src/renderer/mix/micLibrary.ts';
+import { BRANDS, MICS, searchMics, micFor, micOf } from '../../src/renderer/mix/micLibrary.ts';
 import { edge, parseNumber, qAt, response, toFreq, toX, PRESETS } from '../../src/renderer/mix/eq.ts';
 
 const pub = new URL('../../src/renderer/public/mics/', import.meta.url);
@@ -43,19 +43,33 @@ test('every picture exists and its look fits the engine', () => {
   for (const mic of MICS) {
     assert.ok(!ids.has(mic.id));
     ids.add(mic.id);
-    const icon = 'mic-' + (mic.group === 'simple' ? mic.id : 'lib-' + mic.id);
     // set_look in openwave/src/headless.rs
-    assert.match(icon, /^[A-Za-z0-9-]{1,32}$/);
-    if (mic.group !== 'simple') assert.ok(fs.existsSync(new URL(mic.id + '.webp', pub)), mic.id);
+    assert.match('mic-lib-' + mic.id, /^[A-Za-z0-9-]{1,32}$/);
+    for (const file of ['.avif', '-light.webp']) assert.ok(fs.existsSync(new URL((mic.brand ? 'brands/' : '') + mic.id + file, pub)), mic.id + file);
   }
-  assert.equal(fs.readdirSync(new URL('shells/', pub)).length, 420);
+  assert.equal(fs.readdirSync(new URL('shells/', pub)).length, 630);
 });
 
 test('a mic is found by its name, a guess needs the whole name', () => {
-  assert.equal(searchMics('sm7b')[0].id, 'shure-sm7b');
-  assert.equal(searchMics('Wave:3')[0].id, 'shape-flat-grille');
+  const first = (q) => searchMics(q)[0]?.id;
+  assert.equal(first('sm7b'), 'shure-sm7b');
+  assert.equal(first('Wave:3'), 'elgato-wave-3-mk2');
+  assert.equal(first('hyper x quadcast'), 'hyperx-quadcast');
+  assert.equal(first('bm800'), 'shape-condenser');
+  assert.equal(first('nova wireless pro'), 'arctis-nova-pro-wireless');
+  assert.equal(first('toaster'), undefined);
   assert.equal(searchMics('').length, MICS.length);
-  assert.equal(micFor('Microphone (HyperX QuadCast S)')?.id, 'quadcast-s');
-  assert.equal(micFor('Blue Yeti Nano')?.id, 'shape-compact-usb');
-  for (const plain of ['Wave Link Mic In 1', 'Microphone (Realtek Audio)', 'Elgato Wave:XLR', 'Webcam']) assert.equal(micFor(plain), undefined, plain);
+  for (const brand of BRANDS) assert.ok(searchMics(brand).filter((m) => m.brand === brand).length === MICS.filter((m) => m.brand === brand).length, brand);
+  const names = {
+    'Microphone (HyperX QuadCast S)': 'hyperx-quadcast-s', 'Blue Yeti Nano': 'blue-yeti-nano', 'Microphone (Razer Seiren Mini)': 'shape-compact-usb',
+    'Headset Microphone (Arctis Nova 7)': 'arctis-nova-7', 'Shure MV7': 'shure-mv7-plus',
+  };
+  for (const [device, id] of Object.entries(names)) assert.equal(micFor(device)?.id, id, device);
+  for (const plain of ['Wave Link Mic In 1', 'Microphone (Realtek Audio)', 'Elgato Wave:XLR', 'Webcam', 'Headset Microphone (USB Audio Device)']) assert.equal(micFor(plain), undefined, plain);
+});
+
+test('a look saved before the new pictures still has one', () => {
+  const old = { 'lib-shure-mv7': 'shure-mv7-plus', 'lib-quadcast-s': 'hyperx-quadcast-s', 'lib-bm-800': 'shape-condenser', dynamic: 'shape-broadcast', headset: 'headset', 'lib-razer-seiren-x': 'razer-seiren-x' };
+  for (const [look, id] of Object.entries(old)) assert.equal(micOf(look).id, id, look);
+  assert.equal(micOf('lib-from-the-future').id, 'shape-broadcast');
 });

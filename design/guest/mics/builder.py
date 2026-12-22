@@ -7,15 +7,13 @@ from math import cos, sin, pi
 here = Path(__file__).parent
 sys.path.insert(0,str(here))
 import product as mic
-from rig import scene, camera, out, graphite, silver, wire, rubber, purple, rgb, foam, pearl, finish
+import lamps
+from rig import scene, camera, out, aim, graphite, silver, wire, rubber, purple, rgb, foam, pearl, finish
 
 config = json.loads((here/'../../../src/renderer/mix/micBuilder.json').read_text())
 part = mic.part
 scene.render.resolution_x = scene.render.resolution_y = 640
 scene.cycles.samples = 12
-scene.render.image_settings.file_format = 'WEBP'
-scene.render.image_settings.color_mode = 'RGBA'
-scene.render.image_settings.quality = 97
 scene.render.use_persistent_data = True
 if '--optix' in sys.argv:
     prefs = bpy.context.preferences.addons['cycles'].preferences
@@ -24,6 +22,19 @@ if '--optix' in sys.argv:
     for device in prefs.devices:
         device.use = device.type == 'OPTIX'
     scene.cycles.device = 'GPU'
+
+# the shared rig lights violet, the pictures here take the source's colour in the app
+for o in list(scene.objects):
+    if o.type == 'LIGHT':
+        bpy.data.objects.remove(o,do_unlink=True)
+lamps.hang(aim)
+for m,strength in ((purple,1.6),(rgb,.85)):
+    s = m.node_tree.nodes.get('Principled BSDF').inputs
+    for name,value in (('Base Color',(.05,.05,.055,1)),('Emission Color',(1,1,1,1))):
+        for link in list(s[name].links):
+            m.node_tree.links.remove(link)
+        s[name].default_value = value
+    lamps.glows.append((s['Emission Strength'],strength))
 
 # Render a neutral shell and its antialiased coverage in the same pass.
 shell = finish('Titanium',(.225,.216,.239),.58,.33,.13)
@@ -138,17 +149,28 @@ def build(body,head,mount):
     camera.data.ortho_scale = 3.62 if hanging or mount==2 else 3.40
     return paint
 
+only = [a for a in sys.argv[sys.argv.index('--')+2:] if a.isdigit()]
 for mount in range(len(config['mount'])):
     for body in range(len(config['body'])):
         for head in range(len(config['head'])):
             key = f'{body}{head}{mount}'
+            # the light comes last, so a stopped run picks up where it was. empty the folder for a fresh one
+            if only and key not in only or (out/(key+'-light.png')).exists():
+                continue
             bpy.ops.object.empty_add()
             mic.root=bpy.context.object
             for obj in build(body,head,mount):
                 obj.data.materials[0] = shell
             file.file_name = key+'-'
-            scene.render.filepath=str(out/(key+'.webp'))
-            bpy.ops.render.render(write_still=True)
+            for coloured in (False,True):
+                lamps.switch(scene,coloured)
+                file.mute = coloured
+                image = scene.render.image_settings
+                image.file_format = 'PNG' if coloured else 'WEBP'
+                image.color_mode = 'BW' if coloured else 'RGBA'
+                image.quality = 97
+                scene.render.filepath = str(out/(key+('-light.png' if coloured else '.webp')))
+                bpy.ops.render.render(write_still=True)
             for obj in list(mic.root.children):
                 bpy.data.objects.remove(obj,do_unlink=True)
             bpy.data.objects.remove(mic.root,do_unlink=True)

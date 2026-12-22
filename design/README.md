@@ -218,12 +218,21 @@ Open Setsu Mix and choose Gaming and streaming mics, Studio and handheld mics, o
 
 Use `node design/guest/mics/render.cjs --generic` for the six original shapes and `node --test design/guest/mics/library.test.cjs` to check the picker data. When adding a design, keep the source, license, checksum, library entry and Studio frame together. Never call a generic suggestion an exact match.
 
+### Pictures in the app
+
+The Mix page has its own set, all lit the same way: a neutral AVIF and a small grey `-light` WebP the app fills with the source's colour. The lamps are in `guest/mics/lamps.py`, the studio's Library frames above still show the older look.
+
+- brands: `python design/guest/mics/relight.py design/local/mics <out>` relights the product photos listed in `design/local/mics/set.json` (needs onnxruntime and opencv, the two models sit next to the list). The results go in `export-out/mic-master/brands`, the names in `src/renderer/mix/micModels.json`. Ids stay at 24 characters, the engine takes 32 with `mic-lib-` in front. The photos are the makers' own, names and pictures belong to them. One that has to go: delete its line in `micModels.json` and its two files
+- shapes: run `shapes.py` in Blender 5, then `relight.py --renders <pngs> export-out/mic-master/shapes`
+- builder: `node design/guest/mics/render.cjs --builder --optix`, lands in `export-out/mic-hd`
+- into the app: `python design/guest/mics/sizes.py use 440-60 640-60` (Pillow 11.3 or newer for AVIF), 8.6 MB in all. The second size is for the builder, it zooms in. `sizes.py table` and `page` compare other sizes
+
 ### Microphone builder
 
 On Setsu Mix open Build a microphone, switch to Use (P), and click a strip icon. Builder is also a tab in every Studio mic picker. Combine five bodies, six grilles and seven mounts. Choose one of 16 body colors or use Custom. Zoom and drag the large preview to inspect the foam and hardware. The strip-size sample and the large image use the same render. Use icon applies to the selected channel in this guest. Cancel or Escape discards the draft, Reset returns to the choice at opening. Reloading the guest drops Studio-only customizations.
 
 The sourced MV7 defaults to Hanging. Search MV7 in Library to select its upright alternative. Both show the same community mesh. Builder uses original shapes with a curved, two-sided yoke sized to the body, a pivot on each side and a centered socket. Upright shows the lower socket without a complete desk stand.
 
-Run `node design/guest/mics/render.cjs --builder` with Blender 5 to render 210 transparent 640px WebPs at 12 Cycles samples and matching grayscale body masks. Add `--optix` for compatible GPUs. Use `--publish-only` to validate and copy an existing batch from `export-out/mic-hd` into `src/renderer/public/mics/shells`, the Mix page ships the same files.
+Run `node design/guest/mics/render.cjs --builder` with Blender 5 to render 210 transparent 640px WebPs at 12 Cycles samples and matching grayscale body masks and light layers. Add `--optix` for compatible GPUs. Use `--check` to only validate the batch in `export-out/mic-hd`. `sizes.py use` puts it into `src/renderer/public/mics/shells`, the Mix page ships the same files.
 
 The first three digits select body, head and mount in `src/renderer/mix/micBuilder.json` order. Append one hexadecimal palette digit or #RRGGBB. The Studio guest uses an SVG filter and the mask to recolor the neutral body while retaining the rendered lighting. All colors share one physical finish. Foam and Windscreen use the shared layered open-cell shader in rig.py. Keep Blender choices aligned and run `node --test design/guest/mics/library.test.cjs`. Re-render --generic and the default set after editing the shared hanger in product.py. Use --sourced for the MV7 orientations.

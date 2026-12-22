@@ -76,6 +76,9 @@
 .sm-seg { display: flex; flex: none; gap: 2px; padding: 4px; border-radius: 99px; border: 0.5px solid var(--b); background: rgba(255, 255, 255, 0.03); }
 .sm-seg button { height: 30px; min-width: 30px; border-radius: 99px; color: var(--t2); }
 .sm-seg button svg { width: 15px; height: 15px; }
+.sm-help-btn { flex: none; width: 34px; height: 34px; border-radius: 99px; color: var(--t3); display: grid; place-items: center; }
+.sm-help-btn:hover { color: var(--t1); background: rgba(255, 255, 255, 0.06); }
+.sm-help-btn svg { width: 17px; height: 17px; }
 .sm-tabs button { padding: 0 15px; font-weight: 550; }
 .sm-seg button[aria-pressed="true"], .sm-seg button[aria-selected="true"] { background: rgba(255, 255, 255, 0.09); color: var(--t1); }
 
@@ -262,13 +265,18 @@
 .sm-lookpanel { top: 52px; left: 14px; width: 380px; z-index: 25; }
 .sm-hero { position: relative; flex: 1; min-height: 180px; display: grid; place-items: center; }
 .sm-hero-glow { position: absolute; width: 240px; height: 240px; border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, var(--tint) 34%, transparent), transparent 68%); }
-.sm-hero .sm-micpic { position: relative; width: min(220px, 80%); height: auto; max-height: 240px; object-fit: contain; filter: drop-shadow(0 18px 30px rgba(0, 0, 0, 0.5)); }
+.sm-hero .sm-micpic { width: min(220px, 80%); height: auto; aspect-ratio: 1; filter: drop-shadow(0 18px 30px rgba(0, 0, 0, 0.5)); }
 .sm-hero-icon { position: relative; width: 96px; height: 96px; border-radius: 26px; display: grid; place-items: center; color: var(--tint); background: color-mix(in srgb, var(--tint) 15%, transparent); border: 0.5px solid color-mix(in srgb, var(--tint) 32%, transparent); }
 .sm-identity[data-kind="source"] .sm-hero { flex: 0 0 auto; padding: 8px 0 20px; }
 :where(.sm) .sm-tilebtn { padding: 0; border-radius: 10px; flex: none; }
 .sm-hisapps { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 44px; margin: 6px 0 4px; padding: 9px 12px; border-radius: 11px; border: 1px dashed var(--b); }
 .sm-hisapps[data-over="true"] { border-color: var(--tint); background: color-mix(in srgb, var(--tint) 10%, transparent); }
 .sm-hisapps small { color: var(--t3); font-size: 11.5px; line-height: 1.4; }
+.sm-fills { margin: 12px 0 4px; font-size: 12.5px; color: var(--t2); }
+.sm-fills > div { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.sm-fills .sm-chip { color: var(--t2); background: transparent; }
+.sm-fills .sm-chip[aria-pressed="true"] { color: var(--t1); border-color: var(--tint); background: color-mix(in srgb, var(--tint) 18%, transparent); }
+.sm-fills .sm-chip svg { width: 13px; height: 13px; }
 .sm .sm-stays { margin-top: 14px; }
 .sm-sources { flex: 1; min-width: 0; }
 .sm-bypassed { margin: -6px 0 14px; padding: 8px 12px; border-radius: 10px; background: rgba(255, 255, 255, 0.04); justify-content: space-between; }
@@ -444,14 +452,17 @@
 .sm-search:focus { border-color: var(--tint); }
 .sm-addfx { top: 36px; right: 0; width: 330px; padding: 10px; }
 .sm-addfx-list { max-height: 380px; overflow-y: auto; }
-.sm-addfx h3, .sm-library h3 { margin: 12px 8px 6px; font-size: 11.5px; font-weight: 500; color: var(--t3); }
+.sm-addfx h3 { margin: 12px 8px 6px; font-size: 11.5px; font-weight: 500; color: var(--t3); }
 :where(.sm) .sm-addfx-list button { width: 100%; justify-content: space-between; gap: 12px; padding: 8px; border-radius: 8px; text-align: left; }
 .sm-addfx-list button:hover { background: rgba(255, 255, 255, 0.06); }
 .sm-addfx-list strong { font-size: 13px; font-weight: 550; white-space: nowrap; }
 .sm-addfx-list small { font-size: 11.5px; color: var(--t3); text-align: right; }
 .sm-addfx .sm-hint { margin: 4px 8px 8px; }
 
-/* mic pictures */
+/* mic pictures. the light adds to the picture, so it stays inside its own group */
+.sm-micpic { position: relative; display: block; flex: none; isolation: isolate; }
+.sm-micpic img, .sm-micpic svg { display: block; width: 100%; height: 100%; object-fit: contain; }
+.sm-micpic i { position: absolute; inset: 0; background: var(--tint); mix-blend-mode: plus-lighter; -webkit-mask: center / contain no-repeat; mask: center / contain no-repeat; pointer-events: none; }
 :where(.sm) .sm-hero { width: 100%; border-radius: 12px; }
 :where(.sm) .sm-picture { justify-content: flex-start; gap: 12px; padding: 8px 12px 8px 8px; border-radius: 11px; background: rgba(255, 255, 255, 0.03); border: 0.5px solid var(--b); text-align: left; }
 .sm-picture:hover { background: rgba(255, 255, 255, 0.07); }
@@ -479,13 +490,54 @@
 .sm-picker-in { display: flex; flex-direction: column; gap: 14px; padding: 18px 20px; max-height: 88vh; }
 .sm-picker header { display: flex; align-items: center; gap: 14px; }
 .sm-picker header strong { font-size: 15px; flex: 1; }
-.sm-library { overflow-y: auto; min-height: 0; margin: 0 -8px; padding: 0 8px; }
-.sm-models { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 8px; }
-:where(.sm) .sm-models button { flex-direction: column; gap: 3px; padding: 12px 8px 10px; border-radius: 11px; background: rgba(255, 255, 255, 0.03); border: 0.5px solid var(--b); font-size: 12.5px; }
+.sm-micpicker { width: min(94%, 1040px); }
+.sm-micpicker .sm-picker-in { height: min(88vh, 800px); }
+.sm-ways { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; flex: none; }
+:where(.sm) .sm-ways button { justify-content: flex-start; gap: 14px; min-width: 0; padding: 10px 14px; border-radius: 13px; border: 0.5px solid var(--b); background: rgba(255, 255, 255, 0.03); text-align: left; }
+.sm-ways button:hover { background: rgba(255, 255, 255, 0.06); }
+.sm-ways button[aria-selected="true"] { border-color: color-mix(in srgb, var(--tint) 65%, transparent); background: color-mix(in srgb, var(--tint) 13%, transparent); }
+.sm-ways strong { display: block; font-size: 14px; font-weight: 600; }
+.sm-ways small { display: block; margin-top: 3px; font-size: 11.5px; line-height: 1.35; color: var(--t2); text-wrap: balance; }
+.sm-ways-art { display: flex; flex: none; }
+.sm-ways-art .sm-micpic { width: 52px; height: 52px; }
+.sm-ways-art .sm-micpic + .sm-micpic { margin-left: -16px; }
+.sm-find { display: flex; gap: 10px; flex: none; }
+.sm-find label { flex: 1; display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 14px; border-radius: 11px; background: rgba(255, 255, 255, 0.05); border: 0.5px solid var(--b); }
+.sm-find label:focus-within { border-color: var(--tint); }
+.sm-find svg { width: 16px; height: 16px; color: var(--t3); }
+.sm-find input { flex: 1; min-width: 0; height: 100%; border: 0; background: none; font-size: 14px; }
+.sm .sm-find input:focus-visible { outline: none; }
+.sm-find .sm-seg button { padding: 0 13px; }
+.sm-shelf { display: grid; grid-template-columns: 148px minmax(0, 1fr); gap: 16px; flex: 1; min-height: 0; }
+.sm-brands { display: flex; flex-direction: column; gap: 1px; overflow-y: auto; scrollbar-width: none; }
+:where(.sm) .sm-brands button { flex: 0 1 28px; min-height: 23px; justify-content: space-between; padding: 0 10px; border-radius: 8px; font-size: 12.5px; color: var(--t2); }
+.sm-brands button:hover:enabled { background: rgba(255, 255, 255, 0.06); color: var(--t1); }
+.sm-brands button[aria-current] { background: color-mix(in srgb, var(--tint) 16%, transparent); color: var(--t1); }
+.sm-brands button:disabled { opacity: 0.35; cursor: default; }
+.sm-brands small { font-size: 11px; color: var(--t3); font-variant-numeric: tabular-nums; }
+.sm-library { position: relative; overflow-y: auto; min-height: 0; padding-right: 8px; }
+.sm-library section { padding-bottom: 14px; }
+/* hundreds of masked pictures, only the ones on screen get drawn */
+.sm-library section[data-brand] { content-visibility: auto; contain-intrinsic-height: auto calc(44px + round(up, var(--n) / 6, 1) * 146px); }
+.sm-library h3 { position: sticky; top: 0; z-index: 1; margin: 0; padding: 6px 2px 8px; background: #0e0f12; font-size: 13px; font-weight: 600; }
+.sm-shapes, .sm-micpicker .sm-builder { flex: 1; }
+.sm-models { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; }
+.sm-shapes .sm-models { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
+:where(.sm) .sm-models button { flex-direction: column; justify-content: flex-start; gap: 6px; padding: 10px 6px; border-radius: 11px; background: rgba(255, 255, 255, 0.03); border: 0.5px solid var(--b); font-size: 12px; line-height: 1.25; }
 .sm-models button:hover { background: rgba(255, 255, 255, 0.07); }
 .sm-models button[aria-checked="true"] { border-color: color-mix(in srgb, var(--tint) 60%, transparent); background: color-mix(in srgb, var(--tint) 12%, transparent); }
-.sm-models img { width: 92px; height: 92px; object-fit: contain; margin-bottom: 5px; }
-.sm-models small { min-height: 14px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--t3); }
+.sm-models .sm-micpic { width: 88px; height: 88px; }
+.sm-shapes .sm-micpic { width: 132px; height: 132px; }
+.sm-models button > span:last-child { min-height: 30px; display: grid; place-items: center; text-align: center; text-wrap: balance; }
+.sm-missing { display: flex; align-items: center; gap: 8px; padding: 14px 2px 6px; color: var(--t2); }
+.sm-missing span { margin-right: 6px; }
+:where(.sm) .sm-missing button { height: 32px; padding: 0 14px; border-radius: 9px; background: rgba(255, 255, 255, 0.07); font-size: 12.5px; }
+.sm-missing button:hover { background: rgba(255, 255, 255, 0.12); }
+@media (max-width: 820px) {
+  :where(.sm) .sm-ways button { flex-direction: column; align-items: flex-start; gap: 6px; }
+  .sm-shelf { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+  .sm-brands { flex-direction: row; overflow-x: auto; }
+}
 .sm-builder { display: grid; grid-template-columns: minmax(220px, 0.8fr) minmax(0, 1.2fr); gap: 22px; overflow-y: auto; min-height: 0; }
 .sm-sample { display: flex; flex-direction: column; justify-content: center; padding: 12px; border-radius: 14px; border: 0.5px solid var(--b); background: radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--tint) 20%, transparent), transparent 70%); }
 :where(.sm) .sm-zoom { position: relative; overflow: hidden; width: 100%; aspect-ratio: 1; border-radius: 10px; cursor: zoom-in; }

@@ -1,17 +1,25 @@
-import { useEffect, useRef, useState } from "react";
-import { Check, RotateCcw, X, ZoomIn, ZoomOut } from "lucide-react";
-import { MicArt, builder, codeOf, finishOf, lookOf, micImage, micLookOf, startCode } from "./mics";
-import { searchMics, type MicModel } from "./micLibrary";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { Check, RotateCcw, Search, X, ZoomIn, ZoomOut } from "lucide-react";
+import { MicArt, builder, codeOf, finishOf, lookOf, micLookOf, startCode } from "./mics";
+import { BRANDS, MODELS, SHAPES, fullName, micFor, micOf, searchMics, type MicModel } from "./micLibrary";
 import { tint } from "./parts";
 
-const GROUPS: [MicModel["group"], string][] = [["model", "Microphones"], ["shape", "Shapes"], ["simple", "Not a mic on a stand"]];
 const AXES = [["body", "Body"], ["head", "Grille"], ["mount", "Mount"]] as const;
 
-// the picture of one mic: a library of real ones and general shapes, or your own from parts
-export default function MicPicker({ look, name, color, pick, close }: { look: string | undefined; name: string; color: string; pick(look: string): void; close(): void }) {
+type Way = "real" | "build" | "shape";
+// the pictures on the three cards, so each one shows what is behind it
+const WAYS: [Way, string, string, string[]][] = [
+  ["real", "Find your mic", `${MODELS.length} mics and headsets, ${BRANDS.length} brands`, ["lib-hyperx-quadcast-2-s", "lib-shure-sm7b", "lib-razer-blackshark-v3"]],
+  ["build", "Build your own", "Pick the body, grille, mount and colour", ["b-0321", "b-2232", "b-4549"]],
+  ["shape", "Simple shapes", `${SHAPES.length} plain ones that fit any mic`, ["lib-shape-condenser", "lib-shape-handheld", "headset"]],
+];
+
+// the picture of one mic: the real one, your own from parts, or a plain shape
+export default function MicPicker({ look, name, device, color, pick, close }: { look: string | undefined; name: string; device: string; color: string; pick(look: string): void; close(): void }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [tab, setTab] = useState<"library" | "build">(codeOf(look) ? "build" : "library");
-  useEffect(() => dialog.current?.showModal(), []);
+  const [way, setWay] = useState<Way>(codeOf(look) ? "build" : "real");
+  // before the effects inside, they focus and scroll and need it on screen
+  useLayoutEffect(() => dialog.current?.showModal(), []);
   const use = (next: string) => {
     pick(next);
     close();
@@ -19,7 +27,7 @@ export default function MicPicker({ look, name, color, pick, close }: { look: st
   return (
     <dialog
       ref={dialog}
-      className="sm-picker"
+      className="sm-picker sm-micpicker"
       style={tint(color)}
       aria-label={"Picture for " + name}
       onClose={close}
@@ -29,58 +37,135 @@ export default function MicPicker({ look, name, color, pick, close }: { look: st
       <div className="sm-picker-in">
         <header>
           <strong>Picture for {name}</strong>
-          <div className="sm-seg sm-tabs" role="tablist">
-            <button role="tab" aria-selected={tab === "library"} onClick={() => setTab("library")}>Library</button>
-            <button role="tab" aria-selected={tab === "build"} onClick={() => setTab("build")}>Build your own</button>
-          </div>
           <button className="sm-icon-btn" aria-label="Close" onClick={close}>
             <X />
           </button>
         </header>
-        {tab === "library" ? <Library look={look} use={use} /> : <Builder initial={startCode(look)} use={(code) => use(lookOf(code))} cancel={close} />}
+        <div className="sm-ways" role="tablist" aria-label="Kind of picture">
+          {WAYS.map(([id, title, about, art]) => (
+            <button key={id} role="tab" aria-selected={way === id} onClick={() => setWay(id)}>
+              <span className="sm-ways-art">
+                {art.map((a) => (
+                  <MicArt key={a} look={a} />
+                ))}
+              </span>
+              <span>
+                <strong>{title}</strong>
+                <small>{about}</small>
+              </span>
+            </button>
+          ))}
+        </div>
+        {way === "real" ? <Real look={look} device={device} use={use} go={setWay} /> : null}
+        {way === "build" ? <Builder initial={startCode(look)} use={(code) => use(lookOf(code))} cancel={close} /> : null}
+        {way === "shape" ? (
+          <div className="sm-library sm-shapes">
+            <Tiles list={SHAPES} look={look} use={use} label="Simple shapes" />
+          </div>
+        ) : null}
       </div>
     </dialog>
   );
 }
 
-function Library({ look, use }: { look: string | undefined; use(look: string): void }) {
+function Tiles({ list, look, use, label, full }: { list: MicModel[]; look: string | undefined; use(look: string): void; label: string; full?: boolean }) {
+  const on = codeOf(look) ? null : micOf(look).id;
+  return (
+    <div className="sm-models" role="radiogroup" aria-label={label}>
+      {list.map((m) => (
+        <button key={m.id} role="radio" aria-checked={on === m.id} onClick={() => use(micLookOf(m))}>
+          <MicArt look={micLookOf(m)} lazy />
+          <span>{full ? fullName(m) : m.name}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const KINDS = [["all", "All"], ["mic", "Mics"], ["headset", "Headsets"]] as const;
+
+function Real({ look, device, use, go }: { look: string | undefined; device: string; use(look: string): void; go(way: Way): void }) {
   const [query, setQuery] = useState("");
-  const [credits, setCredits] = useState(false);
-  const hits = searchMics(query);
+  const [kind, setKind] = useState<(typeof KINDS)[number][0]>("all");
+  const [at, setAt] = useState("");
+  const list = useRef<HTMLDivElement>(null);
+  const hits = useMemo(() => searchMics(query).filter((m) => kind === "all" || (m.kind === "headset") === (kind === "headset")), [query, kind]);
+  const groups = useMemo(() => new Map(BRANDS.map((b) => [b, hits.filter((m) => m.brand === b)])), [hits]);
+  const shapes = query.trim() ? hits.filter((m) => !m.brand) : [];
+  const yours = query.trim() ? undefined : micFor(device);
+  const section = (brand: string) => list.current?.querySelector<HTMLElement>(`[data-brand="${brand}"]`);
+  const spy = () => {
+    const box = list.current!;
+    const end = box.scrollTop + box.clientHeight >= box.scrollHeight - 2;
+    const seen = [...box.querySelectorAll<HTMLElement>("[data-brand]")].filter((s) => end || s.offsetTop - box.offsetTop <= box.scrollTop + 40);
+    setAt(seen[seen.length - 1]?.dataset.brand ?? "");
+  };
+  const search = useRef<HTMLInputElement>(null);
+  // opens at the picture in use, or at the top when windows says it is another mic
+  useEffect(() => {
+    search.current?.focus();
+    if (yours && yours.id !== micOf(look).id) return;
+    list.current?.querySelector('[data-brand] [aria-checked="true"]')?.scrollIntoView({ block: "center" });
+  }, []);
+  useEffect(() => {
+    if (query) list.current!.scrollTop = 0;
+    spy();
+  }, [query, kind]);
   return (
     <>
-      <input className="sm-search" type="search" autoFocus placeholder="Search your mic" value={query} onChange={(e) => setQuery(e.target.value)} />
-      <div className="sm-library">
-        {GROUPS.map(([group, label]) => {
-          const list = hits.filter((m) => m.group === group);
-          if (!list.length) return null;
-          return (
-            <section key={group}>
-              <h3>{label}</h3>
-              <div className="sm-models" role="radiogroup" aria-label={label}>
-                {list.map((m) => (
-                  <button key={m.id} role="radio" aria-checked={look === micLookOf(m)} onClick={() => use(micLookOf(m))}>
-                    <img src={micImage(m)} alt="" loading="lazy" decoding="async" />
-                    <span>{m.name}</span>
-                    <small>{m.match !== m.name ? (m.group === "shape" ? "like " + m.match : m.note ?? m.match) : (m.note ?? "")}</small>
-                  </button>
-                ))}
-              </div>
-            </section>
-          );
-        })}
-        {hits.length ? null : <p className="sm-hint">No picture of that one. Build your own gets close to most mics.</p>}
+      <div className="sm-find">
+        <label>
+          <Search />
+          <input ref={search} type="search" placeholder="Search a brand or model, like QuadCast or SM7B" aria-label="Search a brand or model" value={query} onChange={(e) => setQuery(e.target.value)} />
+        </label>
+        <div className="sm-seg" role="group" aria-label="Show">
+          {KINDS.map(([id, label]) => (
+            <button key={id} aria-pressed={kind === id} onClick={() => setKind(id)}>
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
-      <footer>
-        <button className="sm-link" aria-expanded={credits} onClick={() => setCredits(!credits)}>3D model credits</button>
-        {credits ? (
-          <p className="sm-hint">
-            Rendered and adapted from models on Sketchfab under CC BY 4.0: SM7B by Marshal, QuadCast S by Sterflycreator, Yeti by anatta, Seiren X by Neeeq,
-            Snowball by denijulie, AT2020 by Javild, MV7 by vpainer, NT1-A by Blue Lantern, SM58 by GRIP420, SM57 by Daniel.Sharma, C01 Pro by Mieshu,
-            BM-800 by mais1blender. None of them or the makers of these mics endorse Setsu. Links are in mics/CREDITS.md.
-          </p>
-        ) : null}
-      </footer>
+      <div className="sm-shelf">
+        <nav className="sm-brands" aria-label="Brands">
+          {BRANDS.map((b) => {
+            const n = groups.get(b)!.length;
+            return (
+              <button key={b} disabled={!n} aria-current={at === b || undefined} onClick={() => section(b)?.scrollIntoView({ block: "start" })}>
+                {b} <small>{n || ""}</small>
+              </button>
+            );
+          })}
+        </nav>
+        <div className="sm-library" ref={list} onScroll={spy}>
+          {yours ? (
+            <section>
+              <h3>Looks like yours</h3>
+              <Tiles list={[yours]} look={look} use={use} label="Looks like yours" full />
+            </section>
+          ) : null}
+          {BRANDS.map((b) => {
+            const mics = groups.get(b)!;
+            return mics.length ? (
+              <section key={b} data-brand={b} style={{ "--n": mics.length } as CSSProperties}>
+                <h3>{b}</h3>
+                <Tiles list={mics} look={look} use={use} label={b} />
+              </section>
+            ) : null;
+          })}
+          {shapes.length ? (
+            <section>
+              <h3>{hits.length > shapes.length ? "Simple shapes" : "No picture of that one, this comes close"}</h3>
+              <Tiles list={shapes} look={look} use={use} label="Simple shapes" />
+            </section>
+          ) : null}
+          <div className="sm-missing">
+            <span>{hits.length ? "Yours is not here?" : `Nothing called "${query.trim()}".`}</span>
+            <button onClick={() => go("build")}>Build your own</button>
+            <button onClick={() => go("shape")}>Use a simple shape</button>
+          </div>
+        </div>
+      </div>
     </>
   );
 }
