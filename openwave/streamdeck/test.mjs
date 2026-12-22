@@ -89,13 +89,26 @@ function logic() {
   assert.match(L.render(t, {press: 'adjust', step: 5, style: 'horizontal'}, '', 0.5), /viewBox="144 0 144 144"/)
 
   // meters: 60 db scale after the send level, nothing when muted, none for custom mixes
-  const meters = {mixes: [{id: 'music', peak: [1, 0.5]}], sources: [], master: [[0.1, 0.1], [0, 0]]}
+  // master peaks in the engine's bus order: stream, then headphones
+  const meters = {mixes: [{id: 'music', peak: [1, 0.5]}], sources: [], master: [[0, 0], [0.1, 0.1]]}
   const pct = pair => pair.map(v => Math.round(v * 100))
   assert.deepEqual(pct(L.meterOf(meters, {...t, level: 100})), [100, 90])
   assert.deepEqual(pct(L.meterOf(meters, {...t, level: 10})), [67, 57])
   assert.deepEqual(L.meterOf(meters, {...t, muted: true}), [0, 0])
   assert.deepEqual(pct(L.meterOf(meters, {kind: 'mix', id: LOCAL, level: 100})), [67, 67])
   assert.equal(L.meterOf(meters, {kind: 'mix', id: TV, level: 100}), null)
+  assert.deepEqual(L.meterOf(meters, {kind: 'mix', id: STREAM, level: 100}), [0, 0])
+
+  // slider keys say which key they are, the step is a size
+  assert.equal(L.half({style: 'vertical', part: 'down', step: 5}), 'bottom')
+  assert.equal(L.half({style: 'vertical', part: 'single', press: 'adjust', step: 5}), 'full')
+  assert.deepEqual(L.press(model, 'mix', {mix: STREAM, style: 'vertical', part: 'down', step: 5}).request, {id: STREAM, level: 95})
+  assert.deepEqual(L.press(model, 'mix', {mix: STREAM, style: 'vertical', part: 'down', step: -5}).request, {id: STREAM, level: 95})
+  // two peak bars on either side of the rail, no step chip, header on top by default
+  const up = L.render(t, {style: 'vertical', part: 'up', step: 5}, 'All mixes', [0.5, 0.5])
+  assert.equal((up.match(/url\(#p\)/g) || []).length, 2)
+  assert.doesNotMatch(up, />5</)
+  assert.match(L.withHead('bottom', () => L.render(t, {style: 'vertical', part: 'down'}, '', null)), /A&amp;B/)
 
   assert.deepEqual(L.defaults('channel', model, {}), {channel: 'music', mix: 'all', press: 'toggle', step: 5, value: 100, style: 'static'})
   assert.equal(L.pickable(model, {}).mixes[0].name, 'Headphones')
@@ -335,7 +348,7 @@ async function plugin() {
     await eventually(() => assert.equal(engine.state.model.wave.gainLevel, 60), 'gain stepped')
 
     appear('k8', 'effect', {channel: 'music', effect: '9'})
-    await settled('k8', svg => svg.includes('Noise removal') && svg.includes('>Off<'), 'effect off')
+    await settled('k8', svg => svg.includes('>Noise') && svg.includes('>Off<'), 'effect off')
     deck.send({event: 'keyDown', context: 'k8', payload: {}})
     await settled('k8', svg => svg.includes('>On<'), 'effect on')
     await eventually(() => assert.equal(engine.state.model.effects.music[1].enabled, true), 'engine effect on')
@@ -355,8 +368,8 @@ async function plugin() {
     engine.state.meters.mixes[0].peak = [1, 1]
     // the meter bar is drawn from its top edge, at 22 percent send level -60 db scale gives 0.78
     // the left peak bar is drawn from its top edge, 22 percent send level on the 60 db scale gives 0.78
-    const meterTop = svg => Number(svg.match(/<rect x="72" y="([\d.]+)"[^>]*url\(#p\)/)?.[1] ?? 999)
-    await settled('k6', svg => meterTop(svg) < 110, 'meter up')
+    const meterTop = svg => Number(svg.match(/<rect x="42" y="([\d.]+)"[^>]*url\(#p\)/)?.[1] ?? 999)
+    await settled('k6', svg => meterTop(svg) < 160, 'meter up')
     engine.state.meters.mixes[0].peak = [0, 0]
     await settled('k6', svg => meterTop(svg) === 999, 'meter fell')
     const reads = engine.state.meterReads

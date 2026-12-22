@@ -50,9 +50,9 @@ function draw(context) {
       meter = now && now.map((v, i) => Math.round(Math.max(v, before[i] - RELEASE) * 50) / 50)
       key.meter = meter
     }
-    svg = L.render(t, s, L.caption(model, k, s), meter)
-  } else if (k === 'add-app') svg = L.renderAddApp(L.findChannel(model, s.channel))
-  else svg = L.renderKey(model, k, s)
+    svg = L.withHead(s.head, () => L.render(t, s, L.caption(model, k, s), meter))
+  } else if (k === 'add-app') svg = L.withHead(s.head, () => L.renderAddApp(L.findChannel(model, s.channel)))
+  else svg = L.withHead(s.head, () => L.renderKey(model, k, s))
   if (svg && svg !== key.image) {
     key.image = svg
     send('setImage', context, {image: L.image(svg), target: 0})

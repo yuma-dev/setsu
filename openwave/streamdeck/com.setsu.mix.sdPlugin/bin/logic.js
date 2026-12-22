@@ -67,7 +67,28 @@ export function target(model, kind, settings) {
   return {kind, id: mix.id, name: mixName(mix.name), available: true, muted: mix.isMuted, level: mix.level}
 }
 
+export function usesSlider(settings) {
+  return settings.style === 'vertical' || settings.style === 'horizontal'
+}
+
+// a slider key says which key of the slider it is. up and down keys always step, by the step
+// size in their direction; older keys still say it with press adjust and a signed step
+export function part(settings) {
+  if (!usesSlider(settings)) return 'single'
+  if (settings.part) return settings.part
+  if (settings.press !== 'adjust') return 'single'
+  return step(settings) > 0 ? 'up' : 'down'
+}
+
+export function effective(settings) {
+  const p = part(settings)
+  if (p === 'single') return settings
+  const size = Math.abs(step(settings))
+  return {...settings, press: 'adjust', step: p === 'up' ? size : -size}
+}
+
 export function press(model, kind, settings) {
+  settings = effective(settings)
   const t = target(model, kind, settings)
   if (!t) return null
   const mode = settings.press || 'toggle'
@@ -139,7 +160,8 @@ export function meterOf(meters, t) {
   if (t.kind === 'channel') {
     peak = meters.mixes?.find(m => m.id === t.id)?.peak ?? meters.sources?.find(s => s.id === t.id)?.peak
   } else {
-    const index = [LOCAL, STREAM].indexOf(t.id)
+    // master peaks come in the engine's bus order, stream first (openwave/src/driver_mix.rs)
+    const index = [STREAM, LOCAL].indexOf(t.id)
     // custom mixes have no meter in the engine yet
     if (index < 0) return null
     peak = meters.master?.[index]
@@ -196,10 +218,12 @@ export function pressLabel(settings) {
 // which part of a two key slider this key draws: the up key the top or right half, the down key
 // the other one, so a stacked pair reads as one control
 export function half(settings) {
-  if (settings.press !== 'adjust') return 'full'
-  const up = step(settings) > 0
-  return settings.style === 'horizontal' ? (up ? 'right' : 'left') : (up ? 'top' : 'bottom')
+  const p = part(settings)
+  if (p === 'single') return 'full'
+  return settings.style === 'horizontal' ? (p === 'up' ? 'right' : 'left') : (p === 'up' ? 'top' : 'bottom')
 }
+
+export const withHead = K.withHead
 
 export function render(t, settings, caption, meter) {
   if (!t) return K.offlineKey(caption)
@@ -209,7 +233,7 @@ export function render(t, settings, caption, meter) {
     const chip = settings.press === 'adjust' ? `${step(settings) > 0 ? '+' : '-'}${label}` : label
     return K.badge(t, {press: settings.press || 'toggle', step: chip, caption})
   }
-  return K.slider(t, half(settings), {meter, caption, step: label, style})
+  return K.slider(t, half(settings), {meter, caption, head: settings.head})
 }
 
 export const renderAddApp = t => (t ? K.addAppKey(t) : K.offlineKey('Add app'))
@@ -272,6 +296,7 @@ export function waveTarget(model, settings) {
 }
 
 function pressWave(model, settings) {
+  settings = effective({press: 'adjust', ...settings})
   const t = waveTarget(model, settings)
   if (!t) return null
   if (t.control === 'mute') return {call: {cmd: 'wave', muted: !t.muted}}
@@ -411,7 +436,7 @@ export function renderKey(model, kind, settings, meter) {
       const press = settings.press || 'adjust'
       return K.badge(t, {press: press === 'toggle' && !t.canMute && t.control !== 'gain' ? 'set' : press, step: press === 'adjust' ? `${step(settings) > 0 ? '+' : '-'}${label}` : label, caption})
     }
-    return K.slider(t, half({...settings, press: settings.press || 'adjust'}), {meter, caption, step: pressLabel({...settings, press: settings.press || 'adjust'}), style})
+    return K.slider(t, half({press: 'adjust', ...settings}), {meter, caption, head: settings.head})
   }
   if (kind === 'effect') {
     const t = effectTarget(model, settings)
