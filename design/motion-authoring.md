@@ -44,12 +44,20 @@ The comment that opens a paragraph names it in the timeline. `// intro: logo pop
 ```
 
 - every sound is its own `<audio>` with an id, a `data-name` and the clip attributes, one per line, together near the composition root. the editor moves, trims, slips, stretches (`data-playback-rate`), replaces and deletes these lines
-- sound files go in `assets/sfx` and `assets/music` next to the page. the editor copies library sounds there when you pick one
-- a sound downloaded from the internet gets an entry in `assets/credits.json` next to the page, keyed by its src: `{ "title", "author", "license", "url", "source" }`. only CC0 or CC BY, promos are commercial use
+- sound files go in `assets/sfx` and `assets/music` of the piece: the nearest folder up from the page that has `assets/`, so a nested composition in `compositions/` uses `../assets/sfx/...`. the editor copies library sounds there when you pick one
+- a sound downloaded from the internet gets an entry in that same `assets/credits.json`, keyed by its path from the folder holding `assets/` (`assets/sfx/x.mp3`): `{ "title", "author", "license", "url", "source" }`. only CC0 or CC BY, promos are commercial use
 - put a sound so its hit lands on the frame it belongs to, not its file start. a whoosh into a cut starts before the cut
-- volume as `data-volume`, fades as a `tl.to("#music", { volume: 0 }, ...)` tween so they show on the timeline
+- volume as `data-volume`, fades as a volume lane on the element: `data-automation` with `{"version":1,"lanes":[{"target":"volume","points":[{"t":0,"v":1},...]}]}` (quotes as `&quot;`), t in seconds from the clip's data-start, v times data-volume, held before the first point and after the last, straight lines between (a point's `curve` bends the segment after it). the studio and the render both play it, the editor draws it on the clip and the clip panel can remove it. replacing a sound drops its fade
+- no `tl.fromTo("#music", { volume })` tweens for fades: the hyperframes render ignores them in nested compositions (0.10.37), and they show as a separate animation row instead of on the clip. when an element has both, the lane wins, in the studio too
 - scenes that come and go use `data-start` and `data-duration` on their container rather than opacity tweens at both ends
+- variants of the sound for one picture: each sound design is its own composition holding only `<audio>` lines with their lanes, mounted by a slot on a page per variant, so the picture stays one file and every variant is a frame of its own
 
 ## Before handing it over
 
 Open it in the studio (promos or mockups page, then edit motion). Every bar should have a readable name, every section a title, and dragging a bar should move what you expect.
+
+The studio plays pages with its own runtime (`guest/motion.js`), not the hyperframes one, so a clean lint, snapshot or render doesn't prove the studio shows it. Check the moments that matter with the mcp's `capture_frame` and `at`, nested compositions above all.
+
+A long piece whose point is near the end (an outro after a clip) gets `data-preview-start="<s>"` on its root, the canvas then plays and loops from there. `data-poster="<s>"` picks the second its still shows.
+
+The piece's own `DESIGN.md` next to it gets the feedback and decisions of the round, see `piece-docs.md`.

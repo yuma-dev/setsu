@@ -3,6 +3,7 @@
 // http on 127.0.0.1 only, requests carrying an Origin are refused so no web page can reach it.
 //   claude mcp add --transport http setsu-studio http://127.0.0.1:47830/mcp
 
+const fs = require('fs');
 const http = require('http');
 const { nativeImage } = require('electron');
 const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
@@ -10,6 +11,9 @@ const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/ser
 const { z } = require('zod');
 
 const PORT = Number(process.env.STUDIO_MCP_PORT || 47830);
+// agents arriving through the mcp never see the agent tab's preamble, so the reading list rides along here
+const DOCS = require('path').join(__dirname, '..').replace(/\\/g, '/');
+const BEFORE_A_PIECE = `Before changing a mockup or promo, read its doc (list_frames gives the path), ${DOCS}/piece-docs.md and ${DOCS}/motion-authoring.md, and for a promo load the hyperframes skill first, they are hyperframes compositions. Log the user's feedback in the piece's doc in the same turn you act on it. Keep the canvas organized: every piece is a source in ${DOCS}/local/sources.json with a label and a note (what it is for, what is open), its files sit in named groups with a note on what differs, and every alternative has a name and a one line caption in items. Variants of one piece share a family, groups nobody picked are dropped (see "Boxes and groups" in ${DOCS}/README.md). A new file goes into a group with its name and caption in the same turn, the page lays itself out again.`;
 // a live frame's view needs a moment after navigation before a capture means anything
 const SETTLE_MS = 1500;
 const MCP_IMAGE_WIDTH = 1400;
@@ -18,7 +22,7 @@ const text = (value) => ({ content: [{ type: 'text', text: typeof value === 'str
 
 function frameSummary(h, f) {
   const g = h.guestForFrame(f.id);
-  return { id: f.id, page: f.page, title: f.title, view: f.view, scenario: f.scenario, size: `${f.w}x${f.h}`, live: Boolean(g), ready: Boolean(g && g.readyAt), capturedAt: f.capturedAt || null };
+  return { id: f.id, page: f.page, title: f.title, view: f.view, scenario: f.scenario, size: `${f.w}x${f.h}`, ...(f.short ? { name: f.short } : {}), ...(f.caption ? { caption: f.caption } : {}), ...(f.box ? { box: f.box.title } : {}), ...(f.group ? { group: f.group.title + (f.group.dropped ? ' (dropped)' : '') } : {}), live: Boolean(g), ready: Boolean(g && g.readyAt), capturedAt: f.capturedAt || null, ...(f.file && f.file.doc ? { doc: f.file.doc.path, docExists: fs.existsSync(f.file.doc.path) } : {}) };
 }
 
 async function ensureLive(h, frameId) {
@@ -55,7 +59,7 @@ function build(h) {
     { name: 'setsu-studio', version: '0.1.0' },
     {
       instructions:
-        "Setsu's design studio. Frames are live copies of the real Setsu renderer on the user's real library, read only: anything done inside a frame (renames, tags, settings, deletes) lands in that frame's scenario overlay and never on disk. Pages group frames by area. Capture a frame to see it; evaluate_in_frame runs JS in its renderer (window.clips is the app's ipc facade).",
+        "Setsu's design studio. Frames are live copies of the real Setsu renderer on the user's real library, read only: anything done inside a frame (renames, tags, settings, deletes) lands in that frame's scenario overlay and never on disk. Pages group frames by area. Capture a frame to see it; evaluate_in_frame runs JS in its renderer (window.clips is the app's ipc facade). " + BEFORE_A_PIECE,
     },
   );
 
@@ -65,7 +69,7 @@ function build(h) {
 
   server.registerTool(
     'list_frames',
-    { title: 'List frames', description: 'Frames on the canvas with their view, scenario, size and whether they are live right now.', inputSchema: { page: z.string().optional().describe('only this page') } },
+    { title: 'List frames', description: 'Frames on the canvas with their view, scenario, size and whether they are live right now. Mockup and promo frames carry doc, their own DESIGN.md with the feedback and style so far. ' + BEFORE_A_PIECE, inputSchema: { page: z.string().optional().describe('only this page') } },
     async ({ page }) => text(h.doc.frames.filter((f) => !page || f.page === page).map((f) => frameSummary(h, f))),
   );
 
@@ -73,16 +77,36 @@ function build(h) {
     'capture_frame',
     {
       title: 'Capture frame',
-      description: 'Screenshot a frame. Wakes it first if it is asleep, which takes a few seconds while the app boots.',
-      inputSchema: { frame: z.string().describe('frame id') },
+      description: 'Screenshot a frame. Wakes it first if it is asleep, which takes a few seconds while the app boots. An html page (mockup, promo) is played by the studio the way its canvas and motion editor play it, so this is the check that a composition works in the studio and not only in a hyperframes render: pass at to see a given second.',
+      inputSchema: { frame: z.string().describe('frame id'), at: z.number().optional().describe('html pages: the second to show, default the page\'s poster time (data-poster, else 40%)') },
     },
-    async ({ frame }) => {
-      await ensureLive(h, frame);
-      // the ui does the capture: it puts the frame at 1:1 for a moment so the shot is sharp
-      await h.askUi('capture', { frameId: frame }, 30000);
+    async ({ frame, at }) => {
+      const f = h.frameById(frame);
+      // file frames have no guest to wake, their still comes from a hidden window
+      if (f && f.file && at !== undefined) {
+        let img = nativeImage.createFromBuffer(await h.captureFileAt(frame, at));
+        if (img.getSize().width > MCP_IMAGE_WIDTH) img = img.resize({ width: MCP_IMAGE_WIDTH, quality: 'best' });
+        return { content: [{ type: 'image', data: img.toPNG().toString('base64'), mimeType: 'image/png' }] };
+      }
+      if (f && f.file) await h.capture(frame);
+      else {
+        await ensureLive(h, frame);
+        // the ui does the capture: it puts the frame at 1:1 for a moment so the shot is sharp
+        await h.askUi('capture', { frameId: frame }, 30000);
+      }
       let img = nativeImage.createFromPath(h.capturePath(frame));
       if (img.getSize().width > MCP_IMAGE_WIDTH) img = img.resize({ width: MCP_IMAGE_WIDTH, quality: 'best' });
       return { content: [{ type: 'image', data: img.toPNG().toString('base64'), mimeType: 'image/png' }] };
+    },
+  );
+
+  server.registerTool(
+    'tidy_page',
+    { title: 'Tidy page', description: 'Lay a page out again: one box per source in sources.json order, its groups inside, rows of four (five for tall frames). Happens by itself when a page gains, loses or regroups a file.', inputSchema: { page: z.string() } },
+    async ({ page }) => {
+      if (!h.doc.pages.some((p) => p.id === page)) throw new Error(`no page '${page}', list_pages shows the ids`);
+      h.tidy(page);
+      return text('done');
     },
   );
 

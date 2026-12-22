@@ -4,7 +4,7 @@
 
 const path = require('path');
 const fs = require('fs');
-const { app, BrowserWindow, ipcMain, protocol, session, net, shell, clipboard, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, protocol, session, net, shell, clipboard, nativeImage, screen } = require('electron');
 const { spawn } = require('child_process');
 const { pathToFileURL, fileURLToPath } = require('url');
 const { Readable } = require('stream');
@@ -78,14 +78,16 @@ function openThread(link) {
 const CHANNELS_PATH = path.join(LOCAL, 'channels.json');
 // the app plays its boot sound on every load; a wall of frames booting at once is noise
 const BOOT_MUTE_MS = 5000;
-// frames are silent unless sound is switched on in the top bar (hover previews, the player,
-// agents testing in the background). kept across launches
+// one sound setting for the whole studio, on or off and a volume, set only from the top bar and
+// kept across launches. app frames follow on and off, everything the studio plays itself (pages,
+// videos, the motion editor, sound previews) follows both
 const SOUND_PATH = path.join(LOCAL, 'sound.json');
-let soundOn = (() => {
+let sound = (() => {
   try {
-    return Boolean(JSON.parse(fs.readFileSync(SOUND_PATH, 'utf8')).on);
+    const j = JSON.parse(fs.readFileSync(SOUND_PATH, 'utf8'));
+    return { on: Boolean(j.on), volume: Number.isFinite(j.volume) ? Math.min(1, Math.max(0, j.volume)) : 0.8 };
   } catch (_) {
-    return false;
+    return { on: false, volume: 0.8 };
   }
 })();
 // how long the unanimated reveal takes to settle before the frame counts as ready
@@ -301,14 +303,21 @@ function noteFrames() {
     const at = fs.statSync(feedPath).mtimeMs;
     for (const n of feed.notes || []) {
       const v = String(n.version);
-      out.push({ id: `note-${v}`, page: s.page, title: `v${v}`, view: { route: 'library', run: noteRun(s.dir, v, false) }, w: 1600, h: 900, scenario: 'live', note: v, feedAt: at });
-      out.push({ id: `note-${v}-open`, page: s.page, title: `v${v}, first details open`, view: { route: 'library', run: noteRun(s.dir, v, true) }, w: 1600, h: 900, scenario: 'live', note: v, feedAt: at });
+      const box = { key: s.id, title: s.label || 'release notes' };
+      const group = { key: `${s.id}/v${v}`, title: `v${v}` };
+      out.push({ id: `note-${v}`, page: s.page, title: `v${v}`, view: { route: 'library', run: noteRun(s.dir, v, false) }, w: 1600, h: 900, scenario: 'live', note: v, feedAt: at, box, group });
+      out.push({ id: `note-${v}-open`, page: s.page, title: `v${v}, first details open`, view: { route: 'library', run: noteRun(s.dir, v, true) }, w: 1600, h: 900, scenario: 'live', note: v, feedAt: at, box, group });
     }
   }
   return out;
 }
 
 const HTML_POSTER_FROM = 1797079163416;
+// page and video stills before this came from a window windows had clamped to the screen, a
+// 1080x1920 page was cut to 1080x1032
+const FILE_FIT_FROM = 1797381000000;
+// bumped when catalog.arrange lays pages out differently, every boxed page gets tidied once
+const LAYOUT = 2;
 function buildFrames() {
   const removed = new Set(saved.removed || []);
   const frames = [...catalog.defaultFrames(), ...noteFrames(), ...files.framesFor(sources), ...(saved.added || [])].filter((f) => !removed.has(f.id));
@@ -320,12 +329,36 @@ function buildFrames() {
     if (f.note) f.view = { ...(f.view || {}), run: fresh.view.run };
     // an edited mockup or draft makes the capture old. page stills before HTML_POSTER_FROM were
     // taken at the first frame, which is empty for most compositions
-    const at = Math.max((f.file && f.file.mtime) || f.feedAt || 0, f.file && f.file.kind === 'html' ? HTML_POSTER_FROM : 0);
+    const at = Math.max((f.file && f.file.mtime) || f.feedAt || 0, f.file && f.file.kind === 'html' ? HTML_POSTER_FROM : 0, f.file && f.file.kind !== 'image' ? FILE_FIT_FROM : 0);
     if (at > (f.changedAt || 0)) f.changedAt = at;
   }
   doc.frames = catalog.layout(frames);
+  // a page whose boxes changed (a file or a group came, went or moved) is laid out again box by box,
+  // so a piece an agent adds to never ends up as frames lying round the page
+  saved.pageSig = saved.pageSig || {};
+  for (const page of new Set(doc.frames.filter((f) => f.box).map((f) => f.page))) {
+    const sig = `${LAYOUT}|` + doc.frames.filter((f) => f.page === page).map((f) => `${f.id}:${f.group ? f.group.key : f.box ? f.box.key : ''}${f.caption ? ':c' : ''}`).join('|');
+    if (saved.pageSig[page] === sig) continue;
+    saved.pageSig[page] = sig;
+    tidy(page);
+  }
 }
-buildFrames();
+
+// every frame of a page back to its spot from catalog.arrange: boxes in source order, groups inside
+function tidy(page) {
+  const list = doc.frames.filter((f) => f.page === page);
+  const spots = catalog.arrange(list);
+  for (const f of list) {
+    const at = spots.get(f);
+    if (!at) continue;
+    f.x = at.x;
+    f.y = at.y;
+    const added = (saved.added || []).find((a) => a.id === f.id);
+    if (added) Object.assign(added, at);
+    else saved.frames[f.id] = { ...(saved.frames[f.id] || {}), ...at };
+  }
+  saveDoc();
+}
 
 let saveTimer = null;
 function saveDoc() {
@@ -335,6 +368,8 @@ function saveDoc() {
     fs.writeFileSync(DOC_PATH, JSON.stringify(saved, null, 1));
   }, 300);
 }
+// after saveDoc's timer exists, a tidy on the first build saves
+buildFrames();
 
 function pushDoc() {
   if (win && !win.isDestroyed()) win.webContents.send('studio:doc', doc);
@@ -659,7 +694,7 @@ async function onRendererReady(g) {
   if (g.readyAt || g.wc.isDestroyed()) return;
   g.readyAt = Date.now();
   setTimeout(() => {
-    if (!g.wc.isDestroyed()) g.wc.setAudioMuted(!soundOn);
+    if (!g.wc.isDestroyed()) g.wc.setAudioMuted(!sound.on);
   }, Math.max(0, BOOT_MUTE_MS - (Date.now() - g.loadedAt)));
   const f = g.frameId && frameById(g.frameId);
   if (f) await applyView(g, f.view, { booted: bootedOn(g, f.view) }).catch((error) => console.warn(`studio: navigate ${f.id}: ${error.message}`));
@@ -998,7 +1033,8 @@ const FILE_PARALLEL = 3;
 let fileRunning = 0;
 const fileWaiting = [];
 const STILL_MAX = 1600;
-function captureFile(f) {
+// at: seconds to seek an html page to, for a check at one moment (mcp), else its poster time
+function captureFile(f, at) {
   const run = async () => {
     const abs = files.resolve(sources, f.file.url);
     if (!abs) throw new Error(`${f.file.url} is outside the folders in local/sources.json`);
@@ -1008,8 +1044,11 @@ function captureFile(f) {
       const img = nativeImage.createFromPath(abs);
       return (img.getSize().width > STILL_MAX ? img.resize({ width: STILL_MAX, quality: 'good' }) : img).toPNG();
     }
-    const k = f.file.kind === 'html' ? 1 : Math.min(1, STILL_MAX / f.w);
-    const w = new BrowserWindow({ show: false, width: Math.round(f.w * k), height: Math.round(f.h * k), useContentSize: true, webPreferences: { offscreen: true, backgroundThrottling: false } });
+    // windows clamps even an offscreen window to the work area, a 1080x1920 page came out 1080x1032
+    // with its bottom cut off. a smaller window with the page zoomed out still lays out at frame size
+    const area = screen.getPrimaryDisplay().workAreaSize;
+    const k = Math.min(1, STILL_MAX / f.w, (area.width - 16) / f.w, (area.height - 16) / f.h);
+    const w = new BrowserWindow({ show: false, width: Math.round(f.w * k), height: Math.round(f.h * k), useContentSize: true, webPreferences: { offscreen: true, backgroundThrottling: false, zoomFactor: k } });
     try {
       w.webContents.setAudioMuted(true);
       w.webContents.setFrameRate(30);
@@ -1026,7 +1065,8 @@ function captureFile(f) {
         // of its first frame, which is usually empty
         await w.loadURL(`${f.file.url}?motion=1&player=1`);
         await new Promise((r) => setTimeout(r, FILE_SETTLE_MS));
-        await w.webContents.executeJavaScript(`new Promise((r) => { let n = 0; const go = () => { const m = window.__studioMotion; if (m && m.ready) { m.poster(); setTimeout(r, 400); } else if (n++ < 30) setTimeout(go, 100); else r(); }; go(); })`);
+        const show = Number.isFinite(at) ? `window.postMessage({ studioMotion: true, type: 'seek', t: ${Number(at)} }, '*')` : 'm.poster()';
+        await w.webContents.executeJavaScript(`new Promise((r) => { let n = 0; const go = () => { const m = window.__studioMotion; if (m && m.ready) { ${show}; setTimeout(r, 400); } else if (n++ < 30) setTimeout(go, 100); else r(); }; go(); })`);
       }
       return (await w.webContents.capturePage()).toPNG();
     } finally {
@@ -1227,13 +1267,17 @@ ipcMain.handle('studio:tool', fromUi((next) => setTool(next)));
 ipcMain.handle('studio:mask', fromUi((next) => (next ? setMask(next) : mask)));
 ipcMain.handle('studio:cast', fromUi((next) => (next ? setCast(next) : castState())));
 ipcMain.handle('studio:sound', fromUi((next) => {
-  if (typeof next === 'boolean') {
-    soundOn = next;
+  if (next && typeof next === 'object') {
+    sound = { on: typeof next.on === 'boolean' ? next.on : sound.on, volume: Number.isFinite(next.volume) ? Math.min(1, Math.max(0, next.volume)) : sound.volume };
     fs.mkdirSync(LOCAL, { recursive: true });
-    fs.writeFileSync(SOUND_PATH, JSON.stringify({ on: soundOn }));
-    for (const g of guests.values()) if (!g.wc.isDestroyed() && g.readyAt && Date.now() - g.loadedAt > BOOT_MUTE_MS) g.wc.setAudioMuted(!soundOn);
+    fs.writeFileSync(SOUND_PATH, JSON.stringify(sound));
+    for (const g of guests.values()) if (!g.wc.isDestroyed() && g.readyAt && Date.now() - g.loadedAt > BOOT_MUTE_MS) g.wc.setAudioMuted(!sound.on);
   }
-  return soundOn;
+  return sound;
+}));
+ipcMain.handle('studio:tidy', fromUi((page) => {
+  tidy(page);
+  pushDoc();
 }));
 ipcMain.handle('studio:metrics', fromUi(() => studioMetrics()));
 ipcMain.handle('studio:pick-cmd', fromUi((frameId, cmd, arg) => pickCmd(frameId, cmd, arg)));
@@ -1321,7 +1365,31 @@ function watchSources() {
   }
 }
 
+// sources.json is read again when it changes: agents add pieces and groups there and can't restart
+// the studio
+let sourceListTimer = null;
+function watchSourceList() {
+  try {
+    fs.watch(LOCAL, (_, name) => {
+      if (name !== 'sources.json') return;
+      clearTimeout(sourceListTimer);
+      sourceListTimer = setTimeout(() => {
+        const next = files.readSources(SOURCES_PATH);
+        if (JSON.stringify(next) === JSON.stringify(sources)) return;
+        sources = next;
+        watchSources();
+        buildFrames();
+        pushDoc();
+        toUi('studio:note', { text: 'sources.json changed, pages rebuilt' });
+      }, 400);
+    });
+  } catch (error) {
+    console.warn(`studio: can't watch sources.json: ${error.message}`);
+  }
+}
+
 function startWatching() {
+  watchSourceList();
   watch.start({
     // captures go stale, live frames already have it over hmr
     onRenderer: () => toUi('studio:source-changed', { at: Date.now() }),
@@ -1452,6 +1520,11 @@ app.whenReady().then(() => {
     removeFrame,
     guestForFrame,
     capture,
+    captureFileAt: (frameId, at) => captureFile(frameById(frameId), at),
+    tidy: (page) => {
+      tidy(page);
+      pushDoc();
+    },
     capturePath: (frameId) => path.join(CAPTURES, `${frameId}.png`),
     captureStudio: async () => {
       if (!win || win.isDestroyed()) throw new Error('studio window is closed');

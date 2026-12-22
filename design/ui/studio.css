@@ -105,6 +105,9 @@ kbd {
 }
 
 .topbar button,
+.topbar input,
+.topbar select,
+.topbar a,
 .topbar .tools {
   -webkit-app-region: no-drag;
 }
@@ -310,6 +313,31 @@ button.link:hover {
   font-size: 11.5px;
 }
 
+.layer.is-in {
+  padding-left: 22px;
+}
+
+.layer-head {
+  flex: none;
+  padding: 10px 10px 3px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.layer-head.is-group {
+  padding: 5px 10px 2px 16px;
+  font-weight: 500;
+  color: var(--text-2);
+}
+
+.layer-head.is-dropped {
+  color: var(--text-3);
+}
+
 .rail-item:hover,
 .layer:hover {
   background: rgba(255, 255, 255, 0.035);
@@ -415,6 +443,86 @@ button.link:hover {
 
 .frame {
   position: absolute;
+}
+
+/* source and group boxes round frames (Boxes.tsx), behind them and never in the way of a click */
+.world > .box {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 14px;
+}
+
+.box.is-source {
+  background: rgba(255, 255, 255, 0.018);
+  border: 1px solid var(--border);
+}
+
+.box.is-group {
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 10px;
+}
+
+.box.is-group.is-dropped {
+  background: none;
+  border-style: dashed;
+  opacity: 0.6;
+}
+
+.box-head {
+  position: absolute;
+  inset: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.box-title {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  line-height: 1.25;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.box.is-group .box-title {
+  font-weight: 500;
+}
+
+.box-title small {
+  color: var(--text-3);
+  font-weight: 400;
+  margin-left: 4px;
+}
+
+.box-note {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.35;
+  color: var(--text-2);
+}
+
+.frame-caption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  padding-top: 4px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 11px;
+  line-height: 13.5px;
+  color: var(--text-2);
+  pointer-events: none;
+}
+
+.frame.is-dropped .frame-body {
+  opacity: 0.45;
 }
 
 .frame-label {
@@ -2816,6 +2924,15 @@ details.advanced[open] {
   width: 70px;
 }
 
+.topbar-vol {
+  width: 64px;
+  accent-color: var(--accent-2);
+}
+
+.topbar-vol:disabled {
+  opacity: 0.35;
+}
+
 .mx-seg,
 .mx-choice {
   display: flex;
@@ -3332,6 +3449,45 @@ details.advanced[open] {
   font-family: var(--mono);
   min-width: 34px;
   text-align: right;
+}
+
+.mx-fade {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.mx-envelope {
+  width: 100%;
+  height: 32px;
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.mx-envelope polyline {
+  fill: rgba(255, 190, 70, 0.14);
+  stroke: rgba(255, 190, 70, 0.95);
+  stroke-width: 1.2;
+  vector-effect: non-scaling-stroke;
+}
+
+.mx-fade button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  align-self: flex-start;
+  min-height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border-hover);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.mx-fade button:hover {
+  background: var(--card);
+  border-color: rgba(255, 255, 255, 0.22);
 }
 
 .mx-code {

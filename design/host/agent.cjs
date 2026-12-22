@@ -64,6 +64,15 @@ function makeAgent({ t3, repo, capturesDir, frameById, comments }) {
     return [`Studio frame "${f.title}" (id ${f.id}, ${where}, scenario ${f.scenario}, ${f.w}x${f.h}).`, `The setsu-studio mcp can look at it: capture_frame {"frameId":"${f.id}"}.`];
   }
 
+  // a mockup or promo's own doc. checked on every send, an agent may have started it since the frames were built
+  function docLines(f) {
+    const d = f && f.file && f.file.doc;
+    if (!d) return [];
+    const spec = path.join(__dirname, '..', 'piece-docs.md').replace(/\\/g, '/');
+    if (fs.existsSync(d.path)) return [`This piece has its own doc, ${d.path}. Read it before changing anything: the user's feedback so far, the style and what it has to keep. Add new feedback, decisions and gotchas to it as you go, the way ${spec} says.`];
+    return [`This piece has no doc yet. Once there is feedback or a decision worth keeping, start ${d.path} the way ${spec} says.`];
+  }
+
   // the text of a message plus what it points at. a comment brings its own prompt (element, source,
   // css), a bare frame its id so the agent can capture or drive it
   async function compose({ text, frameId, commentId, shot, extra, skills }) {
@@ -79,6 +88,8 @@ function makeAgent({ t3, repo, capturesDir, frameById, comments }) {
     if (f) parts.push('', ...frameLines(f));
     if (extra) parts.push('', String(extra));
     if (f && f.file) parts.push(`The file is ${f.file.path} in the folder the studio lists as ${f.file.source}. Keep the animation on a paused gsap timeline (window.__timelines, or gsap calls the page runs) so the studio's motion editor can play it and move its tweens. Write it the way ${path.join(__dirname, '..', 'motion-authoring.md').replace(/\\/g, '/')} describes, so it stays easy to edit by hand.`);
+    const docOf = c ? frameById(c.frameId) : f;
+    if (docOf && docOf.file) parts.push('', ...docLines(docOf));
     const dirs = skills ? skillDirs() : [];
     if (dirs.length) parts.push('', `Use the hyperframes skills for this: read ${path.join(SKILLS_DIR, dirs.includes('hyperframes') ? 'hyperframes' : dirs[0], 'SKILL.md').replace(/\\/g, '/')} first, the others next to it (${dirs.filter((d) => d !== 'hyperframes').join(', ')}) when the task needs them.`);
     const still = path.join(capturesDir, `${(c ? c.frameId : frameId) || ''}.png`);

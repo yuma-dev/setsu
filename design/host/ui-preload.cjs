@@ -37,6 +37,7 @@ contextBridge.exposeInMainWorld('studio', {
   mask: (next) => ipcRenderer.invoke('studio:mask', next),
   cast: (next) => ipcRenderer.invoke('studio:cast', next),
   sound: (next) => ipcRenderer.invoke('studio:sound', next),
+  tidy: (page) => ipcRenderer.invoke('studio:tidy', page),
   reveal: (frameId) => ipcRenderer.invoke('studio:reveal', frameId),
   t3: (op, args) => ipcRenderer.invoke('studio:t3', op, args),
   agent: (op, args) => ipcRenderer.invoke('studio:agent', op, args),

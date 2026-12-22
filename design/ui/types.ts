@@ -64,6 +64,20 @@ export interface Frame {
   file?: FrameFile;
   /** a release note frame, the note's version in the setsu-messages clone */
   note?: string;
+  /** the source it comes from, drawn as a titled box round its frames, or its family's */
+  box?: { key: string; title: string; note?: string };
+  /** a named group inside that box, from "groups" or a family member in local/sources.json */
+  group?: { key: string; title: string; note?: string; dropped?: boolean };
+  /** the frame's name inside its box, the label on the canvas */
+  short?: string;
+  /** a line under the frame on what this alternative is, from "items" */
+  caption?: string;
+}
+
+/** the one sound setting, local/sound.json: set from the top bar only, kept across launches */
+export interface SoundSetting {
+  on: boolean;
+  volume: number;
 }
 
 export type SoundKind = "sfx" | "music";
@@ -117,6 +131,8 @@ export interface FrameFile {
   mtime: number;
   /** videos rendered from this page (same folder, one page in it), shown in the motion editor */
   renders?: { path: string; url: string; title: string }[];
+  /** the piece's own doc, DESIGN.md in its source folder or the source's doc field */
+  doc?: { path: string; exists: boolean };
 }
 
 export interface FakeClip {
@@ -365,7 +381,8 @@ export interface StudioApi {
   setTool(tool: Mode): Promise<void>;
   mask(next?: Mask): Promise<Mask>;
   cast(next?: { on?: boolean; self?: boolean; rename?: { id: string; name: string } }): Promise<Cast>;
-  sound(next?: boolean): Promise<boolean>;
+  sound(next?: Partial<SoundSetting>): Promise<SoundSetting>;
+  tidy(page: string): Promise<void>;
   reveal(frameId: string): Promise<void>;
   t3(op: "status" | "connect" | "disconnect"): Promise<T3Status>;
   t3(op: "pair", args: { link: string }): Promise<T3Status>;

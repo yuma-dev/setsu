@@ -32,7 +32,7 @@ The library stays read only. The source does not: the Inspect tool writes css an
 - + Frame (A) in the top bar opens a search of every screen the studio knows (library, player, feed, playtime, overlays, each settings section) and adds one at the size picked under the list
 - Mask in the top bar blurs avatars and anything marked with the eye on a picked element, in frames and captures. The list is under Design with nothing picked, it lives in `local/mask.json`
 - Demo cast swaps real people for made up names and generated avatars in frames and captures: friends, share targets, the discord account, in text, alt text and avatars. The names are under Design with nothing picked, renameable, with a switch for your own account. It lives in `local/cast.json`. Names inside clip thumbnails and videos are pixels and stay
-- Muted keeps every frame silent (boot sound, hover previews, the player), on by default, `local/sound.json`
+- Sound and its slider are the one sound setting for everything: app frames (boot sound, hover previews, the player) go on and off with it, pages, videos, the motion editor and sound previews also take its volume. It lives in `local/sound.json` and is kept between launches. Nothing in the studio changes it by itself, the motion editor's switch and slider are the same setting
 - F9 records frame timings while you move around, F9 again prints a summary in the studio devtools (`window.__perf.summary()`, rows in localStorage `studio.perf`)
 
 A selected frame's panel says what it shows: the screen (Shows opens the same search), states on top of it, window size and scenario. Route, section, clip and run are under Advanced. States are things the app is doing on that screen: hovering a clip, one or three selected, the context menu, renaming, a player card, searching, no results, and app events like an update, an analysis or an export at 42%. They run after the view is up with real mouse and keyboard input (`STATES` in `host/catalog.cjs`), so a capture shows a real open menu. A zoom or capture doesn't close them, the guest hushes the resize and scroll a zoom causes. Make variants builds the sizes x states x scenarios grid of a frame under the page, skipping ones already there. The filter bar over the canvas narrows a page by screen, size, state or scenario once the page has more than one of those, the rest dims.
@@ -59,7 +59,35 @@ These pages show things that are not the app: html mockups, rendered videos and 
 ]
 ```
 
-Every matching file is a frame, each folder starts a row. They are served read only as `studio-file://<id>/<path>`, so relative css, fonts and scripts load. Like app frames they are stills until clicked: a clicked html frame runs and loops (a paused gsap composition plays too, see the motion editor), a video plays (with sound only when the top bar says Sound), images are shown as they are. Stills come from hidden windows, 3 at a time, about 2.3 s each, and are retaken when the file changes. Changing `sources.json` needs a restart.
+Every matching file is a frame. They are served read only as `studio-file://<id>/<path>`, so relative css, fonts and scripts load. Like app frames they are stills until clicked: a clicked html frame runs and loops (a paused gsap composition plays too, see the motion editor), from `data-preview-start` on its root when it has one, a video plays (with sound only when the top bar says Sound), images are shown as they are. Stills come from hidden windows, 3 at a time, about 2.3 s each, and are retaken when the file changes. A page shows its `data-poster` second, else 40% in. Windows clamps a window to the screen, so one taller than that is made smaller with the page zoomed out, it still lays out at frame size. `capture_frame` with `at` takes any second of a page the same way. A change to `sources.json` rebuilds the pages right away.
+
+### Boxes and groups
+
+The canvas has to answer three things at a glance: what a piece is for, which frames are alternatives to pick from, and what each one is. Every source is a titled box on its page, boxes in `sources.json` order (newest work first), side by side up to about 8000 px and then a new row.
+
+- `label` is the box's title, `note` one or two lines under it: what the piece is for and what is open ("Open: a sound for white c, and a layout")
+- `groups` split a source into boxes inside it, in their order, each taking the files its patterns match. A group is one question: its `title` says what is being decided ("white c ending, pick a sound"), its `note` what the frames share and what differs
+- `items` (on a group or the source) name each file and give it a caption, `{ "title": "tear", "note": "tears into the white like the recap pack" }` or just a title. The name is the frame's label, the caption sits under the frame. Named items come first, in the order written. Without a name a frame shows its file name minus the box title
+- `"dropped": true` on a group (or a family member) fades it and says so: concepts nobody picked stay visible but out of the way. Put them last
+- sources with the same `family` are one box, each of them a group in it titled by its `label`, the family's note is `familyNote` on any of them. Use it for one piece in several versions or several sources (hook c on three songs, rediscover v1 to v3). Family members sit next to each other in `sources.json`
+
+```json
+{ "id": "tiktok-export", "page": "promos", "label": "tiktok export", "dir": "G:/path/to/tiktok-export",
+  "note": "The clip as a 9:16 TikTok that ends on Setsu. Open: a sound for white c, and a layout.",
+  "include": ["white-c-*.html", "fill.html", "blur.html", "white-a.html"],
+  "groups": [
+   { "title": "white c ending, pick a sound", "note": "Same picture, only the sound differs.", "include": ["white-c-*.html"],
+     "items": { "white-c-tear.html": { "title": "tear", "note": "tears into the white like the recap pack" } } },
+   { "title": "layouts, pick one", "include": ["fill.html", "blur.html"], "items": { "fill.html": { "title": "fill", "note": "crop to the action" } } },
+   { "title": "other white endings", "dropped": true, "include": ["white-a.html"] }
+  ] }
+```
+
+When a page gains, loses or regroups a file it is laid out again by itself (`catalog.arrange`), Tidy in the top bar or `tidy_page` over mcp does it by hand. The room the layout leaves round boxes, their heads and the captions is `BOX` in `host/catalog.cjs`, `ui/Boxes.tsx` and `ui/FrameView.tsx` draw with the same numbers. Bump `LAYOUT` in `host/main.cjs` when `arrange` changes so every boxed page gets laid out again once.
+
+Keeping it organized is part of making a piece, in the same turn as the files: a new piece gets a source with a label and a note, every alternative gets a name and a caption, a group says what is being picked, a round the user turned down becomes a dropped group, and the note says what is open now. Variants that look the same in a still (sound designs, timing) need captions most.
+
+Each piece keeps its own doc, `DESIGN.md` in its folder, or the file in `"doc"` for a folder several sources share (`"doc": "cliplib-hero/DESIGN.md"`, relative to `dir`). It holds the user's feedback, how the look was found and what it has to keep, see `piece-docs.md`. The frame panel opens it, `list_frames` gives its path, and a message from the agent tab about the frame tells the agent to read it first, or to start it once there is something worth keeping.
 
 With `notes: true` the folder is the setsu-messages clone and every note in its feed.json gets two frames on that page: a library frame with the note in the corner, and the same with the first details block open. They use the app's own designer hooks (`setFeedOverride`, `setMediaOverride`, `showInCorner`), so what shows is the draft as the designer saved it, unpublished media included, and an edit to feed.json shows in a live note frame right away.
 
@@ -83,6 +111,7 @@ host/motion.cjs       motion editor writeback: finds the gsap call behind a twee
 host/soundsearch.cjs  online sounds for the motion editor: freesound, openverse, kenney packs, one ranked list
 guest/motion.js       injected into html frames, plays them like the renderer and traces tweens for the editor
 motion-authoring.md   how agents should write compositions so they stay editable by hand
+piece-docs.md         what goes in the DESIGN.md each mockup and promo keeps in its folder
 backend/              cow-fs, guards, electron shim, fake clips, all loaded before main.js
 guest/picker.js       injected into every frame: hover and select boxes, inspector info, resize handles
 ui/                   the studio itself (App.tsx), pool.ts and GuestView.tsx for the running copies, panels/,
@@ -122,7 +151,7 @@ The studio runs an MCP server on `http://127.0.0.1:47830/mcp`:
 claude mcp add --transport http setsu-studio http://127.0.0.1:47830/mcp
 ```
 
-- frames: list_pages, list_frames, capture_frame, capture_studio, evaluate_in_frame, navigate_frame (with states), create_frame, update_frame, remove_frame, reload_frame
+- frames: list_pages, list_frames (with each frame's box and group), tidy_page, capture_frame (with `at` for a second of a page), capture_studio, evaluate_in_frame, navigate_frame (with states), create_frame, update_frame, remove_frame, reload_frame
 - list_views: every screen and state by id. interact: real hover, clicks, keys and typing in a live frame, not saved with it
 - what the user points at: get_selection (the picked element with source, rules and a crop), list_requests, get_request, reply_request, resolve_request
 - writes: set_css, list_tokens, journal, undo_edit. They land in the same journal as edits made by hand
@@ -136,7 +165,7 @@ claude mcp add --transport http setsu-studio http://127.0.0.1:47830/mcp
 Edit motion on an html frame opens our own timeline for it, over the whole window. It works on anything built from gsap, hyperframes compositions included. On the canvas the same page plays in a loop (it runs under the same runtime in player mode), with a scrub bar on hover.
 
 - the page loads with guest/motion.js first, which catches gsap as it loads, so every tween remembers the line of the call that made it, then holds the page still and plays it from the editor
-- playback follows the hyperframes renderer: an element with data-start is hidden outside its window, children included, and one that runs to the end stays on at the last frame. video and audio seek to data-media-start, play at data-playback-rate on their own clock and get pulled back when they drift. data-composition-src slots get their file mounted (the root in its `<template>`, scripts run again with `?inline=n` urls so their tweens trace back too) and their timeline seeked from the slot's start
+- playback follows the hyperframes renderer: an element with data-start is hidden outside its window, children included, and one that runs to the end stays on at the last frame. video and audio seek to data-media-start, play at data-playback-rate on their own clock and get pulled back when they drift. data-composition-src slots get their file mounted (everything in its `<template>` like the runtime does it, the style and script next to the root too, classic scripts each in their own function so two files can both have a `const tl`, run again with `?inline=n` urls so their tweens trace back too) and their timeline seeked from the slot's start
 - a folder with one page and some videos is a single frame: the videos are its renders, and Render in the editor's bar shows one next to the page, in step with the playhead
 - the timeline is read from the live gsap timeline (window.__timelines, else the global one). tweens are grouped by the comment that opens their paragraph (`// intro: words on the beat` is the section intro), then by element. elements are named by data-name, the words they show, their id or their file. bars say what they do (fade in, pop out, move up, wiggle), read off the values at both ends, and short ones carry the name after the bar
 - click anything on the stage, or a row name, to select it: the side panel shows its values at the playhead, its animations and ready made moves (fade, pop, slide, pulse, wiggle, show, hide) that go in at the playhead from where it is. a value typed there, or a drag on the stage (shift keeps one axis), becomes a keyframe at the playhead: a tween ending there gets its end value changed, else a fromTo from the last keyframe before it (at most 0.6 s) is added

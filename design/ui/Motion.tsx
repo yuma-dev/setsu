@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Bot, Box, ChevronDown, ChevronRight, Code2, Copy, Film, Globe, HardDrive, Image, Layers, Magnet, Music, Pause, Play, Plus, Repeat, Search, SkipBack, SkipForward, Sparkles, Square, StepBack, StepForward, Trash2, Type, Undo2, Volume2, VolumeX, X } from "lucide-react";
-import type { Frame, OnlineSound, SoundCredit, SoundKind, SoundResults, SoundStatus } from "./types";
+import type { Frame, OnlineSound, SoundCredit, SoundKind, SoundResults, SoundSetting, SoundStatus } from "./types";
 
 // the studio's own motion editor for html frames. the page plays under guest/motion.js, its gsap
 // tweens, clips and css animations sit on a timeline, and every drag or field writes back into the
@@ -46,6 +46,25 @@ export interface Tween {
   values: Record<string, [Val | null, Val | null]>;
 }
 
+export interface LanePoint {
+  t: number;
+  v: number;
+  curve: number;
+}
+
+// same math as guest/motion.js and the render
+function laneAt(pts: LanePoint[], at: number) {
+  if (at <= pts[0].t) return pts[0].v;
+  const last = pts[pts.length - 1];
+  if (at >= last.t) return last.v;
+  let i = 0;
+  while (pts[i + 1].t <= at) i++;
+  const a = pts[i];
+  const b = pts[i + 1];
+  const x = b.t - a.t <= 0 ? 1 : (at - a.t) / (b.t - a.t);
+  return a.v + (b.v - a.v) * (a.curve ? Math.pow(x, Math.pow(2, 2 * a.curve)) : x);
+}
+
 export interface Clip {
   i: number;
   url: string;
@@ -63,6 +82,8 @@ export interface Clip {
   track: number;
   mediaStart: number;
   volume: number;
+  // data-automation volume lane, seconds from data-start, values times volume
+  lane: LanePoint[] | null;
   rate: number;
   muted: boolean;
   src: string | null;
@@ -332,7 +353,7 @@ function pack<T extends { start: number; duration: number }>(items: T[]): T[][] 
   return lanes;
 }
 
-export default function Motion({ frame, sound, onClose, onNote, agent }: { frame: Frame; sound: boolean; onClose(): void; onNote(t: string): void; agent?: (c: MotionContext | null, clear: () => void) => React.ReactNode }) {
+export default function Motion({ frame, sound, onSound, onClose, onNote, agent }: { frame: Frame; sound: SoundSetting; onSound(next: Partial<SoundSetting>): void; onClose(): void; onNote(t: string): void; agent?: (c: MotionContext | null, clear: () => void) => React.ReactNode }) {
   const file = frame.file!;
   const renders = file.renders ?? [];
   const [info, setInfo] = useState<Info | null>(null);
@@ -352,8 +373,10 @@ export default function Motion({ frame, sound, onClose, onNote, agent }: { frame
   const [closed, setClosed] = useState<Set<string>>(() => new Set(["css"]));
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   const [hover, setHover] = useState<number[]>([]);
-  const [audible, setAudible] = useState(sound);
-  const [volume, setVolume] = useState(() => Number(localStorage.getItem("motion-volume") ?? 0.8));
+  // the studio's one sound setting, the switch and slider here change it for everything
+  const { on: audible, volume } = sound;
+  const [vol, setVol] = useState(volume);
+  useEffect(() => setVol(volume), [volume]);
   const [peaksVer, setPeaksVer] = useState(0);
   const [undoStack, setUndoStack] = useState<number[]>([]);
   const [render, setRender] = useState<string>("");
@@ -445,11 +468,7 @@ export default function Motion({ frame, sound, onClose, onNote, agent }: { frame
     return () => removeEventListener("message", on);
   });
 
-  useEffect(() => setAudible(sound), [sound]);
-  useEffect(() => {
-    localStorage.setItem("motion-volume", String(volume));
-    send({ type: "sound", on: audible, volume });
-  }, [audible, volume]);
+  useEffect(() => send({ type: "sound", on: audible, volume: vol }), [audible, vol]);
   useEffect(() => send({ type: "loop", on: loop }), [loop]);
 
   // an agent or another editor changed the file: show it, keep the playhead. our own writes reload
@@ -635,6 +654,18 @@ export default function Motion({ frame, sound, onClose, onNote, agent }: { frame
     void act((w) => w("tween", { site: tw.site!, change }));
   };
   const editClip = (c: Clip, change: Record<string, number | string>) => void act((w) => w("clip", { url: c.url, clip: { id: c.id, i: c.i }, change }));
+  // volume tweens on one clip. they show as their own animation row, and the render ignores them
+  // inside a nested composition, so a fade belongs in the clip's lane
+  const volumeTweens = (c: Clip) => (infoRef.current?.tweens ?? []).filter((tw) => tw.site && tw.count === 1 && tw.props.length === 1 && tw.props[0] === "volume" && tw.targets[0]?.key === c.key);
+  // bottom up, a removed line would move the sites below it
+  const dropVolumeTweens = async (w: Write, c: Clip) => {
+    for (const tw of volumeTweens(c).sort((a, b) => b.site!.line - a.site!.line || b.site!.col - a.site!.col)) await w("remove", { site: tw.site! });
+  };
+  const clearFade = (c: Clip) =>
+    void act(async (w) => {
+      await dropVolumeTweens(w, c);
+      if (c.lane) await w("clip", { url: c.url, clip: { id: c.id, i: c.i }, change: { automation: "" } });
+    });
   const editCss = (a: CssAnim, change: { delay?: number; duration?: number }) => {
     if (!a.editable) return onNote("only css animations from @keyframes can be written back");
     void act((w) => w("css", { url: info!.url, name: a.name, change }));
@@ -1026,8 +1057,8 @@ export default function Motion({ frame, sound, onClose, onNote, agent }: { frame
       startDrag(e, "clip", id, m, c, selC, clipCommit(c), clipLimits(c, m), clipDragText(c));
     };
     return (
-      <div key={id} className={`mt-bar is-${c.composition ? "comp" : c.tag}${clip && clipId(clip) === id ? " is-sel" : ""}`} style={{ left: x(s.start), width: w }} onPointerDown={go("move")} onPointerEnter={() => setHover([c.key])} onPointerLeave={() => setHover([])} title={`${c.name}: ${secs(c.start)} to ${secs(c.start + c.duration)}${c.src ? `, volume ${Math.round(c.volume * 100)}%${c.rate !== 1 ? `, ${c.rate}x` : ""}. alt drag slips, shift on the right edge stretches` : ""}`}>
-        {peaks && <Wave peaks={peaks} from={from} dur={s.dur * rate} width={w} volume={c.volume} ver={peaksVer} />}
+      <div key={id} className={`mt-bar is-${c.composition ? "comp" : c.tag}${clip && clipId(clip) === id ? " is-sel" : ""}`} style={{ left: x(s.start), width: w }} onPointerDown={go("move")} onPointerEnter={() => setHover([c.key])} onPointerLeave={() => setHover([])} title={`${c.name}: ${secs(c.start)} to ${secs(c.start + c.duration)}${c.src ? `, volume ${Math.round(c.volume * 100)}%${c.lane ? " with a fade" : ""}${c.rate !== 1 ? `, ${c.rate}x` : ""}. alt drag slips, shift on the right edge stretches` : ""}`}>
+        {peaks && <Wave peaks={peaks} from={from} dur={s.dur * rate} width={w} volume={c.volume} lane={c.lane} t0={head} span={s.dur} ver={peaksVer} />}
         <span>
           {c.name}
           {rate !== 1 ? ` ${rate}x` : ""}
@@ -1087,7 +1118,9 @@ export default function Motion({ frame, sound, onClose, onNote, agent }: { frame
       const name = (title ?? fileOf(s.path).replace(/\.[a-z0-9]+$/i, "")).slice(0, 48);
       if (replace) {
         const rate = replace.rate;
-        const change: Record<string, number | string> = { src: rel, mediaStart: 0, name };
+        // the old sound's fade was shaped for the old sound
+        const change: Record<string, number | string> = { src: rel, mediaStart: 0, name, ...(replace.lane ? { automation: "" } : {}) };
+        await dropVolumeTweens(w, replace);
         const old = replace.src ? PEAKS.get(replace.src) : null;
         const oldHit = old && old.length <= ONE_SHOT && newHit !== null ? hitOf(old, replace.mediaStart, replace.mediaStart + replace.duration * rate) : null;
         if (oldHit !== null && newHit !== null && len) {
@@ -1145,7 +1178,7 @@ export default function Motion({ frame, sound, onClose, onNote, agent }: { frame
   };
 
   const panel = () => {
-    if (side.kind === "sounds") return <SoundBrowser url={file.url} replace={side.replace} onCancel={() => setSide({ kind: "inspect" })} onPick={(s, len, title) => void pickSound(s, len, side.replace, title)} />;
+    if (side.kind === "sounds") return <SoundBrowser url={file.url} sound={sound} replace={side.replace} onCancel={() => setSide({ kind: "inspect" })} onPick={(s, len, title) => void pickSound(s, len, side.replace, title)} />;
     if (side.kind === "draft") return <DraftForm draft={side.draft} onChange={(d) => setSide({ kind: "draft", draft: d })} onCancel={() => setSide({ kind: "inspect" })} onSubmit={() => void submitDraft(side.draft)} />;
     if (tween) return <TweenPanel tw={tween} sel={sel} shared={shared} src={src} section={sectionOf(tween).full} onEdit={(c) => editTween(tween, c)} onRemove={() => void removeTween(tween)} onElement={() => tween.targets[0] && setSel({ kind: "element", el: tween.targets[0] })} onSeek={seek} />;
     if (clip)
@@ -1156,6 +1189,8 @@ export default function Motion({ frame, sound, onClose, onNote, agent }: { frame
           onEdit={(change) => editClip(clip, change)}
           onRemove={() => void removeClip(clip)}
           onReplace={() => setSide({ kind: "sounds", replace: clip })}
+          fadeTweens={volumeTweens(clip).length}
+          onClearFade={() => clearFade(clip)}
           onSeek={seek}
           onPlay={() => {
             seek(clip.start);
@@ -1239,10 +1274,10 @@ export default function Motion({ frame, sound, onClose, onNote, agent }: { frame
               ))}
             </div>
           )}
-          <button className={`icon${audible ? " is-on" : ""}`} onClick={() => setAudible((a) => !a)} title={audible ? "Mute the editor" : "Hear the page's sound"}>
+          <button className={`icon${audible ? " is-on" : ""}`} onClick={() => onSound({ on: !audible })} title={audible ? "Mute the studio" : "Sound on for the studio"}>
             {audible ? <Volume2 size={15} /> : <VolumeX size={15} />}
           </button>
-          <input type="range" min={0} max={1} step={0.01} value={volume} onChange={(e) => setVolume(Number(e.target.value))} title={`Editor volume ${Math.round(volume * 100)}%`} className="mx-vol" />
+          <input type="range" min={0} max={1} step={0.01} value={vol} disabled={!audible} onChange={(e) => setVol(Number(e.target.value))} onPointerUp={(e) => onSound({ volume: Number((e.target as HTMLInputElement).value) })} onKeyUp={(e) => onSound({ volume: Number((e.target as HTMLInputElement).value) })} title={`Studio volume ${Math.round(vol * 100)}%`} className="mx-vol" />
           <button className="icon" disabled={!undoStack.length} onClick={() => void undo()} title="Undo the last edit (ctrl z)">
             <Undo2 size={15} />
           </button>
@@ -1514,7 +1549,8 @@ function Overview({ duration, t, scale, view, tweens, onScroll, onZoom, onSeek }
   );
 }
 
-function Wave({ peaks, from, dur, width, volume, ver }: { peaks: { rate: number; data: Float32Array }; from: number; dur: number; width: number; volume: number; ver: number }) {
+// the lane scales the bars and gets drawn as a line, so a fade is visible on the clip itself
+function Wave({ peaks, from, dur, width, volume, lane, t0, span, ver }: { peaks: { rate: number; data: Float32Array }; from: number; dur: number; width: number; volume: number; lane: LanePoint[] | null; t0: number; span: number; ver: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const c = ref.current;
@@ -1532,10 +1568,21 @@ function Wave({ peaks, from, dur, width, volume, ver }: { peaks: { rate: number;
       const b = Math.max(a + 1, Math.floor((from + ((px + 1) / w) * dur) * rate));
       let m = 0;
       for (let i = Math.max(0, a); i < b && i < data.length; i++) if (data[i] > m) m = data[i];
-      const bh = Math.max(m > 0 ? 1 : 0, Math.min(1, m * volume) * h);
+      const gain = lane ? volume * laneAt(lane, t0 + (px / w) * span) : volume;
+      const bh = Math.max(m > 0 ? 1 : 0, Math.min(1, m * gain) * h);
       g.fillRect(px, (h - bh) / 2, 1, bh);
     }
-  }, [peaks, from, dur, width, volume, ver]);
+    if (!lane) return;
+    g.strokeStyle = "rgba(255, 190, 70, 0.95)";
+    g.lineWidth = 1;
+    g.beginPath();
+    for (let px = 0; px <= w; px += 2) {
+      const y = 1 + (1 - Math.min(1, volume * laneAt(lane, t0 + (px / w) * span))) * (h - 2);
+      if (px) g.lineTo(px, y);
+      else g.moveTo(px, y);
+    }
+    g.stroke();
+  }, [peaks, from, dur, width, volume, lane, t0, span, ver]);
   return <canvas ref={ref} className="mt-wave" style={{ width }} />;
 }
 
@@ -1781,7 +1828,7 @@ function TweenPanel({ tw, sel, shared, src, section, onEdit, onRemove, onElement
   );
 }
 
-function ClipPanel({ c, length, onEdit, onRemove, onReplace, onSeek, onPlay }: { c: Clip; length: number | null; onEdit(change: Record<string, number | string>): void; onRemove(): void; onReplace(): void; onSeek(t: number): void; onPlay(): void }) {
+function ClipPanel({ c, length, onEdit, onRemove, onReplace, fadeTweens, onClearFade, onSeek, onPlay }: { c: Clip; length: number | null; onEdit(change: Record<string, number | string>): void; onRemove(): void; onReplace(): void; fadeTweens: number; onClearFade(): void; onSeek(t: number): void; onPlay(): void }) {
   const media = Boolean(c.src);
   const kindName = c.composition ? "nested composition" : c.tag === "audio" ? "sound" : c.tag === "video" ? "video" : "layer";
   const [credit, setCredit] = useState<SoundCredit | null>(null);
@@ -1837,6 +1884,18 @@ function ClipPanel({ c, length, onEdit, onRemove, onReplace, onSeek, onPlay }: {
             <span>volume</span>
             <VolumeField value={c.volume} onCommit={(v) => onEdit({ volume: v })} />
           </label>
+          {(c.lane || fadeTweens > 0) && (
+            <div className="mx-fade">
+              {c.lane && <Envelope lane={c.lane} length={c.duration} volume={c.volume} />}
+              <p className="mx-dim">
+                {c.lane ? "The volume follows this fade, on top of the slider. " : ""}
+                {fadeTweens > 0 ? `${fadeTweens === 1 ? "A volume animation" : `${fadeTweens} volume animations`} in the code change it too, the render ignores ${fadeTweens === 1 ? "it" : "them"} in a nested composition. ` : ""}
+              </p>
+              <button onClick={onClearFade} title="Plays at the slider volume from start to end">
+                <Trash2 size={12} /> remove fade
+              </button>
+            </div>
+          )}
           <div className="mx-timing">
             <label>
               <span>speed</span>
@@ -1918,7 +1977,7 @@ function CssPanel({ a, onEdit }: { a: CssAnim; onEdit(c: { delay?: number; durat
 // where a sound comes from: online (freesound, openverse, kenney packs, ranked together in the host) or
 // the composition's folder and the sound folders next to it. use copies it into the page's assets
 type Pick = (s: Sound, length: number | null, title?: string) => void;
-function SoundBrowser({ url, replace, onPick, onCancel }: { url: string; replace: Clip | null; onPick: Pick; onCancel(): void }) {
+function SoundBrowser({ url, sound, replace, onPick, onCancel }: { url: string; sound: SoundSetting; replace: Clip | null; onPick: Pick; onCancel(): void }) {
   const [tab, setTab] = useState<"online" | "disk">(() => (localStorage.getItem("motion-sound-tab") === "disk" ? "disk" : "online"));
   const audio = useRef<HTMLAudioElement | null>(null);
   const [playingId, setPlayingId] = useState<string | null>(null);
@@ -1927,7 +1986,9 @@ function SoundBrowser({ url, replace, onPick, onCancel }: { url: string; replace
     audio.current?.pause();
     if (toggle && playingId === id) return setPlayingId(null);
     const a = new Audio(src);
-    a.volume = 0.8;
+    // previews follow the studio's sound setting like everything else
+    a.volume = sound.volume;
+    a.muted = !sound.on;
     a.onended = () => setPlayingId((p) => (p === id ? null : p));
     void a.play().catch(() => setPlayingId(null));
     audio.current = a;
@@ -1944,7 +2005,7 @@ function SoundBrowser({ url, replace, onPick, onCancel }: { url: string; replace
   };
   return (
     <>
-      <Head kind="audio" title={replace ? `Replace ${replace.name}` : "Add a sound"} sub={replace ? "keeps its volume, the new hit lands where the old one did" : "its hit lands on the playhead"} />
+      <Head kind="audio" title={replace ? `Replace ${replace.name}` : "Add a sound"} sub={replace ? "keeps its volume, drops its fade, the new hit lands where the old one did" : "its hit lands on the playhead"} />
       <div className="mx-choice mx-sound-tabs">
         <button className={tab === "online" ? "on" : ""} onClick={() => go("online")}>
           <Globe size={12} /> Online
@@ -2375,6 +2436,17 @@ function TextField({ value, onCommit }: { value: string; onCommit(v: string): vo
   const [v, setV] = useState(value);
   useEffect(() => setV(value), [value]);
   return <input value={v} onChange={(e) => setV(e.target.value)} onBlur={() => v.trim() && v !== value && onCommit(v.trim())} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />;
+}
+
+function Envelope({ lane, length, volume }: { lane: LanePoint[]; length: number; volume: number }) {
+  const n = 80;
+  const pts: string[] = [];
+  for (let i = 0; i <= n; i++) pts.push(`${(i / n) * 100},${(1 - Math.min(1, volume * laneAt(lane, (i / n) * length))) * 30 + 1}`);
+  return (
+    <svg className="mx-envelope" viewBox="0 0 100 32" preserveAspectRatio="none">
+      <polyline points={`0,31 ${pts.join(" ")} 100,31`} />
+    </svg>
+  );
 }
 
 function VolumeField({ value, onCommit }: { value: number; onCommit(v: number): void }) {

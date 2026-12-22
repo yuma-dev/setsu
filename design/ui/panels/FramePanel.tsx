@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowLeftRight, Camera, ChevronRight, Code2, Copy, Film, FolderOpen, Grid3x3, Maximize, Moon, RefreshCw, Sun, Trash2 } from "lucide-react";
+import { ArrowLeftRight, Camera, ChevronRight, Code2, Copy, FileText, Film, FolderOpen, Grid3x3, Maximize, Moon, RefreshCw, Sun, Trash2 } from "lucide-react";
 import type { Catalog, Frame, Page, Traits, View } from "../types";
 import ViewPicker from "../ViewPicker";
 import { autoTitle, entryFor, statesFor, traitWords, viewLabel } from "../catalog";
@@ -96,6 +96,18 @@ export default function FramePanel({ frame, pages, scenarios, traits, catalog, l
             From the {f.source} folder in local/sources.json. {f.kind === "html" ? "Click the frame to run it, the still is retaken when the file changes." : f.kind === "video" ? "Click the frame to play it, with sound when the top bar says Sound." : "Shown as it is."}
           </p>
         </section>
+        {f.doc && (
+          <section>
+            <h4>Doc</h4>
+            {f.doc.exists ? (
+              <button onClick={() => void window.studio.openSource(f.doc!.path)} title={f.doc.path}>
+                <FileText size={13} /> Open {f.doc.path.split("/").pop()}
+              </button>
+            ) : (
+              <p className="hint">No doc yet. An agent working on this starts {f.doc.path.split("/").pop()} in its folder with the feedback and style worth keeping, see design/piece-docs.md.</p>
+            )}
+          </section>
+        )}
       </div>
     );
   }

@@ -3,7 +3,7 @@
 // listed in local/sources.json, served read only under studio-file://<source>/<path>. the folders
 // are the user's own (agents/, other projects), so the list is local and not in the repo
 //
-// local/sources.json: [{ id, page, dir, label, include: ["*.html", "renders/*.mp4"], exclude, size: [w, h], notes }]
+// local/sources.json: [{ id, page, dir, label, include: ["*.html", "renders/*.mp4"], exclude, size: [w, h], notes, doc }]
 // include and exclude match paths relative to dir, * stays inside one folder. notes: true makes it
 // the setsu-messages clone, one frame per release note in its feed.json
 
@@ -121,6 +121,13 @@ function videoSize(file) {
   }
 }
 
+// every mockup and promo keeps its own doc (feedback, style, what to keep), DESIGN.md in its folder
+// unless the source says "doc". folders shared by several sources (export-out) need the field
+function docFor(s) {
+  const abs = path.resolve(s.dir, s.doc || 'DESIGN.md');
+  return { path: abs.split(path.sep).join('/'), exists: fs.existsSync(abs) };
+}
+
 const slug = (s) => s.toLowerCase().replace(/\.[a-z0-9]+$/, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
 // render pipelines name everything animation.mp4 in composite/ under render/, the folders above
@@ -135,6 +142,9 @@ function title(rel) {
   return parts.slice(-2).join(', ');
 }
 
+// a file's title without the source label, which its box already shows
+const restOf = (s) => (rel, kind) => (title(rel) || (kind === 'html' ? 'page' : '')).split(', ').filter((p) => p && p.toLowerCase() !== String(s.label).toLowerCase());
+
 // one frame per matching file, in include order then by name. a folder with one html page and
 // videos is a composition and its renders, the videos ride along on the page's frame and show in
 // the motion editor next to it
@@ -143,6 +153,8 @@ function framesFor(sources) {
   for (const s of sources) {
     const own = [];
     const seen = new Set();
+    const doc = docFor(s);
+    const rest = restOf(s);
     const skip = (s.exclude || []).map(toRe);
     for (const glob of s.include || ['*.html']) {
       for (const rel of expand(s.dir, glob).sort()) {
@@ -154,11 +166,26 @@ function framesFor(sources) {
         let [w, h] = s.size || [1600, 900];
         if (kind === 'image') [w, h] = imageSize(abs) || [w, h];
         else if (kind === 'video' && !/\.webm$/i.test(rel)) [w, h] = videoSize(abs) || [w, h];
+        // a page's still shows its nested compositions too, an edit to one of them makes it old
+        let mtime = fs.statSync(abs).mtimeMs;
+        if (kind === 'html') {
+          try {
+            const text = fs.readFileSync(abs, 'utf8');
+            // a composition says its own size on its root, so one folder can hold 9:16 and 16:9 pages
+            const dim = text.match(/data-width="(\d+)"\s+data-height="(\d+)"/);
+            if (dim) [w, h] = [Number(dim[1]), Number(dim[2])];
+            for (const m of text.matchAll(/data-composition-src="([^"]+)"/g)) {
+              const dep = path.resolve(path.dirname(abs), m[1]);
+              if (fs.existsSync(dep)) mtime = Math.max(mtime, fs.statSync(dep).mtimeMs);
+            }
+          } catch (_) {}
+        }
         own.push({
           id: `file-${s.id}-${slug(rel)}`,
           page: s.page,
-          title: [s.label, ...(title(rel) || (kind === 'html' ? 'page' : '')).split(', ').filter((p) => p.toLowerCase() !== String(s.label).toLowerCase())].filter(Boolean).join(', ') || rel,
-          file: { source: s.id, path: rel, kind, url: `studio-file://${s.id}/${rel.split('/').map(encodeURIComponent).join('/')}`, mtime: fs.statSync(abs).mtimeMs },
+          title: [s.family, s.label, ...rest(rel, kind)].filter(Boolean).join(', ') || rel,
+          short: rest(rel, kind).join(', ') || rel,
+          file: { source: s.id, path: rel, kind, url: `studio-file://${s.id}/${rel.split('/').map(encodeURIComponent).join('/')}`, mtime, doc },
           w,
           h,
           scenario: 'live',
@@ -167,12 +194,54 @@ function framesFor(sources) {
       }
     }
     const pages = own.filter((f) => f.file.kind === 'html');
+    let shown = own;
     if (pages.length === 1 && own.some((f) => f.file.kind === 'video')) {
       pages[0].file.renders = own.filter((f) => f.file.kind === 'video').map((f) => ({ path: f.file.path, url: f.file.url, title: title(f.file.path) || f.file.path }));
-      frames.push(...own.filter((f) => f.file.kind !== 'video'));
-    } else frames.push(...own);
+      shown = own.filter((f) => f.file.kind !== 'video');
+    }
+    frames.push(...boxed(s, shown));
   }
   return frames;
+}
+
+// every source is a titled box on its page with an optional "note" (what the piece is for, what is
+// open). its "groups" ([{ title, include, note, dropped }]) split it into boxes inside, in their
+// order, a file no group takes sits after them. sources sharing a "family" are one box, each of
+// them a group in it, the family's note is "familyNote" on any of them. "items" on a source or a
+// group ({ path: title or { title, note } }) name the alternatives, the note shows under the frame
+function boxed(s, list) {
+  const groups = (Array.isArray(s.groups) ? s.groups : []).filter((g) => g && g.title);
+  const fam = s.family ? String(s.family) : '';
+  const box = fam
+    ? { key: `family:${fam}`, title: fam, ...(s.familyNote ? { note: String(s.familyNote) } : {}) }
+    : { key: s.id, title: s.label || s.id, ...(s.note ? { note: String(s.note) } : {}) };
+  const at = (f) => groups.findIndex((g) => (g.include || []).some((glob) => toRe(glob).test(f.file ? f.file.path : '')));
+  const groupFor = (g) => {
+    if (g < 0) return fam ? { key: s.id, title: s.label || s.id, note: s.note, dropped: s.dropped } : null;
+    const x = groups[g];
+    return { key: `${s.id}/${g}`, title: fam ? `${s.label || s.id}, ${x.title}` : x.title, note: x.note, dropped: x.dropped || (fam && s.dropped) };
+  };
+  const itemsOf = (g) => ({ ...(s.items || {}), ...((g >= 0 && groups[g].items) || {}) });
+  // named items first in the order they are written, then the rest by name
+  const rank = (f, g) => {
+    const k = Object.keys(itemsOf(g)).indexOf(f.file ? f.file.path : '');
+    return k < 0 ? Infinity : k;
+  };
+  const order = list.map((f, i) => ({ f, i, g: at(f) }));
+  order.sort((a, b) => (a.g < 0 ? groups.length : a.g) - (b.g < 0 ? groups.length : b.g) || rank(a.f, a.g) - rank(b.f, b.g) || a.i - b.i);
+  return order.map(({ f, g }) => {
+    const grp = groupFor(g);
+    const items = itemsOf(g);
+    const it = f.file ? items[f.file.path] : null;
+    const name = typeof it === 'string' ? it : it && it.title;
+    const caption = it && typeof it === 'object' && it.note;
+    return Object.assign(f, {
+      box,
+      ...(grp ? { group: Object.fromEntries(Object.entries(grp).filter(([, v]) => v)) } : {}),
+      ...(name ? { short: String(name) } : {}),
+      ...(caption ? { caption: String(caption) } : {}),
+    });
+  });
 }
 
 // sound files a composition can use: its own folder first, then sound folders next to it (audio,
@@ -225,6 +294,18 @@ const soundFile = (abs) => (listed.has(abs) ? abs : null);
 // online picks and kenney packs live in local/sounds, outside every source
 const allowSound = (abs) => listed.add(abs);
 
+// the folder whose assets/ a page uses: the nearest one up to the source root that has assets/, so
+// a nested composition in compositions/ shares the piece's assets instead of growing its own
+function assetBase(sources, pageUrl, page) {
+  const s = sources.find((x) => x.id === new URL(pageUrl).host);
+  const root = s ? path.resolve(s.dir) : path.dirname(page);
+  for (let d = path.dirname(page); d.startsWith(root); d = path.dirname(d)) {
+    if (fs.existsSync(path.join(d, 'assets'))) return d;
+    if (d === root || path.dirname(d) === d) break;
+  }
+  return path.dirname(page);
+}
+
 // the src a page uses for a listed sound, copied into its assets/sfx or assets/music when it lives
 // outside the composition folder
 function useSound(sources, pageUrl, abs) {
@@ -236,19 +317,21 @@ function useSound(sources, pageUrl, abs) {
   let file = abs;
   if (!abs.startsWith(root + path.sep)) {
     const kind = /[\\/]music[\\/]/i.test(abs) ? 'music' : 'sfx';
-    const dir = path.join(path.dirname(page), 'assets', kind);
+    const dir = path.join(assetBase(sources, pageUrl, page), 'assets', kind);
     fs.mkdirSync(dir, { recursive: true });
     file = path.join(dir, path.basename(abs));
     if (!fs.existsSync(file)) fs.copyFileSync(abs, file);
     listed.add(file);
   }
   const src = path.relative(path.dirname(page), file).split(path.sep).join('/');
-  // downloads carry their credit next to them, the page keeps every one in assets/credits.json
+  // downloads carry their credit next to them, the piece keeps every one in assets/credits.json,
+  // keyed by the path from the folder that holds assets/
   const credit = readCredit(`${abs}.json`);
   if (credit) {
-    const at = path.join(path.dirname(page), 'assets', 'credits.json');
+    const base = assetBase(sources, pageUrl, page);
+    const at = path.join(base, 'assets', 'credits.json');
     const all = readCredit(at) || {};
-    all[src] = credit;
+    all[path.relative(base, file).split(path.sep).join('/')] = credit;
     fs.mkdirSync(path.dirname(at), { recursive: true });
     fs.writeFileSync(at, JSON.stringify(all, null, 2) + '\n');
   }
@@ -261,15 +344,16 @@ function readCredit(file) {
     return null;
   }
 }
-// the credit for a src the page uses, from the assets/credits.json next to it
+// the credit for a src the page uses, from the piece's assets/credits.json
 function credit(sources, pageUrl, src) {
   const page = resolve(sources, pageUrl);
-  const all = page && readCredit(path.join(path.dirname(page), 'assets', 'credits.json'));
+  if (!page) return null;
+  const base = assetBase(sources, pageUrl, page);
+  const all = readCredit(path.join(base, 'assets', 'credits.json'));
   if (!all) return null;
   // the editor knows media by its resolved studio-file url
-  const abs = /^[a-z-]+:/i.test(src) ? resolve(sources, src) : null;
-  const rel = abs ? path.relative(path.dirname(page), abs).split(path.sep).join('/') : src;
-  return all[rel] || null;
+  const abs = /^[a-z-]+:/i.test(src) ? resolve(sources, src) : path.resolve(path.dirname(page), src);
+  return (abs && all[path.relative(base, abs).split(path.sep).join('/')]) || null;
 }
 
 // the file behind a studio-file url, only inside a listed folder
@@ -283,4 +367,4 @@ function resolve(sources, url) {
   return abs;
 }
 
-module.exports = { readSources, framesFor, resolve, sounds, soundFile, allowSound, useSound, credit, KINDS };
+module.exports = { readSources, framesFor, boxed, resolve, sounds, soundFile, allowSound, useSound, credit, KINDS };

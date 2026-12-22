@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Bot, Database, EyeOff, FileText, History, MessageSquarePlus, MousePointer2, Palette, Plus, Pointer, RotateCcw, ScanSearch, SlidersHorizontal, MessageSquare, Users, Volume2, VolumeX } from "lucide-react";
 import FrameView from "./FrameView";
+import Boxes from "./Boxes";
 import GuestView from "./GuestView";
 import { MAX_GUESTS, usePool } from "./pool";
 import FramePanel from "./panels/FramePanel";
@@ -13,7 +14,7 @@ import AgentPanel from "./panels/AgentPanel";
 import Motion, { type MotionContext } from "./Motion";
 import { Composer, ElementBar, FrameMenu, Pin, ZoomBar, type MenuState } from "./Overlays";
 import { defaultTarget, repoRel, sameTarget } from "./css";
-import type { Cast, Comment, CssTarget, Doc, Frame, Journal, Mask, Mode, PickInfo, PickMsg, Token } from "./types";
+import type { Cast, Comment, CssTarget, Doc, Frame, Journal, Mask, Mode, PickInfo, PickMsg, SoundSetting, Token } from "./types";
 import { SIZES } from "./panels/FramePanel";
 import ViewPicker from "./ViewPicker";
 import Variants from "./Variants";
@@ -130,7 +131,8 @@ export default function App() {
   const [focusComment, setFocusComment] = useState<string | null>(null);
   const [mask, setMask] = useState<Mask>({ on: false, selectors: [] });
   const [cast, setCast] = useState<Cast>({ on: false, self: true, selfId: null, people: [] });
-  const [sound, setSound] = useState(false);
+  const [sound, setSound] = useState<SoundSetting>({ on: false, volume: 0.8 });
+  const updateSound = useCallback((next: Partial<SoundSetting>) => void window.studio.sound(next).then(setSound), []);
   const updateCast = useCallback((next: Parameters<typeof window.studio.cast>[0]) => void window.studio.cast(next).then(setCast), []);
   const [dataScenario, setDataScenario] = useState<string | null>(null);
   const [dataRev, setDataRev] = useState(0);
@@ -1159,6 +1161,11 @@ export default function App() {
         </div>
         <div className="topbar-meta">
           <span>{page?.title}</span>
+          {frames.some((f) => f.box) && (
+            <button className="link" title="Lay this page out again: a box per piece, its groups inside" onClick={() => page && void window.studio.tidy(page.id)}>
+              Tidy
+            </button>
+          )}
           <span className="sep" />
           <span title="frames running the app right now">
             {ready.size}/{MAX_GUESTS} live
@@ -1170,9 +1177,10 @@ export default function App() {
           <button className={`mask-toggle${cast.on ? " on" : ""}`} title="Demo cast: real names, gamertags and avatars show as made up people, in frames and captures" onClick={() => updateCast({ on: !cast.on })}>
             <Users size={12} /> {cast.on ? "Demo cast" : "Real names"}
           </button>
-          <button className={`mask-toggle${sound ? " on" : ""}`} title="Sound from frames: hover previews, the player, the boot sound" onClick={() => void window.studio.sound(!sound).then(setSound)}>
-            {sound ? <Volume2 size={12} /> : <VolumeX size={12} />} {sound ? "Sound" : "Muted"}
+          <button className={`mask-toggle${sound.on ? " on" : ""}`} title="Sound for everything in the studio: app frames, pages, videos, the motion editor, sound previews. Kept between launches" onClick={() => updateSound({ on: !sound.on })}>
+            {sound.on ? <Volume2 size={12} /> : <VolumeX size={12} />} {sound.on ? "Sound" : "Muted"}
           </button>
+          <input type="range" className="topbar-vol" min={0} max={1} step={0.01} value={sound.volume} disabled={!sound.on} onChange={(e) => setSound((s) => ({ ...s, volume: Number(e.target.value) }))} onPointerUp={(e) => updateSound({ volume: Number((e.target as HTMLInputElement).value) })} onKeyUp={(e) => updateSound({ volume: Number((e.target as HTMLInputElement).value) })} title={`Volume ${Math.round(sound.volume * 100)}%, pages, videos and the motion editor`} />
           {openComments.length > 0 && (
             <>
               <span className="sep" />
@@ -1203,19 +1211,30 @@ export default function App() {
         })}
         <div className="rail-label">On this page</div>
         <div className="layers">
-          {frames.map((f) => (
+          {frames.map((f, i) => [
+            // a heading where a box or a group starts, the frames under it go by their short names
+            f.box && f.box.key !== frames[i - 1]?.box?.key && (
+              <div key={`b:${f.box.key}`} className="layer-head">
+                {f.box.title}
+              </div>
+            ),
+            f.group && f.group.key !== frames[i - 1]?.group?.key && (
+              <div key={`g:${f.group.key}`} className={`layer-head is-group${f.group.dropped ? " is-dropped" : ""}`}>
+                {f.group.title}
+              </div>
+            ),
             <button
               key={f.id}
-              className={`layer${selIds.includes(f.id) ? " on" : ""}`}
+              className={`layer${selIds.includes(f.id) ? " on" : ""}${f.group ? " is-in" : ""}`}
               onClick={(e) => setSelIds(e.shiftKey ? [...new Set([...selIds, f.id])] : [f.id])}
               onDoubleClick={() => goToFrame(f)}
               title="click to select, double click to go there"
             >
               <span className={`frame-dot is-${f.id === active ? (ready.has(f.id) ? "live" : "booting") : f.capturedAt ? "snapshot" : "asleep"}`} />
-              <span className="rail-name">{f.title}</span>
+              <span className="rail-name">{f.box ? (f.short ?? f.title) : f.title}</span>
               <span className="rail-count">{comments.filter((c) => c.frameId === f.id && c.status === "open").length || ""}</span>
-            </button>
-          ))}
+            </button>,
+          ])}
           {!frames.length && <div className="rail-empty">{page?.later ?? "no frames yet"}</div>}
         </div>
         <div className="rail-label">Scenarios</div>
@@ -1245,6 +1264,7 @@ export default function App() {
 
       <main ref={canvasRef} className={`canvas${spaceDown ? " is-panning" : ""}`} style={{ backgroundPosition: `${cam.x}px ${cam.y}px`, backgroundSize: `${24 * Math.max(0.5, Math.min(2, cam.z * 2))}px ${24 * Math.max(0.5, Math.min(2, cam.z * 2))}px` }} onWheel={onWheel} onPointerDown={onCanvasDown} onDragOver={(e) => e.preventDefault()} onDrop={onCanvasDrop}>
         <div className="world">
+          <Boxes frames={frames} rect={screenRect} zoom={cam.z} viewport={viewport} />
           {frames.map((f) => {
             const r = screenRect(f);
             if (r.x > viewport.w + CULL_MARGIN || r.y > viewport.h + CULL_MARGIN || r.x + r.w < -CULL_MARGIN || r.y + r.h < -CULL_MARGIN) return null;
@@ -1393,6 +1413,7 @@ export default function App() {
             key={motionFrame.id}
             frame={motionFrame}
             sound={sound}
+            onSound={updateSound}
             onClose={() => setMotionId(null)}
             onNote={say}
             agent={(c, clear) => <AgentPanel frame={motionFrame} context={c} onClearContext={clear} threadId={agentThread} onThread={setAgentThread} onNote={say} />}

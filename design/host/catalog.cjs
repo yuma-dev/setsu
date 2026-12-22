@@ -94,6 +94,7 @@ const STATES = [
   { id: 'analysis-running', group: 'App', label: 'Analysis running', steps: [{ send: ['analysis-progress', { running: true, paused: false, pending: 140, total: 320, done: 180, etaSeconds: 95 }] }] },
   // vite serves the source, so a dynamic import gets the module instance the app already runs
   { id: 'export-running', group: 'App', label: 'Export at 42%', steps: [{ eval: "const m = await import('/player/exportToast.ts'); m.showExportProgress(42, 100, false);" }] },
+  { id: 'export-view', group: 'App', label: 'Export view, 9:16', routes: ['library'], steps: [{ eval: "const l = window.legacyState.currentClipList; await window.legacyPlayer.openClip(l[0].originalName, l[0].customName);" }, { wait: 2500 }, { click: '#export-button' }, { wait: 500 }, { click: '.ex-rbar button:nth-child(2)' }, { wait: 800 }] },
 ];
 
 // what a scenario starts from. a change restarts its backend
@@ -139,9 +140,123 @@ function defaultFrames() {
   return frames.map((f) => ({ scenario: 'live', ...f }));
 }
 
-// frames without a saved spot go in rows of four
+// the room a source box and a group box take round their frames, in world px. ui/Boxes.tsx and
+// FrameView's caption use the same numbers, so laid out boxes never overlap. head is the title, its
+// note and the frame labels, sized so all of it reads at about 12% zoom
+const BOX = { group: { pad: 56, head: 480 }, source: { pad: 72, head: 560 }, caption: 300, between: { groups: 200, sources: 520 } };
+const GAP = 160;
+
+// boxes in sources.json order (newest piece first), side by side while they fit in ROW_W. inside
+// a box its groups flow the same way, each group one row of alternatives (six tall frames or four
+// wide ones before it wraps). app frames come first in plain rows of four
+const ROW_W = 8000;
+function arrange(list) {
+  const spots = new Map();
+  // the frames from `from` on that share key's value with the first
+  const run = (all, from, key) => {
+    let to = from;
+    while (to < all.length && key(all[to]) === key(all[from])) to++;
+    return all.slice(from, to);
+  };
+  const groupOf = (x) => (x.group ? x.group.key : '');
+  // rows of frames from (x0, y), into out: the y under the last row and the right edge
+  const rows = (items, x0, y, out, per) => {
+    per = per || (items.every((f) => f.h > f.w) ? 6 : 4);
+    let x = x0;
+    let rowH = 0;
+    let right = x0;
+    items.forEach((f, k) => {
+      if (k > 0 && k % per === 0) {
+        x = x0;
+        y += rowH + GAP;
+        rowH = 0;
+      }
+      out.set(f, { x, y });
+      x += f.w + GAP;
+      right = Math.max(right, x - GAP);
+      rowH = Math.max(rowH, f.h + (f.caption ? BOX.caption : 0));
+    });
+    return { bottom: y + rowH, right };
+  };
+  // a group's box from 0, 0: its spots and size
+  const groupBlock = (items) => {
+    const out = new Map();
+    const r = rows(items, BOX.group.pad, BOX.group.pad + BOX.group.head, out);
+    return { out, w: r.right + BOX.group.pad, h: r.bottom + BOX.group.pad };
+  };
+  // one source's box from 0, 0
+  const block = (src) => {
+    const out = new Map();
+    const x0 = BOX.source.pad;
+    let x = x0;
+    let y = BOX.source.pad + BOX.source.head;
+    let rowH = 0;
+    let right = x0;
+    let j = 0;
+    while (j < src.length) {
+      const grp = run(src, j, groupOf);
+      j += grp.length;
+      if (!src[j - grp.length].group) {
+        if (x > x0) y += rowH + BOX.between.groups;
+        const r = rows(grp, x0, y, out);
+        right = Math.max(right, r.right);
+        y = r.bottom + BOX.between.groups;
+        x = x0;
+        rowH = 0;
+        continue;
+      }
+      const b = groupBlock(grp);
+      if (x > x0 && x + b.w > ROW_W) {
+        y += rowH + BOX.between.groups;
+        x = x0;
+        rowH = 0;
+      }
+      for (const [f, at] of b.out) out.set(f, { x: x + at.x, y: y + at.y });
+      right = Math.max(right, x + b.w);
+      x += b.w + BOX.between.groups;
+      rowH = Math.max(rowH, b.h);
+    }
+    const bottom = x > x0 ? y + rowH : y - BOX.between.groups;
+    return { out, h: bottom + BOX.source.pad, w: right + BOX.source.pad };
+  };
+
+  let y = 0;
+  let i = 0;
+  // app frames first: rows of four, frames from another release note feed start a row of their own
+  while (i < list.length && !list[i].box) {
+    const part = run(list, i, (x) => (x.box ? '\u0000box' : x.note ? 'notes' : ''));
+    y = rows(part, 0, y, spots, 4).bottom + GAP;
+    i += part.length;
+  }
+  if (i > 0 && i < list.length) y += BOX.between.sources - GAP;
+  let x = 0;
+  let rowH = 0;
+  while (i < list.length) {
+    if (!list[i].box) {
+      spots.set(list[i], { x: 0, y: y + rowH + (x > 0 ? BOX.between.sources : 0) });
+      y += rowH + (x > 0 ? BOX.between.sources : 0) + list[i].h + BOX.between.sources;
+      x = 0;
+      rowH = 0;
+      i++;
+      continue;
+    }
+    const src = run(list, i, (f) => (f.box ? f.box.key : ''));
+    const b = block(src);
+    if (x > 0 && x + b.w > ROW_W) {
+      y += rowH + BOX.between.sources;
+      x = 0;
+      rowH = 0;
+    }
+    for (const [f, at] of b.out) spots.set(f, { x: x + at.x, y: y + at.y });
+    x += b.w + BOX.between.sources;
+    rowH = Math.max(rowH, b.h);
+    i += src.length;
+  }
+  return spots;
+}
+
+// frames without a saved spot go where arrange puts them
 function layout(frames) {
-  const GAP = 160;
   const byPage = new Map();
   for (const f of frames) {
     const list = byPage.get(f.page) || [];
@@ -150,26 +265,7 @@ function layout(frames) {
   }
   const hits = (a, b) => a.x < b.x + b.w + GAP / 2 && a.x + a.w + GAP / 2 > b.x && a.y < b.y + b.h + GAP / 2 && a.y + a.h + GAP / 2 > b.y;
   for (const list of byPage.values()) {
-    // the default grid slot of every frame, so a frame without a saved spot lands where it always did
-    const slots = new Map();
-    let x = 0;
-    let y = 0;
-    let rowH = 0;
-    let col = 0;
-    // frames from another mockup folder start a row of their own
-    const group = (f) => (f.file ? f.file.source : f.note ? 'notes' : '');
-    list.forEach((f, i) => {
-      if (i > 0 && (col === 4 || group(f) !== group(list[i - 1]))) {
-        x = 0;
-        y += rowH + GAP;
-        rowH = 0;
-        col = 0;
-      }
-      col++;
-      slots.set(f, { x, y });
-      x += f.w + GAP;
-      rowH = Math.max(rowH, f.h);
-    });
+    const slots = arrange(list);
     const placed = list.filter((f) => typeof f.x === 'number' && typeof f.y === 'number');
     for (const f of list) {
       if (placed.includes(f)) continue;
@@ -187,4 +283,4 @@ function layout(frames) {
   return frames;
 }
 
-module.exports = { PAGES, defaultFrames, layout, settingsSections, views, STATES, TRAITS, experiments };
+module.exports = { PAGES, BOX, defaultFrames, layout, arrange, settingsSections, views, STATES, TRAITS, experiments };

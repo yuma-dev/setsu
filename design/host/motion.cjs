@@ -363,6 +363,9 @@ function makeMotion({ resolve }) {
       tag = a.test(tag) ? tag.replace(a, (_, pre, q) => `${pre}${q}${text}${q}`) : tag.replace(/\s*\/?>$/, (end) => ` ${name}="${text}"${end}`);
     };
     for (const [k, attr] of Object.entries(TEXT_ATTRS)) if (typeof change[k] === 'string') setAttr(attr, change[k]);
+    // an empty automation takes the attribute away, that is how a fade gets removed
+    if (change.automation === '') tag = tag.replace(/\s+data-automation\s*=\s*(["'])[\s\S]*?\1/, '');
+    else if (typeof change.automation === 'string') setAttr('data-automation', change.automation);
     for (const [k, attr] of Object.entries(CLIP_ATTRS)) {
       if (change[k] === undefined) continue;
       let v = Number(change[k]);

@@ -183,6 +183,32 @@
     el.preload = 'auto';
   }
 
+  // the data-automation volume lane the way the render reads it: points in seconds from data-start,
+  // values times data-volume, held before the first point and after the last, straight between two
+  // unless the left point has a curve. viaX/viaY bends are drawn straight here
+  function laneOf(el) {
+    const raw = el.getAttribute('data-automation');
+    if (!raw) return null;
+    try {
+      const lane = (JSON.parse(raw).lanes || []).find((l) => l && l.target === 'volume');
+      const pts = ((lane && lane.points) || []).filter((p) => Number.isFinite(p.t) && Number.isFinite(p.v)).map((p) => ({ t: p.t, v: p.v, curve: Number(p.curve) || 0 }));
+      return pts.length ? pts.sort((a, b) => a.t - b.t) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+  function laneAt(pts, at) {
+    if (at <= pts[0].t) return pts[0].v;
+    const last = pts[pts.length - 1];
+    if (at >= last.t) return last.v;
+    let i = 0;
+    while (pts[i + 1].t <= at) i++;
+    const a = pts[i];
+    const b = pts[i + 1];
+    const x = b.t - a.t <= 0 ? 1 : (at - a.t) / (b.t - a.t);
+    return a.v + (b.v - a.v) * (a.curve ? Math.pow(x, Math.pow(2, 2 * a.curve)) : x);
+  }
+
   // data-composition-src slots get their file mounted the way the hyperframes loader does it: the
   // root inside <template> (or the body), links hoisted, scripts run again so they execute
   const subs = [];
@@ -227,7 +253,10 @@
           sc.setAttribute('data-studio-type', sc.getAttribute('type') || '');
           sc.setAttribute('type', 'text/studio-hold');
         }
-        for (const n of inner ? [inner] : [...scope.childNodes]) host.appendChild(document.importNode(n, true));
+        // the runtime clones everything in the template, the <style> and <script> next to the root too.
+        // taking only the root left those outros unstyled with no timeline
+        const nodes = tpl || !inner ? [...scope.childNodes] : [inner];
+        for (const n of nodes) host.appendChild(document.importNode(n, true));
         // relative urls in the sub file are relative to it, not to the page it is mounted in
         for (const el of host.querySelectorAll('[src], [href], [poster]')) {
           for (const a of ['src', 'href', 'poster']) {
@@ -245,7 +274,10 @@
           const s = document.createElement('script');
           const type = old.getAttribute('data-studio-type');
           if (type) s.type = type;
-          s.textContent = `${old.textContent}\n//# sourceURL=${src}?inline=${codes.indexOf(old.textContent)}`;
+          // a classic script runs in its own function like the runtime does it, or a `const tl` in the
+          // sub file clashes with the page's. no newline after the opener, line numbers stay the file's
+          const code = type === 'module' ? old.textContent : `(function(){${old.textContent}\n})();`;
+          s.textContent = `${code}\n//# sourceURL=${src}?inline=${codes.indexOf(old.textContent)}`;
           old.replaceWith(s);
         }
         const subId = (inner && inner.getAttribute('data-composition-id')) || id;
@@ -395,6 +427,7 @@
         track: num(el, 'data-track-index', 0),
         mediaStart: num(el, 'data-media-start'),
         volume: num(el, 'data-volume', 1),
+        lane: MEDIA.has(el.tagName) ? laneOf(el) : null,
         rate: Math.max(0.1, Math.min(5, num(el, 'data-playback-rate', 1))),
         name: d.name,
         kind: d.kind,
@@ -405,7 +438,9 @@
     });
     for (const el of document.querySelectorAll('video, audio')) hookVolume(el);
 
-    css = document.getAnimations ? document.getAnimations().filter((a) => a.effect && a.effect.target && !(a.effect.target instanceof Element && a.effect.target.closest('#__studio_hl'))) : [];
+    // on the canvas a page without a composition root is a clickable mockup, its css animations are
+    // ui feedback on its own clock. taking them over looped every entrance forever
+    css = document.getAnimations && (r || !PLAYER) ? document.getAnimations().filter((a) => a.effect && a.effect.target && !(a.effect.target instanceof Element && a.effect.target.closest('#__studio_hl'))) : [];
     for (const a of css) a.pause();
 
     const end = (c) => c.start + c.duration;
@@ -438,9 +473,17 @@
         return { i, name: a.animationName || a.id || 'animation', target: describe(target), delay: (Number(tm.delay) || 0) / 1000, duration: (Number(tm.duration) || 0) / 1000, iterations: tm.iterations, editable: Boolean(a.animationName) };
       }),
     });
+    // the canvas player starts and loops from data-preview-start on the root, so a long piece whose
+    // point is its end (an outro after a 30 s clip) plays the part worth watching
+    if (PLAYER && !window.__studioMotion.ready) t = from();
     seek(t);
     window.__studioMotion.ready = true;
   }
+  const from = () => {
+    const r = root();
+    const at = r ? parseFloat(r.getAttribute('data-preview-start')) : NaN;
+    return PLAYER && Number.isFinite(at) && at < duration ? Math.max(0, at) : 0;
+  };
 
   // clips use the renderer's window: [start, end), except one that runs to the very end stays on
   // at the last instant so the final frame isn't empty
@@ -464,6 +507,8 @@
       }
       if (!MEDIA.has(el.tagName)) continue;
       el.muted = !sound || c.muted;
+      // after seekAll, so the lane wins over a volume tween like it does in the render
+      if (c.lane) el.volume = c.volume * laneAt(c.lane, t - c.start);
       if (!on) {
         if (!el.paused) el.pause();
         continue;
@@ -552,9 +597,9 @@
     seek(t + dt, true);
     post({ type: 'time', t, playing });
     if (t >= duration && loop) {
-      t = 0;
+      t = from();
       last = 0;
-      seek(0);
+      seek(t);
     } else if (t >= duration) {
       playing = false;
       seek(t);
@@ -571,7 +616,7 @@
       seek(m.t);
       post({ type: 'time', t, playing });
     } else if (m.type === 'play') {
-      if (t >= duration - 0.01) t = 0;
+      if (t >= duration - 0.01) t = from();
       playing = true;
       last = 0;
       seek(t);
