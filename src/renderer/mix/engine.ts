@@ -1,0 +1,140 @@
+import { useEffect, useSyncExternalStore } from "react";
+import { derive, type MixState } from "./model";
+
+// one engine connection per window, shared by the mix page and its sidebar rail. it opens with the
+// first subscriber and closes a few seconds after the last one leaves, so switching tabs is free
+
+type Session = ReturnType<NonNullable<Window["setsuMix"]>["connect"]>;
+export interface Snapshot {
+  online: boolean;
+  state: MixState | null;
+  error: string;
+}
+
+let snap: Snapshot = { online: false, state: null, error: "" };
+let session: Session | null = null;
+let model: unknown = null;
+let settings: unknown = null;
+let users = 0;
+let closeTimer = 0;
+let configTimer = 0;
+const listeners = new Set<() => void>();
+const put = (next: Partial<Snapshot>) => {
+  snap = { ...snap, ...next };
+  listeners.forEach((l) => l());
+};
+const rebuild = () => {
+  if (!model || !settings) return;
+  const state = derive(model, settings);
+  put({ state });
+  keepDefaults(state);
+};
+
+// a source or mix without a saved look gets the default it was drawn with written to the engine
+// once. that makes the engine config the one place colours come from: the deck plugin, the
+// standalone window and setsu's track colours (main/mix/looks.js) all read the same ones
+const kept = new Set<string>();
+function keepDefaults(state: MixState) {
+  for (const item of [...state.sources, ...state.mixes]) {
+    if (item.look.color || kept.has(item.id) || !item.id) continue;
+    kept.add(item.id);
+    void call({ cmd: "look", id: item.id, color: item.color }, true).catch(() => kept.delete(item.id));
+  }
+}
+
+export async function refresh() {
+  if (!session) return;
+  try {
+    settings = (await session.call({ cmd: "state" })).settings;
+    rebuild();
+  } catch {
+    /* offline, the next model brings it back */
+  }
+}
+
+function open() {
+  clearTimeout(closeTimer);
+  if (session || !window.setsuMix) return;
+  session = window.setsuMix.connect((event, payload) => {
+    if (event === "offline") return put({ online: false });
+    if (event === "online") return put({ online: true });
+    model = payload;
+    rebuild();
+    // a fader drag sends many models, the config behind them rarely changes
+    clearTimeout(configTimer);
+    configTimer = window.setTimeout(refresh, settings ? 250 : 0);
+  });
+}
+
+function subscribe(l: () => void) {
+  listeners.add(l);
+  if (users++ === 0) open();
+  return () => {
+    listeners.delete(l);
+    if (--users === 0) {
+      closeTimer = window.setTimeout(() => {
+        session?.close();
+        session = null;
+        model = settings = null;
+        snap = { online: false, state: null, error: "" };
+      }, 5000);
+    }
+  };
+}
+
+export function useMixStore(): Snapshot {
+  return useSyncExternalStore(subscribe, () => snap);
+}
+
+const OFFLINE = /not running|closed/;
+export async function call(body: { cmd: string; [key: string]: unknown }, quiet = false): Promise<any> { // eslint-disable-line @typescript-eslint/no-explicit-any
+  if (!session) throw new Error("Setsu Mix is not running");
+  try {
+    return await session.call(body);
+  } catch (e) {
+    const message = (e as Error).message;
+    if (!quiet && !OFFLINE.test(message)) put({ error: message });
+    throw e;
+  }
+}
+
+export const deck = (method: string, params: Record<string, unknown>) => call({ cmd: "deck", method, params });
+export const clearError = () => put({ error: "" });
+
+const reader = "setsu-" + Math.random().toString(36).slice(2, 8);
+// -60 dBFS to 0 across the bar
+const loud = (p: number) => (p <= 0.000001 ? 0 : Math.max(0, Math.min(1, (20 * Math.log10(p) + 60) / 60)));
+
+// ~30 hz while visible and online, nothing when hidden or minimised. peaks go straight onto
+// elements with data-meter="<source id>" as --l / --r, react never renders for a meter
+export function useMeters(root: React.RefObject<HTMLElement | null>, online: boolean) {
+  useEffect(() => {
+    if (!online) return;
+    let stop = false;
+    let timer = 0;
+    const tick = async () => {
+      if (stop) return;
+      if (document.visibilityState === "visible" && root.current?.querySelector("[data-meter]")) {
+        try {
+          const reply = await call({ cmd: "meters", reader }, true);
+          const map = new Map<string, [number, number]>();
+          for (const s of reply.sources ?? []) if (s.id) map.set(s.id, s.peak);
+          for (const m of reply.mixes ?? []) map.set(m.id, m.peak);
+          for (const node of root.current?.querySelectorAll<HTMLElement>("[data-meter]") ?? []) {
+            const p = map.get(node.dataset.meter!) ?? [0, 0];
+            node.style.setProperty("--l", loud(p[0]).toFixed(3));
+            node.style.setProperty("--r", loud(p[1]).toFixed(3));
+          }
+        } catch {
+          /* engine away, online flips and stops this */
+        }
+      }
+      if (!stop) timer = window.setTimeout(tick, 33);
+    };
+    tick();
+    return () => {
+      stop = true;
+      clearTimeout(timer);
+    };
+  }, [online, root]);
+}

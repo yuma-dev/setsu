@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { AlertTriangle, Cpu, ListPlus, Mic, Plus, RefreshCw, Trash2, Volume2 } from "lucide-react";
 import { SetGroup, SetRow } from "../../rows";
 import Toggle from "../../../ui/Toggle";
@@ -17,6 +17,9 @@ interface AudioSource {
 }
 
 const DEFAULT_DEVICE_VALUE = "__default__";
+// setsu mix endpoints, "Speakers (Music (Setsu Mix))". same pattern as main/mix/recorder.js
+const MIX_ENDPOINT = /\(([^()]+) \((?:Setsu Mix|OpenWave)\)\)\s*$/;
+const mixName = (friendly?: string) => MIX_ENDPOINT.exec(friendly ?? "")?.[1] ?? null;
 /** sentinel the engine accepts inside `fallbacks` for "system default" */
 const FALLBACK_DEFAULT = "default";
 const DEFAULT_SOURCES: AudioSource[] = [{ kind: "system_loopback" }, { kind: "microphone" }];
@@ -45,7 +48,7 @@ function deviceOptionsFor(kind: AudioSourceKind, devices: AudioDeviceInfo[], def
     ...filtered.map((d) => ({
       value: d.id,
       label: d.friendly_name,
-      hint: d.is_default ? "Default" : undefined,
+      hint: d.is_default ? "Default" : mixName(d.friendly_name) ? "Setsu Mix" : undefined,
     })),
   ];
 }
@@ -98,6 +101,28 @@ export default function ClipdipAudioSection() {
   };
 
   const mixDisabled = sources.length < 2;
+
+  // with setsu mix on: every mix and source as a switch, the colour the track will get in the player
+  type MixDevice = Awaited<ReturnType<NonNullable<NonNullable<Window["setsuMix"]>["recorder"]>["list"]>>["devices"][number];
+  const [mixDevices, setMixDevices] = useState<MixDevice[]>([]);
+  useEffect(() => {
+    window.setsuMix?.recorder?.list().then((r) => setMixDevices(r.devices), () => {});
+  }, []);
+  const endpointFor = (d: MixDevice) =>
+    devices.find(
+      (e) => e.flow === (d.kind === "microphone" ? "Capture" : "Render") && mixName(e.friendly_name)?.toLowerCase() === d.name.toLowerCase(),
+    );
+  const recordsMix = (d: MixDevice, s: AudioSource) => {
+    const endpoint = endpointFor(d);
+    return s.kind === d.kind && ((endpoint && s.device_id === endpoint.id) || mixName(s.device_name)?.toLowerCase() === d.name.toLowerCase());
+  };
+  const setMixRecorded = (d: MixDevice, on: boolean) => {
+    if (!on) return setSources(sources.filter((s) => !recordsMix(d, s)));
+    const endpoint = endpointFor(d);
+    if (!endpoint || sources.some((s) => recordsMix(d, s))) return;
+    // no fallback, a mix that is gone should record silence and not some other device
+    setSources([...sources, { kind: d.kind, device_id: endpoint.id, device_name: endpoint.friendly_name }]);
+  };
 
   // live engine truth: sources not recording what was asked; only meaningful while the pipeline is up
   const degraded = running
@@ -303,6 +328,37 @@ export default function ClipdipAudioSection() {
           </div>
         </SetRow>
       </SetGroup>
+
+      {mixDevices.length > 0 ? (
+        <SetGroup title="Setsu Mix" span2>
+          {mixDevices.map((d) => {
+            const on = sources.some((s) => recordsMix(d, s));
+            const there = Boolean(endpointFor(d)) || devicesLoading;
+            return (
+              <SetRow
+                key={d.id}
+                title={
+                  <span className="audio-mix-name">
+                    <span className="audio-mix-dot" style={{ background: d.color ?? "var(--color-text-muted)" }} />
+                    {d.name}
+                  </span>
+                }
+                description={
+                  (d.kind === "microphone" ? "Mix, records what this mix hears" : "Source, records the apps you send here") +
+                  (there ? "" : ". Windows does not have it right now")
+                }
+              >
+                <Toggle
+                  checked={on}
+                  disabled={loading || (!on && !there)}
+                  onChange={(v) => setMixRecorded(d, v)}
+                  aria-label={`Record ${d.name}`}
+                />
+              </SetRow>
+            );
+          })}
+        </SetGroup>
+      ) : null}
 
       <SetGroup title="Mixing" span2>
         <SetRow

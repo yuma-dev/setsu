@@ -1,0 +1,184 @@
+// the engine's deck model (same one the stream deck plugin reads) plus config, turned into the
+// sources and mixes the page draws. sources are inputs (apps play into them, mics), mixes are
+// outputs (every mix is a mic apps can record, playing it on a device is extra)
+import { readable } from "../../../openwave/streamdeck/com.setsu.mix.sdPlugin/bin/color.js";
+
+export const LOCAL = "com.elgato.mix.local";
+export const STREAM = "com.elgato.mix.stream";
+
+export type Look = { icon?: string; color?: string; name?: string };
+export type Send = { level: number; muted: boolean };
+export type MicLook = "dynamic" | "condenser" | "headset" | "webcam" | "clip-on" | "usb";
+
+export interface Source {
+  id: string;
+  kind: "mic" | "source";
+  name: string;
+  /** what windows calls it */
+  device: string;
+  icon: string;
+  color: string;
+  /** raw pick, unadjusted, for the editor */
+  look: Look;
+  mic?: MicLook;
+  available: boolean;
+  bypassed: boolean;
+  sends: Record<string, Send>;
+  /** exe paths routed here by rule */
+  apps: string[];
+  /** effect names in chain order */
+  rack: { name: string; enabled: boolean }[];
+  /** index into settings.strips for hardware mics */
+  strip?: number;
+  /** the windows default speaker, kept by the engine's default lock */
+  isDefault: boolean;
+}
+
+export interface Mix {
+  id: string;
+  kind: "headphones" | "stream" | "custom";
+  name: string;
+  icon: string;
+  color: string;
+  look: Look;
+  level: number;
+  muted: boolean;
+  /** virtual device id, for rename and remove */
+  device?: string;
+  /** output device id it plays on, "" for nowhere */
+  output: string;
+  /** the windows default mic */
+  isDefault: boolean;
+}
+
+export interface Output {
+  id: string;
+  name: string;
+}
+
+export interface MixState {
+  sources: Source[];
+  mixes: Mix[];
+  outputs: Output[];
+  micMuted: boolean;
+  wave: WaveState | null;
+  /** virtual source id -> effects with ids, for the effect command */
+  effects: Record<string, { id: string; name: string; enabled: boolean }[]>;
+}
+
+export interface WaveState {
+  name: string;
+  muted: boolean;
+  gainLevel: number;
+  gainDb: number;
+  outputLevel: number;
+  pcMix: number;
+  clipguard: boolean;
+}
+
+// first pick for sources and mixes people already have, by name. new ones walk the palette
+const SOURCE_DEFAULTS: Record<string, [string, string]> = {
+  System: ["monitor", "#5bd9f8"], Music: ["music", "#b6ed4b"], "Voice Chat": ["chat", "#8695ff"],
+  Effects: ["zap", "#ffc55d"], SFX: ["zap", "#ffc55d"], Speaker: ["volume", "#5ce0ba"], Laggy: ["radio", "#f88b7b"],
+  Game: ["game", "#f88b7b"], Browser: ["browser", "#5bd9f8"],
+};
+const MIX_DEFAULTS: Record<string, [string, string, string]> = {
+  "Monitor Mix": ["headphones", "#70b5ff", "Headphones"], "Personal Mix": ["headphones", "#70b5ff", "Headphones"],
+  "Stream Mix": ["radio", "#cc86eb", "Stream"], "Microphone FX": ["mic", "#ffc64f", "Microphone FX"],
+  "TV ONLY": ["tv", "#57d6ad", "TV only"], "Voice Chat Nomalized": ["chat", "#ff83bf", "Voice chat"],
+  "Voice Chat Normalized": ["chat", "#ff83bf", "Voice chat"],
+};
+export const PALETTE = ["#70b5ff", "#cc86eb", "#ffc64f", "#57d6ad", "#ff83bf", "#5bd9f8", "#b6ed4b", "#8695ff", "#ffc55d", "#f88b7b", "#5ce0ba", "#cd83ed"];
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type Raw = any;
+
+const base = (p: string) => p.split(/[\\/]/).pop()!.replace(/\.(vst3|exe|dll)$/i, "");
+const pct = (v: unknown) => Math.max(0, Math.min(100, Number(v) || 0)) / 100;
+
+export function micLookFor(name: string, look: Look): MicLook {
+  const pick = look.icon?.startsWith("mic-") ? (look.icon.slice(4) as MicLook) : undefined;
+  if (pick) return pick;
+  return /arctis|headset|nova|hyperx|cloud/i.test(name) ? "headset" : /cam|c9\d\d|brio/i.test(name) ? "webcam" : "dynamic";
+}
+
+export function derive(model: Raw, settings: Raw): MixState {
+  const looks: Record<string, Look> = settings?.looks ?? {};
+  const devices: Raw[] = settings?.virtual_mixer?.devices ?? [];
+  const routes: Raw[] = settings?.auto_app_routes ?? [];
+  const selected: Record<string, string> = model?.selectedOutput ?? {};
+
+  const mixes: Mix[] = (model?.mixes ?? []).map((m: Raw, i: number): Mix => {
+    const kind = m.id === LOCAL ? "headphones" : m.id === STREAM ? "stream" : "custom";
+    const look: Look = looks[m.id] ?? {};
+    const device = kind === "custom" ? m.id : devices.find((d) => d.bus === (kind === "headphones" ? "monitor" : "stream"))?.spec?.id;
+    const [icon, color, name] = MIX_DEFAULTS[m.name] ?? ["lines", PALETTE[i % PALETTE.length], String(m.name ?? "Mix")];
+    const key = kind === "headphones" ? "local" : kind === "stream" ? "stream" : m.id;
+    return {
+      id: m.id, kind, device, look,
+      name: look.name || (kind === "custom" ? String(m.name).replace("Nomalized", "Normalized") : name),
+      icon: look.icon || icon,
+      color: readable(look.color || color),
+      level: pct(m.level), muted: !!m.isMuted,
+      output: selected[key] ?? "",
+      isDefault: !!settings?.lock_capture && settings.lock_capture === m.name,
+    };
+  });
+
+  let hue = 0;
+  const sources: Source[] = [];
+  for (const c of (model?.channels ?? []) as Raw[]) {
+    const hardware = String(c.id).startsWith("Wave Link ");
+    // the legacy wave strips stay in the model but point at nothing
+    if (hardware && !c.isAvailable) continue;
+    const look: Look = looks[c.id] ?? {};
+    const sends: Record<string, Send> = {};
+    for (const s of c.mixes ?? []) sends[s.id] = { level: pct(s.level), muted: !!s.isMuted };
+    const strip = hardware ? stripIndex(c.id) : undefined;
+    const rack: Source["rack"] = hardware
+      ? (settings?.strips?.[strip!]?.rack ?? []).map((e: Raw) => ({ name: base(String(e.path ?? e.name ?? "Effect")), enabled: !!e.enabled }))
+      : (model?.effects?.[c.id] ?? []).map((e: Raw) => ({ name: String(e.name), enabled: !!e.enabled }));
+    const [defIcon, defColor] = SOURCE_DEFAULTS[c.name] ?? ["lines", PALETTE[(hue++ + 5) % PALETTE.length]];
+    const mic = hardware ? micLookFor(String(c.name), look) : undefined;
+    const micColor = mic === "headset" ? "#eb8eca" : "#cd83ed";
+    sources.push({
+      id: c.id,
+      kind: hardware ? "mic" : "source",
+      device: String(c.name),
+      name: look.name || (hardware ? (mic === "headset" ? "Headset mic" : "Desk mic") : String(c.name)),
+      icon: look.icon && !look.icon.startsWith("mic-") ? look.icon : hardware ? "mic" : defIcon,
+      color: readable(look.color || (hardware ? micColor : defColor)),
+      look, mic, strip,
+      isDefault: !hardware && settings?.lock_playback === c.name,
+      available: !!c.isAvailable,
+      bypassed: !!c.isBypassed,
+      sends,
+      apps: hardware ? [] : routes.filter((r) => r.channel === c.id).map((r) => String(r.executable)),
+      rack,
+    });
+  }
+  // mics first, like the mock
+  sources.sort((a, b) => Number(b.kind === "mic") - Number(a.kind === "mic"));
+
+  return {
+    sources,
+    mixes,
+    outputs: (model?.outputs ?? []).map((o: Raw) => ({ id: String(o.id), name: String(o.name) })),
+    micMuted: !!model?.micMuted,
+    wave: model?.wave ?? null,
+    effects: model?.effects ?? {},
+  };
+}
+
+// engine deck ids for the 9 wave strips, same order as driver_mix::CHANNELS
+const STRIPS = ["Mic In", "System", "Music", "Browser", "Voice Chat", "SFX", "Game", "Aux 1", "Aux 2"];
+function stripIndex(id: string) {
+  const name = id.replace(/^Wave Link /, "").replace(/^Mic In 1$/, "Mic In");
+  const i = STRIPS.indexOf(name);
+  return i < 0 ? 0 : i;
+}
+
+export const appName = (path: string) => {
+  const n = base(path);
+  return n.length <= 4 ? n.toUpperCase() : n[0].toUpperCase() + n.slice(1);
+};

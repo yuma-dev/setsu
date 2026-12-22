@@ -46,6 +46,17 @@ const REGISTRY = [
     removeWhen:
       'a few versions with no strikes and no verify failures in telemetry, then native becomes the default and the ffmpeg mux and decodes stay only as fallbacks',
   },
+  {
+    id: 'setsu_mix',
+    title: 'Setsu Mix',
+    description:
+      'Your own audio mixer in place of Wave Link: sources for your apps, mixes for what you hear and what you stream, every mix is a mic apps can record. Adds the Mix tab, setup there asks Windows for admin rights once and then Setsu Mix lives in the tray (Ctrl+Alt+M).',
+    stage: 'alpha',
+    since: '3.10.2',
+    revision: 1,
+    recorder: false,
+    removeWhen: 'setup and removal run from Settings on a clean pc, and friends without Elgato hardware used it for a few versions',
+  },
 ];
 
 const FILE = 'experiments.json';

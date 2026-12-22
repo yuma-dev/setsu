@@ -8541,3 +8541,7 @@ input.dz-prop-val {
   font-weight: 500;
   color: var(--color-text-muted);
 }
+
+/* recorder settings, Setsu Mix group */
+.audio-mix-name { display: inline-flex; align-items: center; gap: 8px; }
+.audio-mix-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }

@@ -16,6 +16,17 @@ const BOOSTED_COLOR = '#f59e0b';
 // this install's own default colors, rolled once in main/track-palette.js; COLOR_PALETTE when
 // the prefs have none (read failed, or an old main)
 const PALETTE_KEY = 'track-palette';
+// setsu mix colours by device name (main/mix/looks.js), set by main only while mix is on. a track
+// the recorder took from a mix device ("Speakers (Music (Setsu Mix))") starts in that colour
+const MIX_KEY = 'mix-colors';
+const MIX_ENDPOINT = /\(([^()]+) \((?:Setsu Mix|OpenWave)\)\)\s*$/;
+// shown as "Music", still keyed by the full name so earlier picks keep applying
+const labelOf = (trackName) => (MIX_ENDPOINT.exec(trackName) || [])[1] || trackName;
+const mixColorOf = (prefs, trackName) => {
+  const m = MIX_ENDPOINT.exec(trackName);
+  const c = m && prefs && prefs[MIX_KEY] && prefs[MIX_KEY].colors && prefs[MIX_KEY].colors[m[1].toLowerCase()];
+  return typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c) ? c : null;
+};
 const paletteOf = (prefs) => {
   const colors = prefs && prefs[PALETTE_KEY] && prefs[PALETTE_KEY].colors;
   return Array.isArray(colors) && colors.length > 0 && colors.every((c) => /^#[0-9a-f]{6}$/i.test(c)) ? colors : COLOR_PALETTE;
@@ -166,7 +177,7 @@ class AudioTracksManager {
       // `hidden` = removed to the floating tray (global pref); `muted` = right-click soft
       // mute, per-clip. Either silences the track.
       const hidden = globalPref.hidden !== undefined ? !!globalPref.hidden : hiddenByDefault(trackName);
-      const defaultColor = this.palette[meta.ordinal % this.palette.length];
+      const defaultColor = mixColorOf(prefs, trackName) || this.palette[meta.ordinal % this.palette.length];
       const color = typeof globalPref.color === 'string' && /^#[0-9a-f]{6}$/i.test(globalPref.color)
         ? globalPref.color
         : defaultColor;
@@ -178,6 +189,7 @@ class AudioTracksManager {
         ordinal: meta.ordinal,
         streamIndex: meta.streamIndex,
         name: trackName,
+        label: labelOf(trackName),
         channels: meta.channels || null,
         audioEl,
         sourceNode,
@@ -515,7 +527,7 @@ class AudioTracksManager {
     const nameEl = row.querySelector('.mixer__name');
     const value = row.querySelector('.mixer__value');
     const hideBtn = row.querySelector('.mixer__hide');
-    nameEl.textContent = track.name;
+    nameEl.textContent = track.label || track.name;
     nameEl.title = track.name;
 
     const els = { row, value, dot };
@@ -711,8 +723,8 @@ class AudioTracksManager {
     chip.type = 'button';
     chip.className = 'mixer__chip';
     chip.style.color = track.color;
-    chip.title = `Restore ${track.name} to mix`;
-    chip.innerHTML = `<span class="mixer__chip-dot"></span><span class="mixer__chip-label">${this._escapeHtml(track.name)}</span>`;
+    chip.title = `Restore ${track.label || track.name} to mix`;
+    chip.innerHTML = `<span class="mixer__chip-dot"></span><span class="mixer__chip-label">${this._escapeHtml(track.label || track.name)}</span>`;
     chip.addEventListener('click', () => this._setHidden(track, false));
     return chip;
   }

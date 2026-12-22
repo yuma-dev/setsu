@@ -1169,3 +1169,59 @@ export interface BootRevealFrames {
   /** The same statistics for the seconds after the intro (bench only). */
   tail?: { frames: number; p95: number; max: number; over25: number };
 }
+interface MixStatus {
+  bundled: boolean;
+  bundledVersion: string | null;
+  installed: boolean;
+  engineRunning: boolean;
+  runningVersion: string | null;
+  appRunning: boolean;
+  autostart: boolean;
+  busy: "setup" | "repair" | null;
+  /** the installed engine is newer than the one running, a restart picks it up */
+  restartPending: boolean;
+  /** the service files differ from this build's, only a repair (uac) replaces them */
+  serviceOutdated: boolean;
+}
+interface MixRecorderDevice {
+  /** the look id, a mix's or source's id in the mix page */
+  id: string;
+  name: string;
+  kind: "microphone" | "system_loopback";
+  color: string | null;
+  /** windows has the endpoint right now */
+  available: boolean;
+  recorded: boolean;
+}
+interface MixSetupResult {
+  ok: boolean;
+  cancelled?: boolean;
+  restartWindows?: boolean;
+  error?: string;
+}
+
+    /** set by the preload when the setsu_mix experiment is on, see main/mix/client.cjs */
+    setsuMix?: {
+      connect: (receive: (event: "online" | "offline" | "model", payload?: unknown) => void) => {
+        close(): void;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        call(body: { cmd: string; [key: string]: unknown }): Promise<any>;
+      };
+      /** exe icon as a png data url, null when windows has none */
+      appIcon(path: string): Promise<string | null>;
+      /** the standalone Setsu Mix window (main/mix/app.cjs) rather than the tab in setsu */
+      standalone?: boolean;
+      /** the engine exe is in Program Files, setup has run on this pc */
+      installed: boolean;
+      /** setsu only, main/mix/setsu.js. the standalone window has none of these */
+      status?(): Promise<MixStatus>;
+      setup?(): Promise<MixSetupResult>;
+      repair?(): Promise<MixSetupResult>;
+      restartEngine?(): Promise<{ ok: boolean; error?: string }>;
+      openApp?(): Promise<{ success: boolean; error?: string }>;
+      /** which mix devices the recorder records (main/mix/recorder.js) */
+      recorder?: {
+        list(): Promise<{ recorder: boolean; devices: MixRecorderDevice[] }>;
+        set(id: string, on: boolean): Promise<{ ok: boolean; error?: string }>;
+      };
+    };

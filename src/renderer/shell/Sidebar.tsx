@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useMemo, useState } from "react";
 import { CircleDashed, Layers, Scissors, Sparkles, Star } from "lucide-react";
 import { routes, type Route } from "../routes";
 import { useToast } from "../ui/Toast";
@@ -15,6 +15,8 @@ import AnalysisPill from "./AnalysisPill";
 import { useUnreadCount } from "../messages/useUnread";
 import FeedRailFilters from "../feed/FeedRailFilters";
 import PlaytimeRail from "../playtime/PlaytimeRail";
+// mix code stays out of the boot bundle
+const MixRail = lazy(() => import("../mix/MixRail"));
 import type { UseLibraryFilter } from "../library/useLibraryFilter";
 import type { Collection } from "../library/filter";
 import type { LocalClip } from "../library/types";
@@ -130,6 +132,7 @@ function Sidebar({
 
           <nav className="rail-nav">
             {routes.map(({ id, label, icon: Icon, disabled }) => {
+              if (id === "mix" && !window.setsuMix) return null;
               if (id === "feed" && feedHidden) return null;
               const tip = disabled ? `${label} (soon)` : label;
               const active = activeRoute === id;
@@ -163,6 +166,10 @@ function Sidebar({
           {route === "feed" ? (
             /* feed route: contextual filters replace the library sections */
             <FeedRailFilters />
+          ) : route === "mix" ? (
+            <Suspense fallback={null}>
+              <MixRail />
+            </Suspense>
           ) : route === "playtime" ? (
             <PlaytimeRail />
           ) : (

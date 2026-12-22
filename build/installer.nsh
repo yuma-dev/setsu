@@ -60,10 +60,14 @@
 !macroend
 
 ; a real uninstall (not the one an update runs) takes the recorder autostart
-; along, or Windows keeps launching a deleted exe at login
+; along, or Windows keeps launching a deleted exe at login. same for the Setsu
+; Mix tray app (Setsu.exe --mix, main/mix/setsu.js). the engine and its service
+; in Program Files stay, removing them needs admin rights
 !macro customUnInstall
   ${IfNot} ${isUpdated}
     DeleteRegValue HKCU "${RUN_KEY}" "ClipLib"
     DeleteRegValue HKCU "${RUN_KEY}" "ClipDip"
+    DeleteRegValue HKCU "${RUN_KEY}" "SetsuAudio"
+    Delete "$SMPROGRAMS\Setsu Mix.lnk"
   ${EndIf}
 !macroend

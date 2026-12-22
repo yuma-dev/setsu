@@ -422,6 +422,20 @@ if (bootTrace) window.__bootTrace = bootTrace;
 
 // Vite bundle can't reliably read process.env, so preload parses CLIPS_BENCHMARK*
 // and hands over the values; old audio-compare impl kept alongside the React runtime.
+// Settings, Experimental, Setsu Mix. off means no client, no Mix tab
+if (ipcRenderer.sendSync("mix-enabled")) {
+  window.setsuMix = {
+    connect: require("./main/mix/client.cjs").connect,
+    appIcon: invoke("mix-app-icon"),
+    status: invoke("mix-status"),
+    setup: invoke("mix-setup"),
+    repair: invoke("mix-repair"),
+    restartEngine: invoke("mix-restart-engine"),
+    openApp: invoke("mix-open-app"),
+    recorder: { list: invoke("mix-recorder-list"), set: invoke("mix-recorder-set") },
+    installed: require("fs").existsSync(require("path").join(process.env.ProgramFiles || "C:\\Program Files", "Setsu Audio", "Setsu Audio.exe")),
+  };
+}
 try {
   if (process.env.CLIPS_BENCHMARK === "1") {
     let scenarios = [];
