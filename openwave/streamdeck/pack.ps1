@@ -1,5 +1,6 @@
 # builds target\com.setsu.mix.streamDeckPlugin. opening that file installs or updates the plugin in
 # stream deck, it never touches profiles or other plugins
+# stream deck skips a file whose manifest Version is not higher than the installed one, bump it
 param([switch]$Install)
 $ErrorActionPreference = 'Stop'
 $target = Join-Path $PSScriptRoot '..\target'

@@ -2,7 +2,7 @@
   "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
   "UUID": "com.setsu.mix",
   "Name": "Setsu Mix",
-  "Version": "0.1.0.0",
+  "Version": "0.2.0.0",
   "Author": "Setsu",
   "Description": "Channel and mix controls for Setsu Mix.",
   "Icon": "imgs/plugin",
@@ -25,65 +25,33 @@
   ],
   "Actions": [
     {
-      "UUID": "com.setsu.mix.channel-mute",
-      "Name": "Channel mute",
-      "Tooltip": "Mute a channel in one mix or in every mix it plays in",
-      "Icon": "imgs/actions/channel-mute",
+      "UUID": "com.setsu.mix.channel",
+      "Name": "Channel",
+      "Tooltip": "Mute, step or set one channel, in one mix or in all of them",
+      "Icon": "imgs/actions/channel",
       "Controllers": [
         "Keypad"
       ],
       "SupportedInMultiActions": true,
       "States": [
         {
-          "Image": "imgs/actions/channel-mute-key",
+          "Image": "imgs/actions/channel-key",
           "ShowTitle": false
         }
       ]
     },
     {
-      "UUID": "com.setsu.mix.channel-volume",
-      "Name": "Channel volume",
-      "Tooltip": "Step a channel up or down, or set it to a level",
-      "Icon": "imgs/actions/channel-volume",
+      "UUID": "com.setsu.mix.mix",
+      "Name": "Mix",
+      "Tooltip": "Mute, step or set a whole mix",
+      "Icon": "imgs/actions/mix",
       "Controllers": [
         "Keypad"
       ],
       "SupportedInMultiActions": true,
       "States": [
         {
-          "Image": "imgs/actions/channel-volume-key",
-          "ShowTitle": false
-        }
-      ]
-    },
-    {
-      "UUID": "com.setsu.mix.mix-mute",
-      "Name": "Mix mute",
-      "Tooltip": "Mute a whole mix",
-      "Icon": "imgs/actions/mix-mute",
-      "Controllers": [
-        "Keypad"
-      ],
-      "SupportedInMultiActions": true,
-      "States": [
-        {
-          "Image": "imgs/actions/mix-mute-key",
-          "ShowTitle": false
-        }
-      ]
-    },
-    {
-      "UUID": "com.setsu.mix.mix-volume",
-      "Name": "Mix volume",
-      "Tooltip": "Step a mix up or down, or set it to a level",
-      "Icon": "imgs/actions/mix-volume",
-      "Controllers": [
-        "Keypad"
-      ],
-      "SupportedInMultiActions": true,
-      "States": [
-        {
-          "Image": "imgs/actions/mix-volume-key",
+          "Image": "imgs/actions/mix-key",
           "ShowTitle": false
         }
       ]

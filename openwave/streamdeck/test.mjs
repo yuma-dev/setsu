@@ -36,43 +36,71 @@ function logic() {
   assert.deepEqual(L.pickable(model, {}).channels.map(c => c.id), ['Wave Link Mic In 1', 'music'])
 
   // all mixes: closed tv send stays closed through a mute and unmute
-  const s = {channel: 'music', mix: 'all'}
-  const mute = L.channelMute(model, s)
+  const s = {channel: 'music', mix: 'all', press: 'toggle'}
+  const mute = L.press(model, 'channel', s)
   assert.deepEqual(mute.request.mixes, [{id: LOCAL, isMuted: true}, {id: STREAM, isMuted: true}])
   assert.deepEqual(mute.settings.restore, [LOCAL, STREAM])
-  L.applyChannel(model, mute.request)
-  assert.equal(L.channelState(model, s).muted, true)
-  const unmute = L.channelMute(model, mute.settings)
+  L.apply(model, 'channel', mute.request)
+  assert.equal(L.target(model, 'channel', s).muted, true)
+  const unmute = L.press(model, 'channel', mute.settings)
   assert.deepEqual(unmute.request.mixes, [{id: LOCAL, isMuted: false}, {id: STREAM, isMuted: false}])
-  L.applyChannel(model, unmute.request)
+  L.apply(model, 'channel', unmute.request)
   assert.equal(model.channels[2].mixes[2].isMuted, true)
 
   // one mix
-  assert.deepEqual(L.channelMute(model, {channel: 'music', mix: TV}).request.mixes, [{id: TV, isMuted: false}])
+  assert.deepEqual(L.press(model, 'channel', {channel: 'music', mix: TV, press: 'toggle'}).request.mixes, [{id: TV, isMuted: false}])
 
-  // steps move open sends only and clamp
-  const up = L.channelVolume(model, {channel: 'music', mix: 'all', step: -20})
-  assert.deepEqual(up.request.mixes, [{id: LOCAL, level: 0}, {id: STREAM, level: 0}])
-  L.applyChannel(model, up.request)
-  assert.equal(L.channelVolume(model, {channel: 'music', mix: 'all', step: -5}), null)
-  assert.deepEqual(L.channelVolume(model, {channel: 'music', mix: LOCAL, mode: 'set', value: 40}).request.mixes, [{id: LOCAL, level: 40}])
+  // steps move open sends only, clamp, and stop at the end
+  const down = L.press(model, 'channel', {channel: 'music', mix: 'all', press: 'adjust', step: -20})
+  assert.deepEqual(down.request.mixes, [{id: LOCAL, level: 0}, {id: STREAM, level: 0}])
+  L.apply(model, 'channel', down.request)
+  assert.equal(L.press(model, 'channel', {channel: 'music', mix: 'all', press: 'adjust', step: -4}), null)
 
-  assert.deepEqual(L.mixMute(model, {mix: TV}).request, {id: TV, isMuted: true})
-  assert.deepEqual(L.mixVolume(model, {mix: STREAM, step: 5}), null)
-  assert.deepEqual(L.mixVolume(model, {mix: STREAM, step: -5}).request, {id: STREAM, level: 95})
+  // set goes back to the level from before on the second press
+  const set = {channel: 'music', mix: LOCAL, press: 'set', value: 40}
+  const first = L.press(model, 'channel', set)
+  assert.deepEqual(first.request.mixes, [{id: LOCAL, level: 40}])
+  assert.equal(first.settings.previous, 0)
+  L.apply(model, 'channel', first.request)
+  const second = L.press(model, 'channel', first.settings)
+  assert.deepEqual(second.request.mixes, [{id: LOCAL, level: 0}])
+  assert.equal(second.settings.previous, undefined)
 
-  assert.equal(L.channelState(model, {channel: 'gone', mix: 'all'}), null)
-  assert.match(L.renderLevel(null, 'x'), /offline/)
-  assert.match(L.renderLevel({name: 'A&B <x>', muted: false, level: 50, available: true}, '+5'), /A&amp;B &lt;x&gt;/)
+  assert.deepEqual(L.press(model, 'mix', {mix: TV, press: 'toggle'}).request, {id: TV, isMuted: true})
+  assert.equal(L.press(model, 'mix', {mix: STREAM, press: 'adjust', step: 5}), null)
+  assert.deepEqual(L.press(model, 'mix', {mix: STREAM, press: 'adjust', step: -5}).request, {id: STREAM, level: 95})
 
-  const d = L.defaults('com.setsu.mix.channel-volume', model, {})
-  assert.deepEqual(d, {channel: 'music', mix: 'all', mode: 'step', step: 5})
+  assert.equal(L.target(model, 'channel', {channel: 'gone', mix: 'all'}), null)
+  assert.match(L.render(null, {}, 'x'), /Setsu Mix is off/)
+  const t = {kind: 'channel', id: 'music', name: 'A&B <x>', available: true, muted: false, level: 50}
+  assert.match(L.render(t, {style: 'static'}, '+5'), /A&amp;B &lt;x&gt;/)
+
+  // a stacked pair shows two windows of one slider
+  assert.equal(L.half({press: 'adjust', step: 5, style: 'vertical'}), 'top')
+  assert.equal(L.half({press: 'adjust', step: -4, style: 'vertical'}), 'bottom')
+  assert.equal(L.half({press: 'adjust', step: -4, style: 'horizontal'}), 'left')
+  assert.equal(L.half({press: 'toggle', style: 'vertical'}), 'full')
+  assert.match(L.render(t, {press: 'adjust', step: 5, style: 'vertical'}, '', 0.5), /viewBox="0 0 144 144"/)
+  assert.match(L.render(t, {press: 'adjust', step: -4, style: 'vertical'}, '', 0.5), /viewBox="0 144 144 144"/)
+  assert.match(L.render(t, {press: 'adjust', step: 5, style: 'horizontal'}, '', 0.5), /viewBox="144 0 144 144"/)
+
+  // meters: 60 db scale after the send level, nothing when muted, none for custom mixes
+  const meters = {mixes: [{id: 'music', peak: [1, 0.5]}], sources: [], master: [[0.1, 0.1], [0, 0]]}
+  const pct = pair => pair.map(v => Math.round(v * 100))
+  assert.deepEqual(pct(L.meterOf(meters, {...t, level: 100})), [100, 90])
+  assert.deepEqual(pct(L.meterOf(meters, {...t, level: 10})), [67, 57])
+  assert.deepEqual(L.meterOf(meters, {...t, muted: true}), [0, 0])
+  assert.deepEqual(pct(L.meterOf(meters, {kind: 'mix', id: LOCAL, level: 100})), [67, 67])
+  assert.equal(L.meterOf(meters, {kind: 'mix', id: TV, level: 100}), null)
+
+  assert.deepEqual(L.defaults('channel', model, {}), {channel: 'music', mix: 'all', press: 'toggle', step: 5, value: 100, style: 'static'})
 }
 
 // the engine side of headless.rs as far as the plugin uses it
 function fakeEngine() {
   const token = 'secret'
-  const state = {model: sample(), rev: 1, calls: [], waits: new Set()}
+  const state = {model: sample(), rev: 1, calls: [], waits: new Set(), meterReads: 0,
+    meters: {sources: [], mixes: [{id: 'music', peak: [0, 0]}], master: [[0, 0], [0, 0]]}}
   const bump = () => {
     state.rev++
     for (const w of state.waits) w()
@@ -103,12 +131,15 @@ function fakeEngine() {
           const answer = () => reply({ok: true, rev: state.rev, model: state.model})
           if (body.rev !== state.rev) answer()
           else state.waits.add(answer)
+        } else if (body.cmd === 'meters') {
+          state.meterReads++
+          reply({ok: true, ...state.meters})
         } else if (body.cmd === 'deck' && body.method === 'setChannel') {
-          L.applyChannel(state.model, body.params)
+          L.apply(state.model, 'channel', body.params)
           reply({ok: true, result: {}})
           bump()
         } else if (body.cmd === 'deck' && body.method === 'setMix') {
-          L.applyMix(state.model, body.params)
+          L.apply(state.model, 'mix', body.params)
           reply({ok: true, result: {}})
           bump()
         } else if (body.cmd === 'mic_mute') {
@@ -177,7 +208,7 @@ function fakeDeck() {
 }
 
 async function eventually(check, label) {
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < 250; i++) {
     try {
       return check()
     } catch {
@@ -208,17 +239,21 @@ async function plugin() {
       await deck.until(e => deck.events.indexOf(e) >= start && e.event === 'setImage' && e.context === context && test(image(e.payload.image)), label)
     }
 
-    appear('k1', 'channel-mute', {channel: 'music', mix: 'all'})
-    appear('k2', 'channel-volume', {channel: 'music', mix: 'all', mode: 'step', step: 5})
+    appear('k1', 'channel', {channel: 'music', mix: 'all', press: 'toggle', style: 'static'})
+    appear('k2', 'channel', {channel: 'music', mix: 'all', press: 'adjust', step: 5, style: 'static'})
     appear('k3', 'mic-mute')
     appear('k4', 'add-app')
-    appear('k5', 'mix-mute', {mix: TV})
+    appear('k5', 'mix', {mix: TV, press: 'toggle', style: 'static'})
     await settled('k2', svg => svg.includes('>12<'), 'music level 12')
-    await settled('k3', svg => svg.includes('mic live'), 'mic live')
+    await settled('k3', svg => svg.includes('>Live<'), 'mic live')
 
     // k4 got a default channel written back
     const set = await deck.until(e => e.event === 'setSettings' && e.context === 'k4', 'add-app defaults')
     assert.equal(set.payload.channel, 'music')
+
+    // static keys never ask for meters
+    await new Promise(r => setTimeout(r, 200))
+    assert.equal(engine.state.meterReads, 0)
 
     deck.send({event: 'keyDown', context: 'k2', payload: {}})
     await settled('k2', svg => svg.includes('>17<'), 'music level 17')
@@ -229,25 +264,38 @@ async function plugin() {
     assert.equal(engine.state.model.channels[2].mixes[2].level, 12, 'closed tv send keeps its level')
 
     deck.send({event: 'keyDown', context: 'k1', payload: {}})
-    await settled('k2', svg => svg.includes('muted'), 'music muted')
+    await settled('k2', svg => svg.includes('>Muted<'), 'music muted')
     const saved = await deck.until(e => e.event === 'setSettings' && e.context === 'k1' && e.payload.restore, 'restore saved')
     assert.deepEqual(saved.payload.restore, [LOCAL, STREAM])
-    // stream deck echoes settings back as didReceiveSettings on the next appear, the key keeps them meanwhile
     deck.send({event: 'keyDown', context: 'k1', payload: {}})
     await settled('k2', svg => svg.includes('>22<'), 'music back')
     await eventually(() => assert.equal(engine.state.model.channels[2].mixes[0].isMuted, false), 'engine unmuted')
     assert.equal(engine.state.model.channels[2].mixes[2].isMuted, true)
 
     deck.send({event: 'keyDown', context: 'k3', payload: {}})
-    await settled('k3', svg => svg.includes('mic muted'), 'mic muted')
+    await settled('k3', svg => svg.includes('>Muted<'), 'mic muted')
 
     deck.send({event: 'keyDown', context: 'k4', payload: {}})
     await deck.until(e => e.event === 'showOk' && e.context === 'k4', 'route ok')
 
+    // a slider key starts the meter loop, a loud peak fills its meter and it falls off after
+    appear('k6', 'channel', {channel: 'music', mix: 'all', press: 'adjust', step: 5, style: 'vertical'})
+    engine.state.meters.mixes[0].peak = [1, 1]
+    // the meter bar is drawn from its top edge, at 22 percent send level -60 db scale gives 0.78
+    // the left peak bar is drawn from its top edge, 22 percent send level on the 60 db scale gives 0.78
+    const meterTop = svg => Number(svg.match(/<rect x="72" y="([\d.]+)"[^>]*url\(#p\)/)?.[1] ?? 999)
+    await settled('k6', svg => meterTop(svg) < 110, 'meter up')
+    engine.state.meters.mixes[0].peak = [0, 0]
+    await settled('k6', svg => meterTop(svg) === 999, 'meter fell')
+    const reads = engine.state.meterReads
+    deck.send({event: 'willDisappear', context: 'k6', payload: {}})
+    await new Promise(r => setTimeout(r, 200))
+    assert.ok(engine.state.meterReads - reads <= 1, 'meter loop stops with the last slider key')
+
     // a change from elsewhere reaches the key through the parked wait
     engine.state.model.mixes[2].isMuted = true
     engine.bump()
-    await settled('k5', svg => svg.includes('#f0596b'), 'tv mix muted from outside')
+    await settled('k5', svg => svg.includes('>Muted<'), 'tv mix muted from outside')
 
     // the inspector gets the pickable lists
     deck.send({event: 'propertyInspectorDidAppear', context: 'k1', action: 'com.setsu.mix.channel-mute'})
@@ -256,7 +304,7 @@ async function plugin() {
 
     // engine restarts on a new port: keys show offline, then follow the new one
     await engine.kill()
-    await settled('k2', svg => svg.includes('offline'), 'offline')
+    await settled('k2', svg => svg.includes('Setsu Mix is off'), 'offline')
     const next = await fakeEngine()
     next.state.model.channels[2].mixes[0].level = 64
     fs.writeFileSync(path.join(appdata, 'OpenWave', 'control.json'), JSON.stringify({port: next.server.address().port, token: next.token, pid: 2}))

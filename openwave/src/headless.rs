@@ -7,10 +7,12 @@
 use crate::{Bus, Level, Mixer};
 use serde_json::{Value, json};
 use std::collections::hash_map::RandomState;
+use std::collections::HashMap;
 use std::hash::{BuildHasher, Hasher};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
@@ -28,6 +30,64 @@ const WAIT_MAX: Duration = Duration::from_secs(20);
 struct Request {
     body: Value,
     reply: Sender<Value>,
+}
+
+// peaks are held per reader until it reads them, so the panel and the deck plugin polling at
+// their own rates both see every peak instead of taking them from each other
+#[derive(Default)]
+struct MeterHold {
+    sources: Vec<(String, Option<usize>, [f32; 2])>,
+    mixes: Vec<(Arc<str>, [f32; 2])>,
+    master: [[f32; 2]; 2],
+    until: Option<Instant>,
+}
+
+fn max2(held: &mut [f32; 2], peak: [f32; 2]) {
+    for (held, peak) in held.iter_mut().zip(peak) {
+        *held = held.max(peak);
+    }
+}
+
+impl MeterHold {
+    fn fold(&mut self, levels: &crate::audio::Levels) {
+        if self.sources.len() != levels.sources.len()
+            || self.sources.iter().zip(&levels.sources).any(|(held, r)| held.0 != r.name || held.1 != r.channel)
+        {
+            self.sources = levels.sources.iter().map(|r| (r.name.to_string(), r.channel, [0.0; 2])).collect();
+        }
+        for (held, r) in self.sources.iter_mut().zip(&levels.sources) {
+            max2(&mut held.2, r.stereo_peak);
+        }
+        if self.mixes.len() != levels.virtual_readings.len()
+            || self.mixes.iter().zip(&levels.virtual_readings).any(|(held, r)| held.0 != r.id)
+        {
+            self.mixes = levels.virtual_readings.iter().map(|r| (r.id.clone(), [0.0; 2])).collect();
+        }
+        for (held, r) in self.mixes.iter_mut().zip(&levels.virtual_readings) {
+            max2(&mut held.1, r.peak);
+        }
+        for (held, peak) in self.master.iter_mut().zip(levels.mix_peak) {
+            max2(held, peak);
+        }
+    }
+
+    fn take(&mut self) -> Value {
+        let sources: Vec<Value> = self
+            .sources
+            .iter_mut()
+            .map(|(name, channel, peak)| {
+                // the deck plugin knows strips by their wl3 id
+                let id = channel.map(|c| crate::stream_deck::deck_id(crate::driver_mix::CHANNELS[c]));
+                json!({ "name": name, "channel": channel, "id": id, "peak": std::mem::take(peak) })
+            })
+            .collect();
+        let mixes: Vec<Value> = self
+            .mixes
+            .iter_mut()
+            .map(|(id, peak)| json!({ "id": &**id, "peak": std::mem::take(peak) }))
+            .collect();
+        json!({ "ok": true, "sources": sources, "mixes": mixes, "master": std::mem::take(&mut self.master) })
+    }
 }
 
 struct Waiter {
@@ -115,6 +175,7 @@ fn event_loop(
     let mut health = Health::new();
     let mut next_tick = Instant::now();
     let mut meters_until: Option<Instant> = None;
+    let mut meter_readers: HashMap<String, MeterHold> = HashMap::new();
     // the deck plugin long polls so its keys follow changes made anywhere without a poll loop
     let mut waiters: Vec<Waiter> = Vec::new();
     let mut deck_checked = Instant::now();
@@ -127,6 +188,13 @@ fn event_loop(
                         mixer.controls.set_ui_interval(Some(METER_TICK), snapshot_ready);
                     }
                     meters_until = Some(Instant::now() + METERS_HOLD);
+                    let reader = request.body["reader"].as_str().unwrap_or_default();
+                    let hold = meter_readers.entry(reader.to_owned()).or_default();
+                    hold.until = Some(Instant::now() + METERS_HOLD);
+                    fold_meters(mixer, &mut meter_readers);
+                    let reply = meter_readers.get_mut(reader).map(MeterHold::take).unwrap_or_default();
+                    let _ = request.reply.send(reply);
+                    continue;
                 }
                 if request.body["cmd"] == "wait" {
                     waiters.push(Waiter {
@@ -150,7 +218,13 @@ fn event_loop(
 
         if meters_until.is_some_and(|t| Instant::now() >= t) {
             meters_until = None;
+            meter_readers.clear();
             mixer.controls.set_ui_interval(None, snapshot_ready);
+        }
+        if !meter_readers.is_empty() {
+            let now = Instant::now();
+            meter_readers.retain(|_, hold| hold.until.is_some_and(|t| now < t));
+            fold_meters(mixer, &mut meter_readers);
         }
         // the meter tick runs at 60 hz, deck keys do not need that
         if !waiters.is_empty() && deck_checked.elapsed() >= IDLE_TICK {
@@ -254,7 +328,6 @@ fn edit_level(level: &mut Level, body: &Value) {
 fn handle(mixer: &mut Mixer, body: &Value) -> Value {
     match body["cmd"].as_str().unwrap_or_default() {
         "state" => state(mixer),
-        "meters" => meters(mixer),
         "quit" => json!({ "ok": true }),
         "stats" => json!({ "ok": true, "stats": Health::new().sample(mixer, None) }),
         "deck" => {
@@ -318,20 +391,12 @@ fn state(mixer: &Mixer) -> Value {
     })
 }
 
-fn meters(mixer: &mut Mixer) -> Value {
-    let Some(Ok(levels)) = &mut mixer.snapshot else {
-        return json!({ "ok": true, "sources": [], "mixes": [] });
-    };
-    let sources: Vec<Value> = levels
-        .sources
-        .iter()
-        .map(|r| json!({ "name": r.name, "channel": r.channel, "peak": r.stereo_peak }))
-        .collect();
-    let mixes: Vec<Value> =
-        levels.virtual_readings.iter().map(|r| json!({ "id": &*r.id, "peak": r.peak })).collect();
-    let reply =
-        json!({ "ok": true, "sources": sources, "mixes": mixes, "master": levels.mix_peak });
-    // peaks are held until read, same as the ui does after each frame
+fn fold_meters(mixer: &mut Mixer, readers: &mut HashMap<String, MeterHold>) {
+    let Some(Ok(levels)) = &mut mixer.snapshot else { return };
+    for hold in readers.values_mut() {
+        hold.fold(levels);
+    }
+    // the snapshot holds peaks until read, same as the ui does after each frame
     for reading in &mut levels.sources {
         reading.peak = 0.0;
         reading.stereo_peak = [0.0; 2];
@@ -340,7 +405,6 @@ fn meters(mixer: &mut Mixer) -> Value {
         reading.peak = [0.0; 2];
     }
     levels.mix_peak = [[0.0; 2]; 2];
-    reply
 }
 
 fn process_cpu() -> Duration {

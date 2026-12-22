@@ -15,9 +15,10 @@
 <body>
 <div class="row" id="channelRow"><label for="channel">Channel</label><select id="channel"></select></div>
 <div class="row" id="mixRow"><label for="mix">Mix</label><select id="mix"></select></div>
-<div class="row" id="modeRow"><label for="mode">Press</label><select id="mode"><option value="step">steps the level</option><option value="set">sets the level</option></select></div>
-<div class="row" id="stepRow"><label for="step">Step</label><input id="step" type="number" min="-50" max="50" step="1"></div>
+<div class="row" id="pressRow"><label for="press">Press</label><select id="press"><option value="toggle">toggles mute</option><option value="adjust">adjusts the level</option><option value="set">sets the level</option></select></div>
+<div class="row" id="stepRow"><label for="step">Step</label><input id="step" type="number" min="-100" max="100" step="1"></div>
 <div class="row" id="valueRow"><label for="value">Level</label><input id="value" type="number" min="0" max="100" step="1"></div>
+<div class="row" id="styleRow"><label for="style">Look</label><select id="style"><option value="static">level and mute</option><option value="vertical">vertical slider with meter</option><option value="horizontal">horizontal slider with meter</option></select></div>
 <p class="note" id="note"></p>
 <script>
 let socket, uuid, action, settings = {}, model = {channels: [], mixes: []}, online = true
@@ -26,29 +27,29 @@ const kind = () => action.slice(action.lastIndexOf('.') + 1)
 
 function show() {
   const k = kind()
-  const channel = ['channel-mute', 'channel-volume', 'add-app'].includes(k)
-  const mix = ['channel-mute', 'channel-volume', 'mix-mute', 'mix-volume'].includes(k)
-  const volume = k.endsWith('-volume')
-  $('channelRow').hidden = !channel
-  $('mixRow').hidden = !mix
-  $('modeRow').hidden = !volume
-  $('stepRow').hidden = !volume || settings.mode === 'set'
-  $('valueRow').hidden = !volume || settings.mode !== 'set'
+  const level = k === 'channel' || k === 'mix'
+  $('channelRow').hidden = !(k === 'channel' || k === 'add-app')
+  $('mixRow').hidden = !level
+  $('pressRow').hidden = !level
+  $('styleRow').hidden = !level
+  $('stepRow').hidden = !level || settings.press !== 'adjust'
+  $('valueRow').hidden = !level || settings.press !== 'set'
   // routing a microphone into a playback channel means nothing to windows
   const channels = k === 'add-app' ? model.channels.filter(c => !c.id.includes('Mic In')) : model.channels
   fill($('channel'), channels, settings.channel)
-  const mixes = k.startsWith('channel') ? [{id: 'all', name: 'All mixes'}, ...model.mixes] : model.mixes
+  const mixes = k === 'channel' ? [{id: 'all', name: 'All mixes'}, ...model.mixes] : model.mixes
   fill($('mix'), mixes, settings.mix)
-  $('mode').value = settings.mode || 'step'
+  $('press').value = settings.press || 'toggle'
   $('step').value = settings.step ?? 5
   $('value').value = settings.value ?? 100
-  const notes = {
-    'channel-mute': 'All mixes mutes every mix the channel plays in and unmutes the same ones again.',
-    'channel-volume': 'Use a negative step to turn it down. All mixes moves every unmuted mix.',
-    'mic-mute': 'Mutes the microphone in every mix.',
-    'add-app': 'Press while the app is in front. It stays in that channel from then on.',
-  }
-  $('note').textContent = notes[k] || ''
+  $('style').value = settings.style || 'static'
+  let note = ''
+  if (level && settings.press === 'adjust') note = 'A negative step turns it down. Put the up key above the down key, or right of it, and with a slider look the two show one slider.'
+  else if (level && settings.press === 'set') note = 'Pressing again goes back to the level from before.'
+  else if (k === 'channel') note = 'All mixes mutes every mix the channel plays in and unmutes the same ones again.'
+  else if (k === 'mic-mute') note = 'Mutes the microphone in every mix.'
+  else if (k === 'add-app') note = 'Press while the app is in front. It stays in that channel from then on.'
+  $('note').textContent = note
   if (!online) $('note').innerHTML = '<span class="off">Setsu Mix is not running.</span> ' + $('note').textContent
 }
 
@@ -62,11 +63,11 @@ function save() {
   socket.send(JSON.stringify({event: 'setSettings', context: uuid, payload: settings}))
 }
 
-for (const id of ['channel', 'mix', 'mode']) $(id).addEventListener('change', e => { settings[id] = e.target.value; save(); show() })
+for (const id of ['channel', 'mix', 'press', 'style']) $(id).addEventListener('change', e => { settings[id] = e.target.value; save(); show() })
 for (const id of ['step', 'value']) $(id).addEventListener('change', e => {
   const n = Math.round(Number(e.target.value))
   if (!Number.isFinite(n)) return
-  settings[id] = id === 'value' ? Math.max(0, Math.min(100, n)) : Math.max(-50, Math.min(50, n))
+  settings[id] = id === 'value' ? Math.max(0, Math.min(100, n)) : Math.max(-100, Math.min(100, n)) || 5
   save()
   show()
 })

@@ -6,10 +6,16 @@ import * as L from './logic.js'
 const args = {}
 for (let i = 2; i + 1 < process.argv.length; i += 2) args[process.argv[i].replace(/^-/, '')] = process.argv[i + 1]
 
+// 20 hz is what a deck key can show without the app falling behind, and the engine holds the
+// peaks between reads so nothing is missed
+const METER_MS = 50
+// meters fall at about 24 db a second instead of dropping to silence between two reads
+const RELEASE = 0.02
+
 const engine = new Engine()
-// context -> {action, settings, last image}
+// context -> {action, settings, image, meter}
 const keys = new Map()
-let deck
+let deck, meters = null, meterTimer = null, meterBusy = false
 
 const kind = action => action.slice(action.lastIndexOf('.') + 1)
 
@@ -28,28 +34,22 @@ function draw(context) {
   if (!key) return
   const model = engine.model
   const s = key.settings
+  const k = kind(key.action)
   let svg
-  if (!model) svg = L.renderOffline(kind(key.action).replace('-', ' '))
-  else switch (kind(key.action)) {
-    case 'channel-mute':
-      svg = L.renderLevel(L.channelState(model, s), L.caption(model, s, 'mute'), 'mute')
-      break
-    case 'channel-volume':
-      svg = L.renderLevel(L.channelState(model, s), L.caption(model, s, 'volume'), 'volume')
-      break
-    case 'mix-mute':
-      svg = L.renderLevel(L.mixState(model, s), 'mix', 'mute')
-      break
-    case 'mix-volume':
-      svg = L.renderLevel(L.mixState(model, s), L.stepText(s), 'volume')
-      break
-    case 'mic-mute':
-      svg = L.renderMic(model.micMuted)
-      break
-    case 'add-app':
-      svg = L.renderAddApp(L.findChannel(model, s.channel)?.name)
-      break
-  }
+  if (!model) svg = L.renderOffline(k.replace('-', ' '))
+  else if (k === 'channel' || k === 'mix') {
+    const t = L.target(model, k, s)
+    let meter = null
+    if (L.usesMeter(s)) {
+      const now = L.meterOf(meters, t)
+      const before = key.meter || [0, 0]
+      // quantized so a steady signal does not redraw the key every frame
+      meter = now && now.map((v, i) => Math.round(Math.max(v, before[i] - RELEASE) * 50) / 50)
+      key.meter = meter
+    }
+    svg = L.render(t, s, L.caption(model, k, s), meter)
+  } else if (k === 'mic-mute') svg = L.renderMic(model.micMuted)
+  else if (k === 'add-app') svg = L.renderAddApp(L.findChannel(model, s.channel))
   if (svg && svg !== key.image) {
     key.image = svg
     send('setImage', context, {image: L.image(svg), target: 0})
@@ -71,41 +71,52 @@ async function press(context) {
   const model = engine.model
   if (!key) return
   const s = key.settings
+  const k = kind(key.action)
   try {
-    switch (kind(key.action)) {
-      case 'channel-mute':
-      case 'channel-volume': {
-        const change = kind(key.action) === 'channel-mute' ? L.channelMute(model, s) : L.channelVolume(model, s)
-        if (!change) return
-        if (change.settings) save(context, change.settings)
-        L.applyChannel(model, change.request)
-        drawAll()
-        await engine.deck('setChannel', change.request)
-        break
-      }
-      case 'mix-mute':
-      case 'mix-volume': {
-        const change = kind(key.action) === 'mix-mute' ? L.mixMute(model, s) : L.mixVolume(model, s)
-        if (!change) return
-        L.applyMix(model, change.request)
-        drawAll()
-        await engine.deck('setMix', change.request)
-        break
-      }
-      case 'mic-mute': {
-        const reply = await engine.call({cmd: 'mic_mute'})
-        if (model) model.micMuted = reply.muted
-        drawAll()
-        break
-      }
-      case 'add-app':
-        if (!s.channel) throw new Error('no channel')
-        await engine.call({cmd: 'route', channel: s.channel})
-        send('showOk', context)
-        break
+    if (k === 'channel' || k === 'mix') {
+      if (!model) throw new Error('offline')
+      const change = L.press(model, k, s)
+      if (!change) return
+      if (change.settings) save(context, change.settings)
+      if (!change.request) return
+      L.apply(model, k, change.request)
+      drawAll()
+      await engine.deck(k === 'channel' ? 'setChannel' : 'setMix', change.request)
+    } else if (k === 'mic-mute') {
+      const reply = await engine.call({cmd: 'mic_mute'})
+      if (model) model.micMuted = reply.muted
+      drawAll()
+    } else if (k === 'add-app') {
+      if (!s.channel) throw new Error('no channel')
+      await engine.call({cmd: 'route', channel: s.channel})
+      send('showOk', context)
     }
   } catch {
     send('showAlert', context)
+  }
+}
+
+async function readMeters() {
+  if (meterBusy || !engine.online) return
+  meterBusy = true
+  try {
+    meters = await engine.call({cmd: 'meters', reader: 'deck'})
+  } catch {
+    meters = null
+  } finally {
+    meterBusy = false
+  }
+  for (const [context, key] of keys) if (L.usesMeter(key.settings)) draw(context)
+}
+
+// meters cost the engine a 60 hz snapshot, so they only run while a slider key is on screen
+function meterLoop() {
+  const wanted = engine.online && [...keys.values()].some(k => L.usesMeter(k.settings))
+  if (wanted && !meterTimer) meterTimer = setInterval(readMeters, METER_MS)
+  if (!wanted && meterTimer) {
+    clearInterval(meterTimer)
+    meterTimer = null
+    meters = null
   }
 }
 
@@ -114,10 +125,11 @@ function inspectorData(key) {
 }
 
 function appear(context, action, settings) {
-  const fresh = L.defaults(action, engine.model, settings || {})
-  keys.set(context, {action, settings: fresh, image: null})
+  const fresh = L.defaults(kind(action), engine.model, settings || {})
+  keys.set(context, {action, settings: fresh, image: null, meter: null})
   if (JSON.stringify(fresh) !== JSON.stringify(settings || {})) send('setSettings', context, fresh)
   engine.watch(true)
+  meterLoop()
   draw(context)
 }
 
@@ -130,12 +142,14 @@ function handle(message) {
     case 'willDisappear':
       keys.delete(context)
       if (!keys.size) engine.watch(false)
+      meterLoop()
       break
     case 'didReceiveSettings': {
       const key = keys.get(context)
       if (!key) break
       key.settings = payload?.settings || {}
       key.image = null
+      meterLoop()
       draw(context)
       break
     }
@@ -158,12 +172,16 @@ function handle(message) {
 engine.on('model', () => {
   // keys dropped before the engine answered get their defaults now
   for (const [context, key] of keys) {
-    const fresh = L.defaults(key.action, engine.model, key.settings)
+    const fresh = L.defaults(kind(key.action), engine.model, key.settings)
     if (JSON.stringify(fresh) !== JSON.stringify(key.settings)) save(context, fresh)
   }
   drawAll()
 })
-engine.on('offline', drawAll)
+engine.on('online', meterLoop)
+engine.on('offline', () => {
+  meterLoop()
+  drawAll()
+})
 engine.start()
 
 function open() {
