@@ -95,6 +95,13 @@ impl AppIconCache {
     }
 }
 
+/// 32 px rgba for the control socket (`app_icons`), the same lookup the panel uses. needs com on
+/// the calling thread
+pub fn rgba(path: &Path) -> Option<(u32, u32, Vec<u8>)> {
+    let pixels = extract_exe_icon(path)?;
+    Some((pixels.width(), pixels.height(), pixels.as_bytes().to_vec()))
+}
+
 fn extract_exe_icon(path: &Path) -> Option<Pixels> {
     let wide: Vec<u16> = OsStr::new(path).encode_wide().chain(std::iter::once(0)).collect();
     let mut info = SHFILEINFOW::default();

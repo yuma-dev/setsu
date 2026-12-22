@@ -271,6 +271,44 @@ pub fn rename_virtual_endpoint(
     set_description(&device.get_id().map_err(|error| error.to_string())?, name)
 }
 
+// the "(Setsu Mix)" in "Speakers (Music (Setsu Mix))". windows keeps the name it saw the first time
+// a device instance attached, so devices from before the rename come back as "(OpenWave)" after
+// every reattach (a --repair did it on 2026-12-22) whatever the usb strings say now
+pub fn brand_label(device: &Device, name: &str) -> Result<(), String> {
+    const ADAPTER_LABEL: PROPERTYKEY = PROPERTYKEY {
+        fmtid: GUID::from_u128(0xb3f8fa53_0004_438e_9003_51a46e139bfc),
+        pid: 6,
+    };
+    let want = format!("{name} (Setsu Mix)");
+    let store = unsafe { device.as_immdevice().OpenPropertyStore(STGM_READ) }
+        .map_err(|error| error.to_string())?;
+    let current = unsafe { store.GetValue(&ADAPTER_LABEL) }
+        .ok()
+        .and_then(|value| BSTR::try_from(&value).ok())
+        .map(|value| value.to_string());
+    if current.as_deref() == Some(want.as_str()) {
+        return Ok(());
+    }
+    let id = HSTRING::from(device.get_id().map_err(|error| error.to_string())?);
+    let policy: IEndpointPolicy = unsafe { CoCreateInstance(&POLICY, None, CLSCTX_ALL) }
+        .map_err(|error| error.to_string())?;
+    let text = PROPVARIANT::from(want.as_str());
+    let mut property = PROPVARIANT::default();
+    unsafe {
+        PropVariantChangeType(&mut property, &text, PVCHF_DEFAULT, VT_LPWSTR)
+            .map_err(|error| format!("convert: {error}"))?;
+        (policy.vtable().set_property)(
+            policy.as_raw(),
+            PCWSTR(id.as_ptr()),
+            BOOL(0),
+            &ADAPTER_LABEL,
+            &property,
+        )
+        .ok()
+        .map_err(|error| error.to_string())
+    }
+}
+
 // win11 puts Voice Clarity (VocaEffectPack) on every new mic endpoint, which noise-suppresses whole mixes.
 // same switch as "audio enhancements: off": PKEY_AudioEndpoint_Disable_SysFx = 1, written to both stores
 pub fn disable_effects(device: &Device) -> Result<(), String> {

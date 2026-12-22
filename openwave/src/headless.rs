@@ -122,6 +122,7 @@ pub fn run(mut mixer: Mixer, devices: VirtualDevices) -> Result<(), Box<dyn std:
     mixer.apply_config();
     mixer.pending_effects_restore = true;
 
+    recent::watch();
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let port = listener.local_addr()?.port();
     let token = token();
@@ -302,6 +303,14 @@ fn serve_client(stream: TcpStream, token: &str, tx: &Sender<Request>) {
             continue;
         }
         // the app list and app moves talk to windows too, only the remembered rule goes to the loop
+        if body["cmd"] == "app_icons" {
+            let mut reply = app_icons(&body);
+            reply["id"] = id;
+            if writeln!(writer, "{reply}").is_err() {
+                return;
+            }
+            continue;
+        }
         if body["cmd"] == "apps" || body["cmd"] == "app_route" {
             let reply = match apps_command(&body) {
                 Ok(Some(remember)) => {
@@ -335,16 +344,123 @@ fn wait_apps(update: &crate::app_routing::Update) -> Result<crate::app_routing::
     update.result.recv_timeout(Duration::from_secs(5)).map_err(|_| "Windows did not list the apps in time".to_string())?
 }
 
-// apps playing sound right now, grouped by exe, with the source each one plays into
-// (a source id, a wave channel name, "Other Windows device", or null for the windows default)
+// apps with an audio session, grouped by exe, with the source each one plays into (a source id, a
+// wave channel name, "Other Windows device", or null for the windows default). `active` = playing
+// now, `played` = unix seconds it was last heard. apps heard in the last hour that have closed come
+// along with pid null, so the sidebar can still sort them for their next start
 fn list_apps() -> Result<Value, String> {
     let state = wait_apps(&crate::app_routing::update(None))?;
-    let apps: Vec<Value> = state
+    let heard = recent::note(&state.applications);
+    let mut running = std::collections::HashSet::new();
+    let mut apps: Vec<Value> = state
         .applications
         .iter()
-        .map(|app| json!({ "name": app.name, "path": app.exe_path(), "pid": app.pid, "route": app.route }))
+        .map(|app| {
+            let key = app.exe_path().to_string_lossy().to_lowercase();
+            let played = heard.get(&key).map(|(_, at)| *at);
+            running.insert(key);
+            json!({ "name": app.name, "path": app.exe_path(), "pid": app.pid, "route": app.route, "active": app.active, "played": played })
+        })
         .collect();
+    for (key, (path, at)) in &heard {
+        if running.contains(key) {
+            continue;
+        }
+        let name = std::path::Path::new(path).file_stem().and_then(|n| n.to_str()).unwrap_or("Application");
+        apps.push(json!({ "name": name, "path": path, "pid": null, "route": null, "active": false, "played": at }));
+    }
     Ok(json!({ "ok": true, "apps": apps }))
+}
+
+// when each app was last heard. windows only says which sessions are playing right now, so a
+// thread asks every 10 s. kept for an hour and in recent_apps.json, so an engine update keeps it
+mod recent {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+    const KEEP_SECS: u64 = 3600;
+    type Heard = HashMap<String, (String, u64)>;
+    static HEARD: OnceLock<Mutex<(Heard, Option<Instant>)>> = OnceLock::new();
+
+    fn file() -> Option<std::path::PathBuf> {
+        std::env::var_os("APPDATA").map(|d| std::path::PathBuf::from(d).join("OpenWave").join("recent_apps.json"))
+    }
+    fn now() -> u64 {
+        SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    }
+    fn heard() -> &'static Mutex<(Heard, Option<Instant>)> {
+        HEARD.get_or_init(|| {
+            let saved: Heard = file()
+                .and_then(|f| std::fs::read(f).ok())
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                .unwrap_or_default();
+            Mutex::new((saved, None))
+        })
+    }
+
+    /// marks the playing ones, drops what is older than an hour, gives back the rest
+    pub(super) fn note(apps: &[crate::app_routing::Application]) -> Heard {
+        let now = now();
+        let Ok(mut guard) = heard().lock() else { return Heard::new() };
+        let (map, saved_at) = &mut *guard;
+        let before = map.len();
+        for app in apps.iter().filter(|a| a.active) {
+            let path = app.exe_path().to_string_lossy().into_owned();
+            map.insert(path.to_lowercase(), (path, now));
+        }
+        map.retain(|_, (_, at)| now.saturating_sub(*at) <= KEEP_SECS);
+        // a write a minute at most, only the set of apps changing goes out at once
+        if map.len() != before || saved_at.is_none_or(|t| t.elapsed() > Duration::from_secs(60)) {
+            *saved_at = Some(Instant::now());
+            if let Some(f) = file() {
+                let _ = std::fs::write(&f, serde_json::to_vec(map).unwrap_or_default());
+            }
+        }
+        map.clone()
+    }
+
+    pub(super) fn watch() {
+        let _ = std::thread::Builder::new().name("recent-apps".into()).spawn(|| loop {
+            std::thread::sleep(Duration::from_secs(10));
+            if let Ok(state) = super::wait_apps(&crate::app_routing::update(None)) {
+                note(&state.applications);
+            }
+        });
+    }
+}
+
+// exe icons for the mix page. electron's getFileIcon hands back the generic window icon for many
+// exes (hynite, helium, tv view), the shell lookup the panel uses does not
+fn app_icons(body: &Value) -> Value {
+    use base64::Engine as _;
+    let paths: Vec<String> = body["paths"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| p.as_str())
+        .filter(|p| p.to_ascii_lowercase().ends_with(".exe") && std::path::Path::new(p).is_file())
+        .take(64)
+        .map(str::to_owned)
+        .collect();
+    let icons = std::thread::spawn(move || {
+        use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+        let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+        let mut icons = serde_json::Map::new();
+        for path in paths {
+            if let Some((w, h, rgba)) = crate::app_icons::rgba(std::path::Path::new(&path)) {
+                let data = base64::engine::general_purpose::STANDARD.encode(rgba);
+                icons.insert(path, json!({ "w": w, "h": h, "rgba": data }));
+            }
+        }
+        if com {
+            unsafe { CoUninitialize() };
+        }
+        icons
+    })
+    .join()
+    .unwrap_or_default();
+    json!({ "ok": true, "icons": icons })
 }
 
 // app_route {path, channel}: moves every running copy of that exe, channel null sends it back to the
@@ -356,12 +472,16 @@ fn apps_command(body: &Value) -> Result<Option<Value>, String> {
     let path = body["path"].as_str().filter(|p| !p.is_empty()).ok_or("path")?;
     let channel = body["channel"].as_str().map(str::to_owned);
     let state = wait_apps(&crate::app_routing::update(None))?;
-    let app = state
+    // an app that closed is only remembered, its next start plays into the source
+    if let Some(app) = state
         .applications
         .into_iter()
         .find(|app| app.exe_path().to_string_lossy().eq_ignore_ascii_case(path))
-        .ok_or("That app is not playing anything right now")?;
-    wait_apps(&crate::app_routing::update(Some((app, channel.clone()))))?;
+    {
+        wait_apps(&crate::app_routing::update(Some((app, channel.clone()))))?;
+    } else if !std::path::Path::new(path).is_file() {
+        return Err("That app is not on this PC anymore".into());
+    }
     Ok(Some(json!({ "cmd": "remember_route", "path": path, "channel": channel })))
 }
 

@@ -269,7 +269,26 @@ fn apply(
     }
     pcm.extend(reopened);
     pcm.extend(created);
+    brand_labels(config.devices.iter().map(|endpoint| endpoint.spec.clone()).collect());
     Ok(())
+}
+
+// every device, also the ones the service kept: after a service restart those come back under
+// windows' old "(OpenWave)" name and no attach above sees them. off the apply path, an endpoint can
+// still be coming up
+fn brand_labels(specs: Vec<VirtualDeviceSpec>) {
+    std::thread::spawn(move || {
+        if wasapi::initialize_mta().is_err() {
+            return;
+        }
+        for spec in specs {
+            let result = crate::wave_endpoints::wait_virtual_endpoint(&spec)
+                .and_then(|device| crate::wave_endpoints::brand_label(&device, &spec.name));
+            if let Err(error) = result {
+                eprintln!("{}: label stays ({error})", spec.name);
+            }
+        }
+    });
 }
 
 pub(crate) fn new_endpoint(

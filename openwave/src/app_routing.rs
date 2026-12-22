@@ -30,6 +30,8 @@ pub struct Application {
     path: String,
     instances: Vec<u32>,
     pub route: Option<String>,
+    /// a session of this app is playing right now, not just open
+    pub active: bool,
 }
 
 impl Application {
@@ -39,7 +41,7 @@ impl Application {
             .and_then(|name| name.to_str())
             .unwrap_or("Application")
             .to_owned();
-        Self { pid, name, path, instances: vec![pid], route: None }
+        Self { pid, name, path, instances: vec![pid], route: None, active: false }
     }
 
     pub fn exe_path(&self) -> &Path {
@@ -332,7 +334,10 @@ pub fn update(change: Option<Change>) -> Update {
                 let key = (app.path.to_lowercase(), selected);
                 grouped
                     .entry(key)
-                    .and_modify(|group| group.instances.push(app.pid))
+                    .and_modify(|group| {
+                        group.instances.push(app.pid);
+                        group.active |= app.active;
+                    })
                     .or_insert_with_key(|(_, selected)| {
                         app.route = selected.as_deref().map(|endpoint| {
                             outputs.channel(endpoint).unwrap_or("Other Windows device").to_owned()
@@ -389,7 +394,7 @@ impl Outputs {
     }
 
     fn applications(&self) -> Applications {
-        let mut apps = BTreeMap::new();
+        let mut apps = BTreeMap::<u32, Application>::new();
         for device in &self.devices {
             let Ok(sessions) = device
                 .get_iaudiosessionmanager()
@@ -398,16 +403,21 @@ impl Outputs {
                 continue;
             };
             for session in (&sessions).into_iter().flatten() {
-                if matches!(session.get_state(), Ok(SessionState::Expired)) {
+                let state = session.get_state();
+                if matches!(state, Ok(SessionState::Expired)) {
                     continue;
                 }
-                if let Ok(pid) = session.get_process_id()
-                    && pid != 0
-                    && pid != std::process::id()
-                    && !apps.contains_key(&pid)
-                    && let Some(path) = process_path(pid)
-                {
-                    apps.insert(pid, Application::new(pid, path));
+                let active = matches!(state, Ok(SessionState::Active));
+                let Ok(pid) = session.get_process_id() else { continue };
+                if pid == 0 || pid == std::process::id() {
+                    continue;
+                }
+                if let Some(app) = apps.get_mut(&pid) {
+                    app.active |= active;
+                } else if let Some(path) = process_path(pid) {
+                    let mut app = Application::new(pid, path);
+                    app.active = active;
+                    apps.insert(pid, app);
                 }
             }
         }

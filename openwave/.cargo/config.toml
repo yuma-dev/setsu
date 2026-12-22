@@ -1,2 +1,7 @@
 [alias]
 x = "run --manifest-path xtask/Cargo.toml --"
+
+# no link timestamp in the exes, so the same code gives the same bytes. setsu compares hashes of the
+# bundled and installed engine to tell when an update is staged already (main/mix/setsu.js)
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "link-arg=/Brepro"]

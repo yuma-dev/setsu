@@ -33,6 +33,11 @@ fn main() {
     let version =
         env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| format!("{major}.{minor}.{patch}"));
 
+    // what the service exes are, apart from the package version they also carry. setsu offers a
+    // --repair (uac, the devices drop) only when the bundled one is higher than the installed one
+    // (main/mix/setsu.js), so bump it with any change to the service or openwave-vdev, and only then
+    const SERVICE_REVISION: u32 = 1;
+
     let bins = [
         ("openwave", "Setsu Mix Audio Mixer", "openwave.exe", true),
         ("openwave-vdev", "Setsu Mix Virtual Audio Device Helper", "openwave-vdev.exe", false),
@@ -44,6 +49,11 @@ fn main() {
         let rc_path = out_dir.join(format!("{bin_name}.rc"));
         let res_path = out_dir.join(format!("{bin_name}.res"));
         let icon_line = if include_icon { "1 ICON \"assets\\\\openwave.ico\"\r\n\r\n" } else { "" };
+        let revision_line = if bin_name.starts_with("openwave-vdev") {
+            format!("            VALUE \"ServiceRevision\", \"{SERVICE_REVISION}\\0\"\r\n")
+        } else {
+            String::new()
+        };
         let rc_source = format!(
             "{icon_line}1 VERSIONINFO\r\n\
 FILEVERSION {major},{minor},{patch},0\r\n\
@@ -66,6 +76,7 @@ BEGIN\r\n\
             VALUE \"OriginalFilename\", \"{filename}\\0\"\r\n\
             VALUE \"ProductName\", \"Setsu Mix\\0\"\r\n\
             VALUE \"ProductVersion\", \"{version}\\0\"\r\n\
+{revision_line}\
         END\r\n\
     END\r\n\
     BLOCK \"VarFileInfo\"\r\n\
