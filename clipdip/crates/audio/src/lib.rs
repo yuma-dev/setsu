@@ -515,6 +515,40 @@ pub fn list_devices() -> Result<Vec<AudioDeviceInfo>> {
     Ok(devices)
 }
 
+/// Whether a stream on this endpoint would open right now. Windows lists an endpoint as active a
+/// few seconds before (and after) it works, opening it then fails with 0x88890004.
+/// `None` = system default.
+pub fn can_open(kind: AudioKind, device_id: Option<&str>) -> bool {
+    let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    let _com_guard = hr.is_ok().then_some(ComUninitGuard);
+    let open = || -> windows::core::Result<()> {
+        unsafe {
+            let enumerator: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let device = match (device_id, kind) {
+                (Some(id), _) => enumerator.GetDevice(&windows::core::HSTRING::from(id))?,
+                (None, AudioKind::SystemLoopback) => {
+                    enumerator.GetDefaultAudioEndpoint(eRender, eConsole)?
+                }
+                (None, AudioKind::Microphone) => {
+                    enumerator.GetDefaultAudioEndpoint(eCapture, eConsole)?
+                }
+            };
+            let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
+            let format = client.GetMixFormat()?;
+            let flags = match kind {
+                AudioKind::SystemLoopback => AUDCLNT_STREAMFLAGS_LOOPBACK,
+                AudioKind::Microphone => 0,
+            };
+            let result =
+                client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 2_000_000, 0, format, None);
+            CoTaskMemFree(Some(format as *const _));
+            result
+        }
+    };
+    open().is_ok()
+}
+
 /// PKEY_Device_FriendlyName; hand-defined to avoid the FunctionDiscovery feature for one value.
 const PKEY_DEVICE_FRIENDLY_NAME: PROPERTYKEY = PROPERTYKEY {
     fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),

@@ -1715,14 +1715,22 @@ fn clear_audio_status(app: &AppHandle) {
     }
 }
 
-/// would restarting improve any audio source? returns a log reason or None: a
-/// better candidate appeared, a dead source could start, or an unpinned stream is stuck on a stale default.
-fn audio_restart_reason(states: &[clipdip_core::pipeline::AudioSourceState]) -> Option<String> {
+enum AudioCheck {
+    Fine,
+    /// something better is listed but does not open yet
+    NotReady,
+    Restart(String),
+}
+
+/// would restarting improve any audio source? the log reason is one of: a better candidate
+/// appeared, a dead source could start, or an unpinned stream is stuck on a stale default.
+fn check_audio(states: &[clipdip_core::pipeline::AudioSourceState]) -> AudioCheck {
+    let mut not_ready = false;
     let devices = match clipdip_audio::list_devices() {
         Ok(d) => d,
         Err(e) => {
             warn!("device re-evaluation skipped, list_devices failed: {e:#}");
-            return None;
+            return AudioCheck::Fine;
         }
     };
     for st in states {
@@ -1749,15 +1757,16 @@ fn audio_restart_reason(states: &[clipdip_core::pipeline::AudioSourceState]) -> 
         // the primary may sit under a new id by now (usb re-enumeration); same
         // lookup the pipeline does, so the restart it triggers actually opens it
         let available = |rank: usize, cand: &Option<String>| match cand {
-            None => default_id.is_some(),
+            None => default_id.clone(),
             Some(id) if rank == 0 => clipdip_core::pipeline::resolve_pinned_device(
                 st.kind,
                 id,
                 st.primary_name.as_deref(),
                 &devices,
             )
-            .is_some_and(|d| d.flow == flow),
-            Some(id) => devices.iter().any(|d| d.flow == flow && d.id == *id),
+            .filter(|d| d.flow == flow)
+            .map(|d| d.id.clone()),
+            Some(id) => devices.iter().any(|d| d.flow == flow && d.id == *id).then(|| id.clone()),
         };
         // Anything strictly better than what's running (everything, when
         // nothing is running) that is present now justifies a restart.
@@ -1766,8 +1775,13 @@ fn audio_restart_reason(states: &[clipdip_core::pipeline::AudioSourceState]) -> 
             if rank >= limit {
                 break;
             }
-            if available(rank, cand) {
-                return Some(if st.silent() {
+            if let Some(id) = available(rank, cand) {
+                // a restart throws the replay buffer away, so only for a device that works
+                if !clipdip_audio::can_open(st.kind, Some(&id)) {
+                    not_ready = true;
+                    continue;
+                }
+                return AudioCheck::Restart(if st.silent() {
                     format!("a {:?} device is available again", st.kind)
                 } else {
                     format!("a higher-priority {:?} device is available", st.kind)
@@ -1779,12 +1793,32 @@ fn audio_restart_reason(states: &[clipdip_core::pipeline::AudioSourceState]) -> 
         if st.rank.is_some_and(|r| candidates.get(r).is_some_and(|c| c.is_none())) {
             if let (Some(def), Some(used)) = (default_id.as_deref(), st.using_id.as_deref()) {
                 if def != used {
-                    return Some(format!("default {:?} endpoint changed", st.kind));
+                    if clipdip_audio::can_open(st.kind, Some(def)) {
+                        return AudioCheck::Restart(format!(
+                            "default {:?} endpoint changed",
+                            st.kind
+                        ));
+                    }
+                    not_ready = true;
                 }
             }
         }
     }
-    None
+    if not_ready { AudioCheck::NotReady } else { AudioCheck::Fine }
+}
+
+/// how long to hold off the next audio restart, for a headset that keeps cycling. four in ten
+/// minutes are free, then the gap doubles from a minute. it used to stop for the rest of the ten
+/// minutes, and a mixer update used up all four before its devices were back: clips had silent tracks
+fn audio_restart_wait(
+    restarts: &[std::time::Instant],
+    now: std::time::Instant,
+) -> std::time::Duration {
+    let Some(last) = restarts.last().filter(|_| restarts.len() >= 4) else {
+        return std::time::Duration::ZERO;
+    };
+    let gap = std::time::Duration::from_secs(60 << (restarts.len() - 4).min(3));
+    gap.saturating_sub(now.duration_since(*last))
 }
 
 /// writes back pins the pipeline opened under a different id than configured, or
@@ -1855,15 +1889,16 @@ fn spawn_audio_device_watcher(loop_tx: crossbeam_channel::Sender<LoopEvent>) {
             let mut last = first;
             // wait for the burst to go quiet, not a fixed window from the first event. a virtual
             // mixer restart (setsu mix) brings ~11 endpoints back over ~10 s, a fixed 2 s window
-            // restarted on the first one and the rest landed mid start
+            // restarted on the first one and the rest landed mid start. up to 2.5 s between two of
+            // them on a busy pc
             let started = std::time::Instant::now();
             loop {
                 let now = std::time::Instant::now();
-                let cap = started + std::time::Duration::from_secs(15);
+                let cap = started + std::time::Duration::from_secs(30);
                 if now >= cap {
                     break;
                 }
-                let quiet = std::time::Duration::from_millis(1500).min(cap - now);
+                let quiet = std::time::Duration::from_secs(3).min(cap - now);
                 match rx.recv_timeout(quiet) {
                     Ok(ev) => last = ev,
                     Err(_) => break,
@@ -2486,6 +2521,9 @@ fn run_capture_loop(
     // a mid-recording device change parks here until the recording ends
     let mut audio_restart_deferred = false;
 
+    // looks at a device that is listed but does not open, each one waits twice as long
+    let mut audio_not_ready = 0u32;
+
     // one delayed AudioDevicesChanged at a time, see schedule_audio_recheck
     let audio_recheck_pending = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
 
@@ -2939,7 +2977,16 @@ fn run_capture_loop(
                         continue;
                     }
                     let states = p.audio_states();
-                    let Some(reason) = audio_restart_reason(&states) else {
+                    let check = check_audio(&states);
+                    if matches!(check, AudioCheck::NotReady) {
+                        let secs = (5 << audio_not_ready.min(6)).min(300);
+                        audio_not_ready += 1;
+                        info!("an audio device does not open yet, looking again in {secs} s");
+                        schedule_audio_recheck(&ev_tx, &audio_recheck_pending, secs);
+                    } else {
+                        audio_not_ready = 0;
+                    }
+                    let AudioCheck::Restart(reason) = check else {
                         // no restart needed, but states may have changed (a device died
                         // with no fallback); tell the user and keep status honest.
                         notify_audio_state_changes(
@@ -2952,16 +2999,15 @@ fn run_capture_loop(
                         last_audio_states = Some(states);
                         continue;
                     };
-                    // storm guard for a flapping device (headset cycling): at most 4 audio-driven
-                    // restarts per 10 min
+                    // storm guard for a flapping device (headset cycling)
                     let now = std::time::Instant::now();
                     audio_restarts
                         .retain(|t| now.duration_since(*t) < std::time::Duration::from_secs(600));
-                    if audio_restarts.len() >= 4 {
-                        // skipping used to be final, the sources stayed missing until the
-                        // next device event and clips lost tracks. look again once it settles
-                        warn!("audio device flapping — skipping restart ({reason})");
-                        schedule_audio_recheck(&ev_tx, &audio_recheck_pending, 60);
+                    let wait = audio_restart_wait(&audio_restarts, now);
+                    if !wait.is_zero() {
+                        let secs = wait.as_secs() + 1;
+                        warn!("audio device flapping, restart in {secs} s ({reason})");
+                        schedule_audio_recheck(&ev_tx, &audio_recheck_pending, secs);
                         continue;
                     }
                     audio_restarts.push(now);
@@ -4198,6 +4244,20 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn audio_restarts_slow_down_but_never_stop() {
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let at = |secs| start + Duration::from_secs(secs);
+        let mut restarts = vec![at(0), at(4), at(6)];
+        assert_eq!(super::audio_restart_wait(&restarts, at(9)), Duration::ZERO);
+        restarts.push(at(10));
+        assert_eq!(super::audio_restart_wait(&restarts, at(20)), Duration::from_secs(50));
+        assert_eq!(super::audio_restart_wait(&restarts, at(70)), Duration::ZERO);
+        restarts.push(at(70));
+        assert_eq!(super::audio_restart_wait(&restarts, at(70)), Duration::from_secs(120));
+    }
+
     #[test]
     fn scrub_old_key_lines_once() {
         let dir = std::env::temp_dir().join(format!("clipdip-keys-test-{}", std::process::id()));
