@@ -46,8 +46,9 @@ async function servesRepo(port, probe) {
   return (await get(`/@fs/${repo.replace(/\\/g, '/')}/package.json`)) && (await get(probe));
 }
 
-async function pickPort(port, label, probe) {
+async function pickPort(port, label, probe, taken) {
   for (let p = port; p < port + 20; p++) {
+    if (p === taken) continue;
     if (!(await listening(p))) return { port: p, reuse: false };
     if (await servesRepo(p, probe)) return { port: p, reuse: true };
     console.log(`[design] ${p} is held by something else, not ${label}`);
@@ -80,8 +81,8 @@ else run('vite', process.execPath, [viteBin, '--port', String(app.port)]);
 // localStorage is per origin, the copied profile only carries it for 5173
 if (app.port !== 5173) console.log('[design] frames miss the app\'s localStorage prefs (rail pin, feed groups, boot intro) off 5173');
 
-// skip the app's port so the two never race for the same one
-const ui = await pickPort(app.port === 5174 ? 5175 : 5174, 'the studio ui vite', '/FrameView.tsx');
+// the app's vite may not listen yet, so its port still looks free here
+const ui = await pickPort(5174, 'the studio ui vite', '/FrameView.tsx', app.port);
 if (ui.reuse) console.log(`[design] reusing the studio vite already on ${ui.port}`);
 else run('ui', process.execPath, [viteBin, '--config', path.join(here, 'vite.config.mjs'), '--port', String(ui.port)]);
 
