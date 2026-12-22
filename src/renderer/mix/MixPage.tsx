@@ -8,10 +8,10 @@ import MicPage from "./MicPage";
 import RecordRow from "./RecordRow";
 import Routing from "./Routing";
 import { NotRunning, SetupCard, UpdateBanner, useMixStatus } from "./Setup";
-import { call, clearError, refresh, useMeters, useMixStore } from "./engine";
+import { call, clearError, refresh, showMix, useMeters, useMixStore } from "./engine";
 import { MicArt } from "./mics";
 import { PALETTE, appName, type Mix, type MixState, type Source } from "./model";
-import { APP_DRAG, AppIcon, HSlider, Tile, VFader, setLook, setMix, setSend, tint, useDismiss, useThrottle, usePreview } from "./parts";
+import { APP_DRAG, AppIcon, HSlider, SOURCE_DRAG, Tile, VFader, addSend, setLook, setMix, setSend, tint, useDismiss, useLevel, useThrottle, useWheel } from "./parts";
 import "./mix.css";
 
 type View = { page: "mixer" | "routing" } | { page: "mic"; id: string };
@@ -44,6 +44,11 @@ export default function MixPage() {
   useEffect(() => {
     if (mix && mix.id !== selected) select(mix.id);
   }, [mix, selected]);
+  const shown = online && view.page === "mixer" ? (mix?.id ?? "") : "";
+  useEffect(() => {
+    showMix(shown);
+    return () => showMix("");
+  }, [shown]);
 
   const choose = (id: string) => {
     select(id);
@@ -62,6 +67,8 @@ export default function MixPage() {
     const n = (state?.sources.filter((s) => s.kind === "source").length ?? 0) + 1;
     const reply = await call({ cmd: "devices", op: "add", kind: "source", name: "Source " + n });
     await setLook(reply.id, { color: PALETTE[(n + 5) % PALETTE.length], icon: "lines" });
+    // made while looking at this mix, so it goes in here
+    if (mix) await setSend({ id: reply.id }, mix.id, { muted: false });
     setPanel({ kind: "source", id: reply.id, fresh: true });
   }
 
@@ -202,26 +209,11 @@ function Cards({ mixes, selected, openId, onSelect, onMenu, onAdd }: {
 }
 
 function Card({ mix, selected, open, onClick, onMenu }: { mix: Mix; selected: boolean; open: boolean; onClick(): void; onMenu(): void }) {
-  const preview = usePreview(mix.level);
-  const send = useThrottle((v: number) => void setMix(mix, { level: v }));
+  const level = useLevel(mix.level, (v) => void setMix(mix, { level: v }));
+  const pos = Math.round(level.value * 100);
   const plays = mix.output && mix.output !== "PCM_IN_01_V_00_SD2";
   const ref = useRef<HTMLButtonElement>(null);
-  // react's wheel listener is passive, preventDefault needs a native one
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const wheel = (e: WheelEvent) => {
-      if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
-      e.preventDefault();
-      const v = Math.max(0, Math.min(1, (Number(el.dataset.level) || 0) - Math.sign(e.deltaY) * 0.02));
-      el.dataset.level = String(v);
-      preview.hold(v);
-      send(v);
-      preview.release();
-    };
-    el.addEventListener("wheel", wheel, { passive: false });
-    return () => el.removeEventListener("wheel", wheel);
-  });
+  useWheel(ref, level.wheel);
   return (
     <button
       ref={ref}
@@ -230,11 +222,10 @@ function Card({ mix, selected, open, onClick, onMenu }: { mix: Mix; selected: bo
       data-selected={selected}
       data-muted={mix.muted}
       data-panel-anchor
-      data-level={preview.value}
       aria-pressed={selected}
       aria-expanded={selected ? open : undefined}
-      title={`${mix.name}, ${Math.round(preview.value * 100)}%. Scroll to change`}
-      style={{ ...tint(mix.color), "--amount": preview.value * 100 + "%" } as CSSProperties}
+      title={`${mix.name}, ${pos}%. Scroll to change`}
+      style={{ ...tint(mix.color), "--amount": pos + "%" } as CSSProperties}
       onClick={onClick}
       onContextMenu={(e) => (e.preventDefault(), onMenu())}
     >
@@ -245,7 +236,7 @@ function Card({ mix, selected, open, onClick, onMenu }: { mix: Mix; selected: bo
       {plays ? <Volume2 className="sm-badge" aria-label="plays on a device" /> : null}
       {mix.isDefault ? <Star className="sm-badge sm-badge-star" aria-label="Windows default mic" /> : null}
       {mix.muted ? <VolumeX className="sm-badge sm-badge-mute" aria-label="muted" /> : null}
-      {selected ? <span className="sm-card-value">{Math.round(preview.value * 100)}</span> : null}
+      {selected ? <span className="sm-card-value">{pos}</span> : null}
     </button>
   );
 }
@@ -279,8 +270,7 @@ function MixPanel({ mix, state, fresh, close }: { mix: Mix; state: MixState; fre
       </div>
       <div className="sm-row">
         <span className="sm-k">Volume</span>
-        <HSlider label={mix.name + " volume"} value={mix.level} onChange={(v) => void setMix(mix, { level: v })} />
-        <span className="sm-v">{Math.round(mix.level * 100)}</span>
+        <HSlider label={mix.name + " volume"} value={mix.level} number onChange={(v) => void setMix(mix, { level: v })} />
       </div>
       <div className="sm-row">
         <span className="sm-k">Apps see</span>
@@ -340,17 +330,34 @@ function Strips({ state, mix, dense, panel, setPanel, onMic, onAdd, onAddMic }: 
   onMic(s: Source): void; onAdd(): void; onAddMic(): void;
 }) {
   const row = useRef<HTMLElement>(null);
+  const [over, setOver] = useState(false);
+  const inside = state.sources.filter((s) => s.sends[mix.id] && !s.sends[mix.id].muted);
+  useSlide(row, mix.id);
   return (
     <section
       className="sm-strips"
       ref={row}
       aria-label={"Sources in " + mix.name}
+      data-over={over}
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes(SOURCE_DRAG)) return;
+        e.preventDefault();
+        setOver(true);
+      }}
+      onDragLeave={(e) => e.currentTarget.contains(e.relatedTarget as Node) || setOver(false)}
+      onDrop={(e) => {
+        setOver(false);
+        const source = state.sources.find((s) => s.id === e.dataTransfer.getData(SOURCE_DRAG));
+        if (!source) return;
+        e.preventDefault();
+        void addSend(source, mix.id);
+      }}
       onWheel={(e) => {
         const el = e.currentTarget;
         if (!e.deltaX && el.scrollWidth > el.clientWidth && (e.target as Element).closest(".sm-gap, .sm-strips") === el) el.scrollLeft += e.deltaY;
       }}
     >
-      {state.sources.map((s) => (
+      {inside.map((s) => (
         <Strip
           key={s.id}
           source={s}
@@ -381,6 +388,28 @@ function Strips({ state, mix, dense, panel, setPanel, onMic, onAdd, onAddMic }: 
   );
 }
 
+// a strip that comes or goes leaves the others where they are and they slide to their new place,
+// not when another mix is picked, those are other strips
+function useSlide(row: React.RefObject<HTMLElement | null>, mix: string) {
+  const was = useRef<{ mix: string; at: Map<string, number> }>({ mix, at: new Map() });
+  useLayoutEffect(() => {
+    const el = row.current;
+    if (!el) return;
+    const at = new Map<string, number>();
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches || was.current.mix !== mix || !was.current.at.size;
+    for (const node of el.querySelectorAll<HTMLElement>("[data-source]")) {
+      const id = node.dataset.source!;
+      // offsetLeft ignores a slide that is still running
+      at.set(id, node.offsetLeft);
+      const from = was.current.at.get(id);
+      if (still || from === node.offsetLeft) continue;
+      if (from === undefined) node.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: "ease-out" });
+      else node.animate([{ transform: `translateX(${from - node.offsetLeft}px)` }, { transform: "none" }], { duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)" });
+    }
+    was.current = { mix, at };
+  });
+}
+
 function Strip({ source: s, mix, dense, editing, onEdit, closeEdit, onMic }: {
   source: Source; mix: Mix; dense: boolean;
   editing: { fresh?: boolean } | null;
@@ -388,14 +417,13 @@ function Strip({ source: s, mix, dense, editing, onEdit, closeEdit, onMic }: {
 }) {
   const send = s.sends[mix.id];
   const [over, setOver] = useState(false);
-  const inMix = send && !send.muted;
   const subtitle = s.kind === "mic" ? s.device.replace(/^Microphone \(\d+- |\)$/g, "").replace(/^Elgato /, "") : s.apps.length ? s.apps.slice(0, 2).map(appName).join(", ") + (s.apps.length > 2 ? " +" + (s.apps.length - 2) : "") : "";
   const drop = s.kind === "source";
   return (
     <article
       className="sm-strip"
       style={tint(s.color)}
-      data-out={!inMix}
+      data-source={s.id}
       data-over={over}
       onDragOver={drop ? (e) => {
         if (!e.dataTransfer.types.includes(APP_DRAG)) return;
@@ -432,52 +460,36 @@ function Strip({ source: s, mix, dense, editing, onEdit, closeEdit, onMic }: {
         ) : null}
       </div>
       {editing && s.kind === "source" ? <SourcePanel source={s} fresh={!!editing.fresh} close={closeEdit} /> : null}
-      {inMix ? (
-        <>
-          <div className="sm-fader">
-            <div className="sm-peak" data-meter={s.id} aria-hidden>
-              <i />
-              <i />
-            </div>
-            <VFader label={s.name + " in " + mix.name} value={send.level} muted={mix.muted} onChange={(v) => void setSend(s, mix.id, { level: v })} />
-          </div>
-          <output className="sm-value">
-            {Math.round(send.level * 100)}
-            <small>%</small>
-          </output>
-          <div className="sm-apps">
-            {s.apps.slice(0, dense ? 2 : 4).map((p) => (
-              <AppIcon key={p} path={p} size={dense ? 18 : 24} />
-            ))}
-            {s.apps.length > (dense ? 2 : 4) ? <span className="sm-more">+{s.apps.length - (dense ? 2 : 4)}</span> : null}
-          </div>
-          <div className="sm-foot">
-            {s.kind === "mic" ? (
-              <button onClick={onMic}>
-                <Settings2 /> {dense ? "Mic" : "Mic settings"}
-              </button>
-            ) : s.rack.length ? (
-              <button
-                data-on={!s.bypassed}
-                title={s.bypassed ? "Effects are off, click to turn them on" : "Click to turn the effects off"}
-                onClick={() => void call({ cmd: "deck", method: "setChannel", params: { id: s.id, isBypassed: !s.bypassed } })}
-              >
-                {s.rack.length} FX
-              </button>
-            ) : null}
-            <button onClick={() => void setSend(s, mix.id, { muted: true })} title={"Take " + s.name + " out of " + mix.name}>
-              Mute
-            </button>
-          </div>
-        </>
-      ) : (
-        <button className="sm-addto" onClick={() => void setSend(s, mix.id, { muted: false })}>
-          <span className="sm-plus">
-            <Plus />
-          </span>
-          Add to {mix.name}
+      <VFader label={s.name + " in " + mix.name} value={send.level} muted={mix.muted} onChange={(v) => void setSend(s, mix.id, { level: v })}>
+        <div className="sm-peak" data-meter={s.id} aria-hidden>
+          <i />
+          <i />
+        </div>
+      </VFader>
+      <div className="sm-apps">
+        {s.apps.slice(0, dense ? 2 : 4).map((p) => (
+          <AppIcon key={p} path={p} size={dense ? 18 : 24} />
+        ))}
+        {s.apps.length > (dense ? 2 : 4) ? <span className="sm-more">+{s.apps.length - (dense ? 2 : 4)}</span> : null}
+      </div>
+      <div className="sm-foot">
+        {s.kind === "mic" ? (
+          <button onClick={onMic}>
+            <Settings2 /> {dense ? "Mic" : "Mic settings"}
+          </button>
+        ) : s.rack.length ? (
+          <button
+            data-on={!s.bypassed}
+            title={s.bypassed ? "Effects are off, click to turn them on" : "Click to turn the effects off"}
+            onClick={() => void call({ cmd: "deck", method: "setChannel", params: { id: s.id, isBypassed: !s.bypassed } })}
+          >
+            {s.rack.length} FX
+          </button>
+        ) : null}
+        <button onClick={() => void setSend(s, mix.id, { muted: true })} title={"Take " + s.name + " out of " + mix.name}>
+          Take out
         </button>
-      )}
+      </div>
     </article>
   );
 }

@@ -167,11 +167,13 @@ function Sidebar({
             /* feed route: contextual filters replace the library sections */
             <FeedRailFilters />
           ) : route === "mix" ? (
-            <Suspense fallback={null}>
-              {window.setsuMix && <MixRail />}
-            </Suspense>
+            <div className="rail-fill">
+              <Suspense fallback={null}>{window.setsuMix && <MixRail />}</Suspense>
+            </div>
           ) : route === "playtime" ? (
-            <PlaytimeRail />
+            <div className="rail-fill">
+              <PlaytimeRail />
+            </div>
           ) : (
             <>
               {/* collections stay pinned; only the tag list below scrolls */}

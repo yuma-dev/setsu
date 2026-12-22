@@ -23,9 +23,22 @@ const put = (next: Partial<Snapshot>) => {
   snap = { ...snap, ...next };
   listeners.forEach((l) => l());
 };
+// in or out of a mix as clicked, until the engine's model says the same. the page and the rail both
+// move the source, so it lives here
+const wanted = new Map<string, { source: string; mix: string; muted: boolean; until: number }>();
+export function wantSend(source: string, mix: string, muted: boolean) {
+  wanted.set(source + mix, { source, mix, muted, until: Date.now() + 1500 });
+  rebuild();
+  window.setTimeout(rebuild, 1600);
+}
 const rebuild = () => {
   if (!model || !settings) return;
   const state = derive(model, settings);
+  for (const [key, w] of wanted) {
+    const send = state.sources.find((s) => s.id === w.source)?.sends[w.mix];
+    if (!send || send.muted === w.muted || Date.now() > w.until) wanted.delete(key);
+    else send.muted = w.muted;
+  }
   put({ state });
   keepDefaults(state);
 };
@@ -85,6 +98,15 @@ function subscribe(l: () => void) {
 export function useMixStore(): Snapshot {
   return useSyncExternalStore(subscribe, () => snap);
 }
+
+// the mix the mixer shows, "" on the other pages. the rail lists what is not in it
+let shown = "";
+export const showMix = (id: string) => {
+  if (id === shown) return;
+  shown = id;
+  listeners.forEach((l) => l());
+};
+export const useShownMix = () => useSyncExternalStore(subscribe, () => shown);
 
 const OFFLINE = /not running|closed/;
 export async function call(body: { cmd: string; [key: string]: unknown }, quiet = false): Promise<any> { // eslint-disable-line @typescript-eslint/no-explicit-any

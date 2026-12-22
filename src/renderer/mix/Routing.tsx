@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useRef, useState, type CSSProperties } from "react";
 import { Plus, VolumeX, X } from "lucide-react";
 import Icon from "./Icon";
 import { MicArt } from "./mics";
 import type { Mix, MixState, Source } from "./model";
-import { AppIcon, Tile, setSend, tint, useThrottle } from "./parts";
+import { AppIcon, Tile, addSend, setSend, tint, useLevel, useWheel } from "./parts";
 
 // rows are sources, columns are mixes. a click on an empty box sends the source there, a filled box
 // shows how loud: drag across it or scroll on it, right-click or its x takes the source out again.
@@ -101,50 +101,20 @@ function Row({ source: s, mixes, hover, setHover, onMic }: {
 
 function Cell({ source: s, mix: m, lit, onHover }: { source: Source; mix: Mix; lit: boolean; onHover(): void }) {
   const send = s.sends[m.id];
-  const engineOn = !!send && !send.muted;
-  // what the click asked for, until the engine's model says the same
-  const [want, setWant] = useState<boolean>();
-  const on = want ?? engineOn;
-  useEffect(() => setWant(undefined), [engineOn]);
-
-  const [drag, setDrag] = useState<number>();
+  const on = !!send && !send.muted;
+  const volume = useLevel(send?.level ?? 0, (v) => void setSend(s, m.id, { level: v }));
   const press = useRef<{ x: number; moved: boolean } | null>(null);
-  const push = useThrottle((v: number) => void setSend(s, m.id, { level: v }));
   const box = useRef<HTMLDivElement>(null);
   const at = (x: number) => {
     const r = box.current!.getBoundingClientRect();
     return Math.max(0, Math.min(1, (x - r.left) / r.width));
   };
-  const level = drag ?? send?.level ?? 0;
+  const level = volume.value;
   const pct = Math.round(level * 100);
 
-  const add = () => {
-    setWant(true);
-    // a send left at 0 would look empty right after the click
-    void setSend(s, m.id, (send?.level ?? 0) < 0.02 ? { muted: false, level: 1 } : { muted: false });
-  };
-  const remove = () => {
-    setWant(false);
-    void setSend(s, m.id, { muted: true });
-  };
-
-  // react's wheel listener is passive, preventDefault needs a native one
-  useEffect(() => {
-    const el = box.current;
-    if (!el || !on) return;
-    const wheel = (e: WheelEvent) => {
-      if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
-      e.preventDefault();
-      const v = Math.max(0, Math.min(1, (Number(el.dataset.level) || 0) - Math.sign(e.deltaY) * 0.02));
-      el.dataset.level = String(v);
-      setDrag(v);
-      push(v);
-      window.clearTimeout(Number(el.dataset.timer));
-      el.dataset.timer = String(window.setTimeout(() => setDrag(undefined), 400));
-    };
-    el.addEventListener("wheel", wheel, { passive: false });
-    return () => el.removeEventListener("wheel", wheel);
-  }, [on, push]);
+  const add = () => void addSend(s, m.id);
+  const remove = () => void setSend(s, m.id, { muted: true });
+  useWheel(box, volume.wheel, on);
 
   return (
     <div
@@ -154,9 +124,8 @@ function Cell({ source: s, mix: m, lit, onHover }: { source: Source; mix: Mix; l
       tabIndex={0}
       data-on={on}
       data-lit={lit}
-      data-drag={drag !== undefined}
+      data-drag={volume.moving}
       data-mix-muted={m.muted}
-      data-level={level}
       style={{ ...tint(s.color), "--fill": pct + "%" } as CSSProperties}
       aria-label={`${s.name} in ${m.name}`}
       aria-valuenow={on ? pct : undefined}
@@ -175,13 +144,10 @@ function Cell({ source: s, mix: m, lit, onHover }: { source: Source; mix: Mix; l
         // a plain click never moves the level, only a drag does
         if (!p.moved && Math.abs(e.clientX - p.x) < 4) return;
         p.moved = true;
-        const v = at(e.clientX);
-        setDrag(v);
-        push(v);
+        volume.set(at(e.clientX));
       }}
       onPointerUp={() => {
         press.current = null;
-        window.setTimeout(() => setDrag(undefined), 300);
       }}
       onClick={() => {
         if (!on) add();
@@ -198,7 +164,7 @@ function Cell({ source: s, mix: m, lit, onHover }: { source: Source; mix: Mix; l
         if (e.key === "Delete" || e.key === "Backspace") return e.preventDefault(), remove();
         if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
         e.preventDefault();
-        void setSend(s, m.id, { level: Math.max(0, Math.min(1, level + (e.key === "ArrowRight" ? 0.05 : -0.05))) });
+        volume.set(level + (e.key === "ArrowRight" ? 0.05 : -0.05));
       }}
     >
       {on ? (

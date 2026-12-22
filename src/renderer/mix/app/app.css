@@ -117,7 +117,7 @@ body {
 @media (max-width: 1000px) {
   .ma { grid-template-columns: 62px 1fr; }
   .ma-rail { padding: 4px 8px 14px; }
-  .ma-rail .rail-section-head, .ma-rail .sm-rail-hint, .ma-rail .sm-rail-text, .ma-rail .rail-collection-count, .ma-rail .sm-rail-dev { display: none; }
+  .ma-rail .rail-section-head, .ma-rail .sm-rail-hint, .ma-rail .sm-rail-text, .ma-rail .rail-collection-count { display: none; }
   .ma-rail .rail-collection { justify-content: center; padding: 0; min-height: 38px; }
   .ma-rail .rail-section + .rail-section { border-top: 0.5px solid var(--line); padding-top: 6px; }
 }

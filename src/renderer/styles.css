@@ -586,6 +586,13 @@ button {
 .rail-section-fixed {
   flex: none;
 }
+/* rails without a list that fills the height, the pills and the profile stay at the bottom */
+.rail-fill {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
 .rail-tags {
   flex: 1;
   min-height: 0;

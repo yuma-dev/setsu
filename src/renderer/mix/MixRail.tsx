@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
-import { Speaker } from "lucide-react";
-import { call, useMixStore } from "./engine";
-import { appName } from "./model";
-import { APP_DRAG, AppIcon, tint } from "./parts";
+import Icon from "./Icon";
+import { MicArt } from "./mics";
+import { call, refresh, useMixStore, useShownMix } from "./engine";
+import { appName, type Source } from "./model";
+import { APP_DRAG, AppIcon, SOURCE_DRAG, addSend, tint } from "./parts";
 import "./mix.css";
 
 type App = { name: string; path: string; pid: number | null; route: string | null; active?: boolean; played?: number | null };
@@ -14,8 +15,8 @@ const ago = (at: number, now: number) => {
 };
 
 // the rail on the Mix route: apps heard in the last hour, playing ones first, with the source each
-// plays into. drag one onto a source, a closed one is remembered for its next start. devices no mix
-// uses below. an engine before eval.11 has no `played`, then every app with a session shows
+// plays into. drag one onto a source, a closed one is remembered for its next start. below, the sources
+// the open mix does not have, drag one in or click it. an engine before eval.11 has no `played`, then every app with a session shows
 export default function MixRail() {
   const { online, state } = useMixStore();
   const [apps, setApps] = useState<App[]>([]);
@@ -54,8 +55,9 @@ export default function MixRail() {
       .filter((a) => !known || a.active || (!!a.played && now - a.played <= HOUR))
       .sort((a, b) => Number(!!b.active) - Number(!!a.active) || (b.played ?? 0) - (a.played ?? 0) || a.name.localeCompare(b.name));
   }, [apps, now]);
-  const used = new Set(state?.mixes.map((m) => m.output));
-  const devices = (state?.outputs ?? []).filter((o) => o.id !== "windows-default" && !used.has(o.id));
+  const shown = useShownMix();
+  const mix = state?.mixes.find((m) => m.id === shown);
+  const out = mix ? state!.sources.filter((s) => !s.sends[mix.id] || s.sends[mix.id].muted) : [];
 
   if (!online || !state) return null;
   return (
@@ -113,28 +115,59 @@ export default function MixRail() {
           )}
         </div>
       </div>
-      {devices.length ? (
+      {mix && out.length ? (
         <div className="rail-section rail-section-fixed">
           <div className="rail-section-head">
-            <span className="rail-section-title">Not used by a mix</span>
+            <span className="rail-section-title">Not used by this mix</span>
           </div>
           <div className="rail-collections">
-            {devices.map((d) => {
-              const product = /\((.*)\)\s*$/.exec(d.name)?.[1]?.replace(/^\d+- /, "") ?? "";
-              const endpoint = d.name.replace(/\s*\(.*\)\s*$/, "");
-              return (
-                <div key={d.id} className="rail-collection sm-rail-dev" title={d.name + ". Pick it under Listen on in a mix to hear that mix here"}>
-                  <Speaker className="sm-rail-devicon" />
-                  <span className="sm-rail-text">
-                    <span className="rail-label">{product || endpoint}</span>
-                    {product && product !== endpoint ? <small className="r-label">{endpoint}</small> : null}
-                  </span>
-                </div>
-              );
-            })}
+            {out.map((s) => (
+              <Unused key={s.id} source={s} mix={mix.name} add={() => void addSend(s, mix.id)} />
+            ))}
           </div>
         </div>
       ) : null}
     </>
+  );
+}
+
+function Unused({ source: s, mix, add }: { source: Source; mix: string; add(): void }) {
+  const [over, setOver] = useState(false);
+  return (
+    <button
+      type="button"
+      className="rail-collection sm-rail-app sm-rail-unused"
+      style={tint(s.color)}
+      data-over={over}
+      data-rail-tip={s.name}
+      title={`Drag ${s.name} into ${mix}, or click to add it`}
+      draggable
+      onClick={add}
+      onDragStart={(e) => {
+        e.dataTransfer.setData(SOURCE_DRAG, s.id);
+        e.dataTransfer.effectAllowed = "move";
+      }}
+      // an app can still be given to a source this mix does not play
+      onDragOver={(e) => {
+        if (s.kind !== "source" || !e.dataTransfer.types.includes(APP_DRAG)) return;
+        e.preventDefault();
+        setOver(true);
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={async (e) => {
+        setOver(false);
+        const path = e.dataTransfer.getData(APP_DRAG);
+        if (!path || s.kind !== "source") return;
+        e.preventDefault();
+        await call({ cmd: "app_route", path, channel: s.id });
+        await refresh();
+      }}
+    >
+      <span className="sm-rail-icon sm-rail-srcicon">{s.kind === "mic" ? <MicArt look={s.mic} /> : <Icon name={s.icon} size={14} />}</span>
+      <span className="sm-rail-text">
+        <span className="rail-label">{s.name}</span>
+        {s.apps.length ? <small className="r-label">{s.apps.map(appName).join(", ")}</small> : null}
+      </span>
+    </button>
   );
 }

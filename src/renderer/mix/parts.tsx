@@ -1,13 +1,14 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import Icon from "./Icon";
-import { call, deck } from "./engine";
+import { call, deck, wantSend } from "./engine";
 import type { Mix, Source } from "./model";
 
 export const APP_DRAG = "application/x-setsu-app";
+export const SOURCE_DRAG = "application/x-setsu-source";
 
 export const tint = (color: string) => ({ "--tint": color }) as CSSProperties;
 
-// trailing throttle, a drag or a wheel spin sends at most one edit per 60 ms and always the last
+// trailing throttle, a drag sends at most one edit per 60 ms and always the last
 export function useThrottle<T>(send: (value: T) => void, ms = 60) {
   const last = useRef<T>();
   const timer = useRef<number>(0);
@@ -33,8 +34,9 @@ export const setMix = (mix: Mix, patch: { level?: number; muted?: boolean }) =>
     ...(patch.muted !== undefined ? { isMuted: patch.muted } : {}),
   });
 
-export const setSend = (source: Source, mixId: string, patch: { level?: number; muted?: boolean }) =>
-  deck("setChannel", {
+export const setSend = (source: { id: string }, mixId: string, patch: { level?: number; muted?: boolean }) => {
+  if (patch.muted !== undefined) wantSend(source.id, mixId, patch.muted);
+  return deck("setChannel", {
     id: source.id,
     mixes: [
       {
@@ -44,87 +46,128 @@ export const setSend = (source: Source, mixId: string, patch: { level?: number; 
       },
     ],
   });
+};
+// a send left at 0 would look broken right after it was added
+export const addSend = (source: Source, mixId: string) =>
+  setSend(source, mixId, (source.sends[mixId]?.level ?? 0) < 0.02 ? { muted: false, level: 1 } : { muted: false });
 
 // the look map is keyed by deck id, the same key the stream deck plugin reads
 export const setLook = (id: string, look: { icon?: string; color?: string; name?: string }) => call({ cmd: "look", id, ...look });
 
-/** a value the user is dragging wins over the engine's until the engine catches up */
-export function usePreview(value: number) {
-  const [preview, setPreview] = useState<number>();
-  const held = useRef(false);
+/** a volume under the user's hand. it follows the hand alone, the engine only hears a value now and then
+ * and the exact one once the hand rests. answers to the values on the way are old news, showing them
+ * made the fader jump back */
+export function useLevel(value: number, onChange: (v: number) => void) {
+  const [mine, setMine] = useState<number>();
+  const now = useRef(value);
+  const rest = useRef(0);
+  const resting = useRef(false);
+  const engine = useRef(value);
+  engine.current = value;
+  const last = useRef(onChange);
+  last.current = onChange;
+  const send = useThrottle(onChange, 120);
+  if (mine === undefined) now.current = value;
+  const same = (v: number) => Math.round(v * 100) === Math.round(now.current * 100);
   useEffect(() => {
-    if (!held.current) setPreview(undefined);
+    if (resting.current && same(value)) setMine(undefined);
   }, [value]);
+  useEffect(() => () => clearTimeout(rest.current), []);
+  const set = (v: number) => {
+    now.current = Math.max(0, Math.min(1, v));
+    resting.current = false;
+    setMine(now.current);
+    send(now.current);
+    clearTimeout(rest.current);
+    rest.current = window.setTimeout(() => {
+      now.current = Math.round(now.current * 100) / 100;
+      resting.current = true;
+      last.current(now.current);
+      setMine(same(engine.current) ? undefined : now.current);
+      // the engine said no or went away
+      rest.current = window.setTimeout(() => setMine(undefined), 1500);
+    }, 260);
+  };
   return {
-    value: preview ?? value,
-    hold(v: number) {
-      held.current = true;
-      setPreview(v);
-    },
-    release() {
-      held.current = false;
-      window.setTimeout(() => {
-        if (!held.current) setPreview(undefined);
-      }, 400);
+    value: mine ?? value,
+    moving: mine !== undefined,
+    set,
+    /** true when it was a volume scroll. a mouse notch is 2 %, a trackpad sends many small ones */
+    wheel(e: WheelEvent) {
+      if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return false;
+      const notches = e.deltaMode ? Math.sign(e.deltaY) : Math.max(-2, Math.min(2, e.deltaY / 100));
+      set(now.current - notches * 0.02);
+      return true;
     },
   };
 }
 
-export function VFader({ label, value, muted, onChange }: { label: string; value: number; muted: boolean; onChange(v: number): void }) {
-  const preview = usePreview(value);
-  const send = useThrottle(onChange);
-  const pos = Math.round(preview.value * 100);
+// react's wheel listener is passive, preventDefault needs a native one
+export function useWheel(ref: React.RefObject<HTMLElement | null>, onWheel: (e: WheelEvent) => boolean, on = true) {
+  const fn = useRef(onWheel);
+  fn.current = onWheel;
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !on) return;
+    const wheel = (e: WheelEvent) => {
+      if (!fn.current(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+  }, [ref, on]);
+}
+
+/** children is the peak meter behind it */
+export function VFader({ label, value, muted, onChange, children }: { label: string; value: number; muted: boolean; onChange(v: number): void; children?: ReactNode }) {
+  const level = useLevel(value, onChange);
+  const ref = useRef<HTMLInputElement>(null);
+  useWheel(ref, level.wheel);
+  const pos = Math.round(level.value * 100);
   return (
-    <input
-      className="sm-vfader"
-      type="range"
-      min={0}
-      max={100}
-      value={pos}
-      aria-label={label + " volume"}
-      aria-orientation="vertical"
-      data-muted={muted}
-      style={{ "--level": pos + "%" } as CSSProperties}
-      onChange={(e) => {
-        const v = e.currentTarget.valueAsNumber / 100;
-        preview.hold(v);
-        send(v);
-      }}
-      onPointerUp={preview.release}
-      onKeyUp={preview.release}
-      onWheel={(e) => {
-        if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
-        e.stopPropagation();
-        const v = Math.max(0, Math.min(1, preview.value - Math.sign(e.deltaY) * 0.02));
-        preview.hold(v);
-        send(v);
-        preview.release();
-      }}
-    />
+    <>
+      <div className="sm-fader">
+        {children}
+        <input
+          ref={ref}
+          className="sm-vfader"
+          type="range"
+          min={0}
+          max={100}
+          value={pos}
+          aria-label={label + " volume"}
+          aria-orientation="vertical"
+          data-muted={muted}
+          style={{ "--level": pos + "%" } as CSSProperties}
+          onChange={(e) => level.set(e.currentTarget.valueAsNumber / 100)}
+        />
+      </div>
+      <output className="sm-value">
+        {pos}
+        <small>%</small>
+      </output>
+    </>
   );
 }
 
-export function HSlider({ label, value, onChange }: { label: string; value: number; onChange(v: number): void }) {
-  const preview = usePreview(value);
-  const send = useThrottle(onChange);
-  const pos = Math.round(preview.value * 100);
+export function HSlider({ label, value, number, onChange }: { label: string; value: number; number?: boolean; onChange(v: number): void }) {
+  const level = useLevel(value, onChange);
+  const pos = Math.round(level.value * 100);
   return (
-    <input
-      className="sm-hslider"
-      type="range"
-      min={0}
-      max={100}
-      value={pos}
-      aria-label={label}
-      style={{ "--level": pos + "%" } as CSSProperties}
-      onChange={(e) => {
-        const v = e.currentTarget.valueAsNumber / 100;
-        preview.hold(v);
-        send(v);
-      }}
-      onPointerUp={preview.release}
-      onKeyUp={preview.release}
-    />
+    <>
+      <input
+        className="sm-hslider"
+        type="range"
+        min={0}
+        max={100}
+        value={pos}
+        aria-label={label}
+        style={{ "--level": pos + "%" } as CSSProperties}
+        onChange={(e) => level.set(e.currentTarget.valueAsNumber / 100)}
+      />
+      {number ? <span className="sm-v">{pos}</span> : null}
+    </>
   );
 }
 
