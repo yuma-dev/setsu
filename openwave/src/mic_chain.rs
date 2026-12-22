@@ -51,7 +51,7 @@ const SPECTRUM: usize = 160;
 
 // the last 85 ms of what leaves the mic, for the spectrum behind the eq. written only while
 // someone looks, a torn read is one wrong frame on screen
-struct Tap {
+pub struct Tap {
     ring: Box<[AtomicU32]>,
     at: AtomicUsize,
     // samples left to write, every read tops it up to a second
@@ -69,7 +69,7 @@ impl Default for Tap {
 }
 
 impl Tap {
-    fn write(&self, packet: &[Frame]) {
+    pub fn write<'a>(&self, packet: impl ExactSizeIterator<Item = &'a Frame>) {
         let left = self.listen.load(Ordering::Relaxed);
         if left == 0 {
             return;
@@ -84,7 +84,7 @@ impl Tap {
     }
 
     // dBFS of a sine at each point
-    fn spectrum(&self) -> Vec<f32> {
+    pub fn spectrum(&self) -> Vec<f32> {
         self.listen.store(48_000, Ordering::Relaxed);
         let at = self.at.load(Ordering::Acquire);
         let mut re: Vec<f32> = (0..TAP)
@@ -925,7 +925,7 @@ impl CaptureRack {
 
     pub fn process(&mut self, packet: &mut [Frame]) {
         self.run(packet);
-        self.status.tap.write(packet);
+        self.status.tap.write(packet.iter());
     }
 
     fn run(&mut self, packet: &mut [Frame]) {
@@ -1020,14 +1020,14 @@ mod tests {
     #[test]
     fn the_spectrum_peaks_where_the_tone_is() {
         let tap = Tap::default();
-        tap.write(&[[1.0; 2]; 8]);
+        tap.write([[1.0; 2]; 8].iter());
         assert_eq!(tap.at.load(Ordering::Relaxed), 0, "nobody is looking");
         for hz in [100.0_f32, 1000.0, 9000.0] {
             tap.spectrum();
             let tone: Vec<Frame> = (0..TAP)
                 .map(|i| [0.5 * (std::f32::consts::TAU * hz * i as f32 / 48_000.0).sin(); 2])
                 .collect();
-            tap.write(&tone);
+            tap.write(tone.iter());
             let got = tap.spectrum();
             let top = (0..SPECTRUM).max_by(|&a, &b| got[a].total_cmp(&got[b])).unwrap();
             let at = 20.0 * 1000f32.powf(top as f32 / (SPECTRUM - 1) as f32);

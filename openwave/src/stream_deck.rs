@@ -822,6 +822,44 @@ fn custom_mix_json(id: &str, name: &str, level: Level) -> Value {
     json!({"id": id, "name": name, "level": (level.gain * 100.).round() as u32, "isMuted": level.muted, "isSelected": false})
 }
 
+// the level in a change to one mix, for all of them. mutes stay with the mix they were for, that is
+// what puts a source in or out of it
+fn one_level<'a>(params: &Value, mixes: impl Iterator<Item = &'a str>) -> Value {
+    let entries = params["mixes"].as_array().cloned().unwrap_or_default();
+    let level = entries.iter().map(|entry| &entry["level"]).find(|level| level.is_number());
+    let Some(level) = level.or_else(|| params.get("level").filter(|level| level.is_number()))
+    else {
+        return params.clone();
+    };
+    let key = |entry: &Value| entry["id"].as_str().or_else(|| entry["mixId"].as_str()).map(str::to_owned);
+    let all: Vec<Value> = mixes
+        .map(|mix| {
+            let mut entry = entries
+                .iter()
+                .find(|entry| key(entry).is_some_and(|id| id == mix || same_bus(&id, mix)))
+                .cloned()
+                .unwrap_or_else(|| json!({ "id": mix }));
+            entry["level"] = level.clone();
+            entry
+        })
+        .collect();
+    let mut spread = params.clone();
+    // a mute next to the level belongs to its own mixId and stays there
+    if let Some(fields) = spread.as_object_mut() {
+        fields.remove("level");
+        if !params["isMuted"].is_boolean() {
+            fields.remove("mixId");
+            fields.remove("mixerID");
+        }
+    }
+    spread["mixes"] = json!(all);
+    spread
+}
+
+fn same_bus(a: &str, b: &str) -> bool {
+    wl3_bus(a).is_some_and(|bus| wl3_bus(b) == Some(bus))
+}
+
 fn virtual_changes(
     mut mix: crate::vdev_mixer::ChannelMix,
     params: &Value,
@@ -1477,6 +1515,13 @@ impl super::Mixer {
             return Err(BAD_PARAMS);
         }
         let input = canonical.unwrap_or(id);
+        // in here and not in the page, so a stream deck dial keeps them together too
+        let linked = self.config.looks.get(&deck_id(input)).is_some_and(|look| look.linked);
+        let spread = linked.then(|| {
+            let custom = self.config.virtual_mixer.custom_outputs().map(|o| o.spec.id.as_str());
+            one_level(params, [DECK_LOCAL, DECK_STREAM].into_iter().chain(custom))
+        });
+        let params = spread.as_ref().unwrap_or(params);
         let mut ordinary = params.clone();
         let mut updates = Vec::new();
         if let Some(entries) = ordinary["mixes"].as_array_mut() {
@@ -2196,6 +2241,23 @@ mod tests {
         for value in [-0.1, 100.1] {
             assert_eq!(wl3_gain(&json!({"level": value})), Err(BAD_PARAMS));
         }
+    }
+
+    #[test]
+    fn one_level_reaches_every_mix_and_leaves_the_mutes() {
+        let mixes = || [DECK_LOCAL, DECK_STREAM, "fx"].into_iter();
+        let all = one_level(&json!({"id":"a","mixes":[{"id":"fx","level":40,"isMuted":false}]}), mixes());
+        assert_eq!(
+            all["mixes"],
+            json!([{"id":DECK_LOCAL,"level":40},{"id":DECK_STREAM,"level":40},{"id":"fx","level":40,"isMuted":false}])
+        );
+        // the dial names one mix at the top level
+        let dial = one_level(&json!({"id":"a","mixId":"stream","level":7}), mixes());
+        assert!(dial.get("mixId").is_none() && dial.get("level").is_none());
+        assert!(dial["mixes"].as_array().unwrap().iter().all(|m| m["level"] == 7));
+        // in or out of one mix is not a level
+        let out = json!({"id":"a","mixes":[{"id":"fx","isMuted":true}]});
+        assert_eq!(one_level(&out, mixes()), out);
     }
 
     #[test]

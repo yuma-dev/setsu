@@ -163,6 +163,9 @@ pub struct Look {
     // shown in setsu only, windows keeps the device name (hardware mics)
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
+    // a source only: one level for all mixes, a change in one sets it in every other
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub linked: bool,
 }
 
 fn default_true() -> bool {

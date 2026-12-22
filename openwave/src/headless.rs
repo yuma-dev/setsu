@@ -3,7 +3,7 @@
 // the token and port are in control.json beside config.json.
 // the deck plugin uses "deck" (wl3 methods), "route", "effect" (virtual rack on/off), "wave" (the mic's own mute, gain, headphone
 // volume and pc mix) and "wait", which answers once the deck model differs from the rev it was given
-// the mic page uses "mic_effect" (add, remove, enable, move, rename, set, window) and "plugins", the vst scan
+// a source's page uses "mic_effect" (strip for a mic, source for the rest. add, remove, enable, move, rename, set, window) and "plugins", the vst scan
 // "mic_input" adds or removes a hardware mic, "inputs" lists them, "eq_preset" saves or removes one
 // "backup" saves the setup to a file or restores one, a restore and mic_input end the engine so it starts on the new config
 
@@ -204,8 +204,8 @@ fn event_loop(
                     if request.body["mics"] == true {
                         reply["mics"] = mixer.mic_meters();
                     }
-                    if let Some(strip) = request.body["spectrum"].as_u64() {
-                        reply["spectrum"] = json!(mixer.mic_spectrum(strip as usize));
+                    if !request.body["spectrum"].is_null() {
+                        reply["spectrum"] = json!(mixer.chain_spectrum(&request.body["spectrum"]));
                     }
                     let _ = request.reply.send(reply);
                     continue;
@@ -542,6 +542,7 @@ fn deck_model(mixer: &mut Mixer, wave: Option<&WaveHid>) -> Value {
         model["micMuted"] = json!(state.muted);
     }
     model["mics"] = mixer.mic_model();
+    model["chains"] = mixer.source_model();
     model["wave"] = state.map_or(Value::Null, |s| s.json());
     model
 }
@@ -758,6 +759,9 @@ fn set_look(looks: &mut HashMap<String, crate::config::Look>, body: &Value) -> R
     }
     if let Some(name) = body["name"].as_str() {
         look.name = name.trim().chars().take(64).collect();
+    }
+    if let Some(linked) = body["linked"].as_bool() {
+        look.linked = linked;
     }
     if look == crate::config::Look::default() {
         looks.remove(id);
@@ -1188,6 +1192,10 @@ mod tests {
         set_look(&mut looks, &json!({"id": "a", "color": "", "icon": ""})).unwrap();
         assert!(looks.is_empty());
         let mut list = json!([{"id": "b"}]);
+        set_look(&mut looks, &json!({"id": "a", "linked": true})).unwrap();
+        assert!(looks["a"].linked);
+        set_look(&mut looks, &json!({"id": "a", "linked": false})).unwrap();
+        assert!(looks.is_empty());
         set_look(&mut looks, &json!({"id": "b", "name": "Desk mic"})).unwrap();
         add_looks(&mut list, &looks);
         assert_eq!(list[0]["look"]["name"], "Desk mic");

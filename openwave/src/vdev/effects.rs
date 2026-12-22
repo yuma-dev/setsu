@@ -96,7 +96,7 @@ pub struct Host {
     pub info: Vec<EffectInfo>,
     tx: mpsc::Sender<Command>,
     rx: mpsc::Receiver<Report>,
-    unavailable: Vec<SavedEffect>,
+    pub unavailable: Vec<(SavedEffect, String)>,
     rate: usize,
     voice: Option<f32>,
 }
@@ -170,8 +170,18 @@ impl Host {
                 loop {
                     match commands.recv_timeout(Duration::from_millis(32)) {
                         Ok(command) => {
-                            let result = match edit(&mut rack, command) {
+                            // a new plugin that does not load stays as a row that says why
+                            let added = match &command {
+                                Command::Rack(RackCommand::Add(effect)) => Some(effect.clone()),
+                                _ => None,
+                            };
+                            let checked = match &added {
+                                Some(effect) => EffectValidator::default().validate(effect.path()),
+                                None => Ok(()),
+                            };
+                            let result = match checked.and_then(|_| edit(&mut rack, command)) {
                                 Ok(()) => Report::Active(rack.info()),
+                                Err(e) if added.is_some() => Report::Unavailable(added.unwrap(), e),
                                 Err(e) => Report::Error(e),
                             };
                             if reports.send(result).is_err() {
@@ -202,7 +212,7 @@ impl Host {
         self.info
             .iter()
             .map(EffectInfo::saved)
-            .chain(self.unavailable.iter().cloned())
+            .chain(self.unavailable.iter().map(|(effect, _)| effect.clone()))
             .take(crate::plugins::MAX_EFFECTS)
             .collect()
     }
@@ -295,7 +305,7 @@ impl Mixer {
                         self.config.virtual_racks.insert(id.clone(), host.saved());
                     }
                     Report::Unavailable(effect, reason) => {
-                        host.unavailable.push(effect);
+                        host.unavailable.push((effect, reason.clone()));
                         self.plugin_install_status = Some(Err(reason));
                     }
                     Report::Error(reason) => {

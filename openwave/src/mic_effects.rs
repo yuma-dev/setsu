@@ -172,7 +172,7 @@ fn edit(strip: &mut Strip, body: &Value) -> Result<Option<String>, String> {
         "add" => {
             let id = if let Some(path) = body["path"].as_str() {
                 if strip.rack.len() >= MAX_EFFECTS {
-                    return Err(format!("A mic takes up to {MAX_EFFECTS} plugins"));
+                    return Err(format!("{MAX_EFFECTS} plugins is the most it takes"));
                 }
                 let mut effect = SavedEffect::from_path(path.into());
                 effect.assign_id();
@@ -264,6 +264,9 @@ impl Mixer {
     }
 
     pub(crate) fn mic_effect(&mut self, body: &Value) -> Result<Value, String> {
+        if let Some(source) = body["source"].as_str() {
+            return self.source_effect(source, body);
+        }
         let strip = body["strip"]
             .as_u64()
             .map(|index| index as usize)
@@ -286,8 +289,14 @@ impl Mixer {
         Ok(json!({ "ok": true, "effect": added }))
     }
 
-    pub(crate) fn mic_spectrum(&self, strip: usize) -> Option<Vec<f32>> {
-        let db = self.mic_host(strip)?.status.spectrum();
+    /// which is a strip for mics and an id for the other sources
+    pub(crate) fn chain_spectrum(&self, which: &Value) -> Option<Vec<f32>> {
+        let db = if let Some(id) = which.as_str() {
+            let Some(Ok(levels)) = &self.snapshot else { return None };
+            levels.virtual_readings.iter().find(|r| r.id.as_ref() == id)?.tap.spectrum()
+        } else {
+            self.mic_host(which.as_u64()? as usize)?.status.spectrum()
+        };
         Some(db.into_iter().map(|db| (db * 10.0).round() / 10.0).collect())
     }
 
@@ -325,6 +334,177 @@ impl Mixer {
                 self.apply_mic(index);
             }
         }
+    }
+
+    // a source's chain in the shape of a strip, so both are edited by the same code
+    fn source_strip(&self, id: &str) -> Strip {
+        let mix = self.config.virtual_channel_mix.get(id).cloned().unwrap_or_default();
+        let mut strip = crate::config::Settings::default().strips[0].clone();
+        strip.builtin_dsp = mix.dsp;
+        strip.rack = self.config.virtual_racks.get(id).cloned().unwrap_or_default();
+        strip.mic = crate::config::MicChain {
+            order: mix.order,
+            voice_enabled: mix.voice_enabled,
+            voice_strength: mix.voice_strength,
+        };
+        strip.mic.order = grouped(order(&strip));
+        strip
+    }
+
+    // what runs is not the strip but the source's own dsp and rack (vdev/effects.rs), live either way
+    fn source_effect(&mut self, id: &str, body: &Value) -> Result<Value, String> {
+        use crate::plugins::RackCommand as Rack;
+        let input = openwave::vdev::VirtualDirection::Input;
+        if !self
+            .config
+            .virtual_mixer
+            .devices
+            .iter()
+            .any(|d| d.spec.id == id && d.spec.direction == input)
+        {
+            return Err("That source is gone".into());
+        }
+        let effect = body["effect"].as_str().unwrap_or_default();
+        let plugin: Option<u64> = effect.parse().ok();
+        let op = body["op"].as_str().unwrap_or_default();
+        if op == "window" {
+            let scale = self.config.vst_auto_scale;
+            self.virtual_rack(id, Rack::Edit(plugin.ok_or("effect")?, scale))?;
+            return Ok(json!({ "ok": true }));
+        }
+        let was = self.source_strip(id);
+        let mut next = was.clone();
+        let added = edit(&mut next, body)?;
+        next.mic.order = grouped(next.mic.order);
+        if matches!(op, "add" | "enable") && body["enabled"] != false {
+            next.builtin_dsp.bypass = false;
+        }
+        next.builtin_dsp.order = builtin_order(&next.mic.order);
+        if next.rack != was.rack {
+            self.source_rack(id, op, plugin, &was, &next)?;
+            self.config.virtual_racks.insert(id.to_owned(), next.rack);
+        }
+        crate::edit_virtual_channel(self, id, |mix| {
+            mix.dsp = next.builtin_dsp;
+            mix.voice_enabled = next.mic.voice_enabled;
+            mix.voice_strength = next.mic.voice_strength;
+            mix.order = next.mic.order;
+        });
+        if op != "set" {
+            self.persist_config();
+        }
+        Ok(json!({ "ok": true, "effect": added }))
+    }
+
+    fn source_rack(
+        &mut self,
+        id: &str,
+        op: &str,
+        plugin: Option<u64>,
+        was: &Strip,
+        next: &Strip,
+    ) -> Result<(), String> {
+        use crate::plugins::RackCommand as Rack;
+        let row = |id: u64| next.rack.iter().find(|effect| effect.id == id).cloned();
+        let failed: Vec<u64> = self
+            .virtual_hosts
+            .get(id)
+            .map(|host| host.unavailable.iter().map(|(effect, _)| effect.id).collect())
+            .unwrap_or_default();
+        // one that did not load is not in the rack. turning it on is another try
+        if let Some(plugin) = plugin.filter(|plugin| failed.contains(plugin) && op != "move") {
+            let host = self.virtual_hosts.get_mut(id).ok_or("That source is offline")?;
+            let row = row(plugin);
+            if op == "remove" || (op == "enable" && row.as_ref().is_some_and(|e| e.enabled)) {
+                host.unavailable.retain(|(effect, _)| effect.id != plugin);
+            } else if let Some(row) = &row
+                && let Some((effect, _)) =
+                    host.unavailable.iter_mut().find(|(effect, _)| effect.id == plugin)
+            {
+                *effect = row.clone();
+            }
+            return match row.filter(|effect| op == "enable" && effect.enabled) {
+                Some(effect) => self.virtual_rack(id, Rack::Add(effect)),
+                None => Ok(()),
+            };
+        }
+        match (op, plugin) {
+            ("add", _) => {
+                let effect = next.rack.last().cloned().ok_or("effect")?;
+                self.virtual_rack(id, Rack::Add(effect))
+            }
+            ("remove", Some(plugin)) => self.virtual_rack(id, Rack::Remove(plugin)),
+            ("enable", Some(plugin)) => {
+                let on = row(plugin).is_some_and(|effect| effect.enabled);
+                self.virtual_rack(id, Rack::SetEnabled(plugin, on))
+            }
+            ("rename", Some(plugin)) => {
+                let name = row(plugin).and_then(|e| e.alias().map(str::to_owned));
+                self.virtual_rack(id, Rack::Rename(plugin, name.unwrap_or_default()))
+            }
+            _ => {
+                let loaded = |strip: &Strip| -> Vec<u64> {
+                    strip.rack.iter().map(|e| e.id).filter(|id| !failed.contains(id)).collect()
+                };
+                for plugin in lifts(loaded(was), &loaded(next)) {
+                    self.virtual_rack(id, Rack::Move(plugin, -1))?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// deck model block for the sources that are not mics, by id
+    pub(crate) fn source_model(&self) -> Value {
+        let mut out = serde_json::Map::new();
+        for device in &self.config.virtual_mixer.devices {
+            if device.spec.direction != openwave::vdev::VirtualDirection::Input {
+                continue;
+            }
+            let id = &device.spec.id;
+            let strip = self.source_strip(id);
+            let host = self.virtual_hosts.get(id);
+            let effects: Vec<Value> = strip
+                .mic
+                .order
+                .iter()
+                .map(|id| {
+                    let on = enabled(&strip, id);
+                    let Some(effect) = find(&strip, id) else {
+                        return json!({ "id": id, "builtin": true, "enabled": on });
+                    };
+                    let live = host.and_then(|h| h.info.iter().find(|e| e.id == effect.id));
+                    let error = host
+                        .and_then(|h| h.unavailable.iter().find(|(e, _)| e.id == effect.id))
+                        .map_or("", |(_, reason)| reason.as_str());
+                    let status = match live {
+                        _ if !error.is_empty() => "failed",
+                        Some(_) if on => "on",
+                        None if on => "loading",
+                        _ => "off",
+                    };
+                    let name = effect.alias().map(str::to_owned);
+                    let name = name.or_else(|| live.map(|e| e.name.clone()));
+                    json!({
+                        "id": id,
+                        "name": name.unwrap_or_else(|| effect.label()),
+                        "file": effect.file_label(),
+                        "enabled": on,
+                        "status": status,
+                        "error": error,
+                    })
+                })
+                .collect();
+            out.insert(
+                id.clone(),
+                json!({
+                    "effects": effects,
+                    "dsp": strip.builtin_dsp,
+                    "voice": strip.mic.voice_strength,
+                }),
+            );
+        }
+        Value::Object(out)
     }
 
     /// deck model block for the mic page, by strip
@@ -401,8 +581,53 @@ impl Mixer {
                 }),
             );
         }
+        if let Some(Ok(levels)) = &self.snapshot {
+            let round = |db: f32| (db * 10.0).round() / 10.0;
+            for reading in &levels.virtual_readings {
+                let m = reading.dsp_meters;
+                out.insert(
+                    reading.id.to_string(),
+                    json!({
+                        "gateOpen": m.gate_open,
+                        "gateDb": round(m.gate_attenuation_db),
+                        "gateLevel": round(m.gate_level_db),
+                        "reductionDb": round(m.compressor_gain_reduction_db),
+                    }),
+                );
+            }
+        }
         Value::Object(out)
     }
+}
+
+// a source runs its builtins, then noise removal, then its plugins. the list says the same
+fn grouped(mut order: Vec<String>) -> Vec<String> {
+    order.sort_by_key(|id| match id.as_str() {
+        "voice" => 1,
+        id if kind(id).is_some() => 0,
+        _ => 2,
+    });
+    order
+}
+
+fn builtin_order(order: &[String]) -> [BuiltinKind; 3] {
+    let mut full: Vec<_> = order.iter().filter_map(|id| kind(id)).collect();
+    full.extend(BuiltinKind::ALL.into_iter().filter(|kind| !order.iter().any(|id| self::kind(id) == Some(*kind))));
+    [full[0], full[1], full[2]]
+}
+
+// which rows go up by one, and when, to get from one order to the other
+fn lifts(mut from: Vec<u64>, to: &[u64]) -> Vec<u64> {
+    let mut out = Vec::new();
+    for (index, id) in to.iter().enumerate() {
+        let Some(mut at) = from.iter().position(|other| other == id) else { continue };
+        while at > index {
+            from.swap(at, at - 1);
+            at -= 1;
+            out.push(*id);
+        }
+    }
+    out
 }
 
 fn edit_inputs(config: &mut crate::config::Settings, body: &Value) -> Result<usize, String> {
@@ -570,6 +795,28 @@ mod tests {
         run(&mut s, json!({"op": "set", "dsp": {"shape": {"bands": [band]}}}));
         assert_eq!(s.builtin_dsp.shape.bands[0].gain_db, 3.0);
         assert!(edit(&mut s, &json!({"op": "set", "dsp": {"noise_gate": {"hold_ms": "x"}}})).is_err());
+    }
+
+    #[test]
+    fn a_source_keeps_plugins_below_the_builtins() {
+        let mut s = strip(2);
+        run(&mut s, json!({"op": "add", "effect": "voice"}));
+        run(&mut s, json!({"op": "add", "effect": "even"}));
+        run(&mut s, json!({"op": "add", "effect": "gate"}));
+        let order = grouped(order(&s));
+        let plugins = ids(&s);
+        assert_eq!(order, ["even", "gate", "voice", &plugins[0], &plugins[1]]);
+        assert_eq!(
+            builtin_order(&order),
+            [BuiltinKind::Even, BuiltinKind::Gate, BuiltinKind::Shape]
+        );
+    }
+
+    #[test]
+    fn a_moved_plugin_gets_there_one_step_at_a_time() {
+        assert_eq!(lifts(vec![1, 2, 3], &[3, 1, 2]), [3, 3]);
+        assert_eq!(lifts(vec![1, 2, 3], &[2, 3, 1]), [2, 3]);
+        assert!(lifts(vec![1, 2], &[1, 2]).is_empty());
     }
 
     #[test]

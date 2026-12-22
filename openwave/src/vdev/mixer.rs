@@ -170,6 +170,8 @@ pub(crate) struct ChannelMix {
     pub voice_enabled: bool,
     pub voice_strength: f32,
     pub dsp: BuiltinEffectConfig,
+    /// like MicChain's, but builtins, noise removal and plugins each keep to their own part
+    pub order: Vec<String>,
 }
 
 impl Default for ChannelMix {
@@ -181,6 +183,7 @@ impl Default for ChannelMix {
             voice_enabled: false,
             voice_strength: 0.75,
             dsp: Default::default(),
+            order: Vec::new(),
         }
     }
 }
@@ -223,6 +226,7 @@ pub(crate) struct Input {
     processor: Option<crate::virtual_effects::Shared>,
     buffer: crate::virtual_effects::Buffer,
     processed: bool,
+    pub tap: Arc<crate::mic_chain::Tap>,
 }
 
 impl Input {
@@ -371,6 +375,7 @@ impl Mixer {
                         processor: graph.effects.get(&endpoint.spec.id).cloned(),
                         buffer: crate::virtual_effects::Buffer::new(self.scratch.len()),
                         processed: false,
+                        tap: Default::default(),
                         samples: vec![[0.0; 2]; self.scratch.len()],
                     },
                 );
@@ -523,6 +528,7 @@ impl Mixer {
             };
             input.monitor.queue_playback(bus_samples(Bus::Monitor), monitoring);
             input.stream_playback.queue_playback(bus_samples(Bus::Stream), stream_playback);
+            input.tap.write(bus_samples(Bus::Stream).iter().step_by(ratio));
             for &sample in samples.iter() {
                 for (peak, amplitude) in input.peak.iter_mut().zip(sample) {
                     *peak = peak.max(amplitude.abs());

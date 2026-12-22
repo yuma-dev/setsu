@@ -206,6 +206,7 @@ pub struct VirtualReading {
     pub id: Arc<str>,
     pub peak: [f32; 2],
     pub dsp_meters: openwave::builtin_dsp::BuiltinEffectMeters,
+    pub tap: Arc<crate::mic_chain::Tap>,
 }
 
 #[derive(Clone)]
@@ -1077,6 +1078,7 @@ fn run_audio_session(
                             id: input.id.clone(),
                             peak: std::mem::take(&mut input.peak),
                             dsp_meters: input.dsp.meters(),
+                            tap: input.tap.clone(),
                         })
                         .collect()
                 }),

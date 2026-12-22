@@ -76,11 +76,17 @@ fn delayed_ui_receives_newest_state_and_all_meter_peaks() {
         source.stereo_peak = peak;
         source.peak = peak[0].max(peak[1]);
         let mut virtual_readings = vec![
-            VirtualReading { id: "a".into(), peak, dsp_meters: Default::default() },
+            VirtualReading {
+                id: "a".into(),
+                peak,
+                dsp_meters: Default::default(),
+                tap: Default::default(),
+            },
             VirtualReading {
                 id: "b".into(),
                 peak: [0.0; 2],
                 dsp_meters: Default::default(),
+                tap: Default::default(),
             },
         ];
         if i % 2 == 1 {
