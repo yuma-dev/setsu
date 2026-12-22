@@ -356,8 +356,8 @@ pub fn render_rack(settings: &Path, label: &str, input: &Path, out: &Path) -> Re
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
     if std::env::var_os("OW_REALTIME_REPLAY").is_some() {
         let host = crate::mic_chain::start(effects)?;
-        let latency = host.lock().unwrap().latency;
-        let mut rack = crate::mic_chain::CaptureRack::new(host);
+        let latency = host.status.latency_frames();
+        let mut rack = crate::mic_chain::CaptureRack::new(host.shared.clone());
         let packet_size = std::env::var("OW_REPLAY_PACKET")
             .ok()
             .and_then(|v| v.parse::<usize>().ok())

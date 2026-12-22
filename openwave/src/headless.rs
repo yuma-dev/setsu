@@ -3,6 +3,7 @@
 // the token and port are in control.json beside config.json.
 // the deck plugin uses "deck" (wl3 methods), "route", "effect" (virtual rack on/off), "wave" (the mic's own mute, gain, headphone
 // volume and pc mix) and "wait", which answers once the deck model differs from the rev it was given
+// the mic page uses "mic_effect" (add, remove, enable, move, rename, set, window) and "plugins", the vst scan
 
 use crate::wave_hid::WaveHid;
 use crate::{Bus, Level, Mixer};
@@ -196,7 +197,11 @@ fn event_loop(
                     let hold = meter_readers.entry(reader.to_owned()).or_default();
                     hold.until = Some(Instant::now() + METERS_HOLD);
                     fold_meters(mixer, &mut meter_readers);
-                    let reply = meter_readers.get_mut(reader).map(MeterHold::take).unwrap_or_default();
+                    let mut reply = meter_readers.get_mut(reader).map(MeterHold::take).unwrap_or_default();
+                    // only the mic page asks, it also starts the cpu sampling
+                    if request.body["mics"] == true {
+                        reply["mics"] = mixer.mic_meters();
+                    }
                     let _ = request.reply.send(reply);
                     continue;
                 }
@@ -311,6 +316,14 @@ fn serve_client(stream: TcpStream, token: &str, tx: &Sender<Request>) {
             }
             continue;
         }
+        if body["cmd"] == "plugins" {
+            let mut reply = crate::mic_effects::installed();
+            reply["id"] = id;
+            if writeln!(writer, "{reply}").is_err() {
+                return;
+            }
+            continue;
+        }
         if body["cmd"] == "apps" || body["cmd"] == "app_route" {
             let reply = match apps_command(&body) {
                 Ok(Some(remember)) => {
@@ -384,7 +397,7 @@ mod recent {
     static HEARD: OnceLock<Mutex<(Heard, Option<Instant>)>> = OnceLock::new();
 
     fn file() -> Option<std::path::PathBuf> {
-        std::env::var_os("APPDATA").map(|d| std::path::PathBuf::from(d).join("OpenWave").join("recent_apps.json"))
+        crate::config::config_path().map(|p| p.with_file_name("recent_apps.json"))
     }
     fn now() -> u64 {
         SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
@@ -512,6 +525,7 @@ fn deck_model(mixer: &mut Mixer, wave: Option<&WaveHid>) -> Value {
     if let Some(state) = &state {
         model["micMuted"] = json!(state.muted);
     }
+    model["mics"] = mixer.mic_model();
     model["wave"] = state.map_or(Value::Null, |s| s.json());
     model
 }
@@ -568,6 +582,7 @@ fn handle(mixer: &mut Mixer, body: &Value, wave: Option<&WaveHid>) -> Value {
                 Err(error) => json!({ "error": error }),
             }
         }
+        "mic_effect" => mixer.mic_effect(body).unwrap_or_else(|error| json!({ "error": error })),
         "wave" => match wave.map_or(Err("No Wave microphone found".into()), |w| w.set(body)) {
             Ok(s) => json!({ "ok": true, "wave": s.json() }),
             Err(error) => json!({ "error": error }),
@@ -848,7 +863,7 @@ impl Health {
             // from the rings, the service serves the urbs once devices are hosted there
             "usbip_late": late.0,
             "usbip_late_max_ms": late.1 / 1000,
-            "mic_chains": mixer.capture_hosts.len(),
+            "mic_chains": mixer.capture_hosts.values().filter(|host| host.status.active()).count(),
             "stream_deck": mixer.deck.is_some(),
         })
     }

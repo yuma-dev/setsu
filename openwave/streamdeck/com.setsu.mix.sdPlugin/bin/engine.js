@@ -10,7 +10,11 @@ const TIMEOUT_MS = 3000
 const WAIT_TIMEOUT_MS = 25000
 
 export function controlPath() {
-  return path.join(process.env.APPDATA || '', 'OpenWave', 'control.json')
+  // same pick as main/mix/paths.cjs, engines before eval.13 use the old folder
+  const appdata = process.env.APPDATA || ''
+  const now = path.join(appdata, 'Setsu Mix', 'engine')
+  const old = path.join(appdata, 'OpenWave')
+  return path.join(!fs.existsSync(now) && fs.existsSync(path.join(old, 'health.jsonl')) ? old : now, 'control.json')
 }
 
 class Line {

@@ -1,6 +1,6 @@
 // Copies the Setsu Mix engine from the in-repo cargo build (openwave/) into vendor/mix/ so
 // electron-builder ships it as resources/mix/, the way vendor-clipdip.mjs does the recorder. cargo
-// builds openwave.exe, the rename to "Setsu Audio.exe" happens only here. Setsu runs
+// builds openwave*.exe, the renames happen only here. Setsu runs
 // `resources/mix/Setsu Audio.exe --setup` once (one UAC) and stages newer builds through
 // --apply-update after that (main/mix/setsu.js).
 // Run via `npm run vendor:mix` (or as part of `npm run build`).
@@ -14,12 +14,12 @@ const repo = join(here, "..");
 const release = join(repo, "openwave", "target", "release");
 const outDir = join(repo, "vendor", "mix");
 
-// [built name, shipped name]. the three siblings keep their names, setup copies them by name
+// [built name, shipped name]. the shipped names are in openwave/src/vdev/service.rs too, setup copies by name
 const FILES = [
   ["openwave.exe", "Setsu Audio.exe"],
-  ["openwave-vdev-svc.exe", "openwave-vdev-svc.exe"],
-  ["openwave-vdev.exe", "openwave-vdev.exe"],
-  ["openwave-vst-worker.exe", "openwave-vst-worker.exe"],
+  ["openwave-vdev-svc.exe", "Setsu Mix Service.exe"],
+  ["openwave-vdev.exe", "Setsu Mix Devices.exe"],
+  ["openwave-vst-worker.exe", "Setsu Mix VST.exe"],
 ];
 
 const missing = FILES.filter(([name]) => !existsSync(join(release, name)));

@@ -137,6 +137,19 @@ impl SavedEffect {
         &self.path
     }
 
+    pub fn set_state(&mut self, state: Arc<String>) {
+        self.state = Some(state);
+    }
+
+    pub fn set_alias(&mut self, name: &str) {
+        let name = name.trim();
+        self.alias = (!name.is_empty()).then(|| name.chars().take(80).collect());
+    }
+
+    pub fn alias(&self) -> Option<&str> {
+        self.alias.as_deref()
+    }
+
     pub fn file_label(&self) -> String {
         self.path.file_name().unwrap_or_default().to_string_lossy().into_owned()
     }
@@ -369,19 +382,13 @@ pub fn scan_plugin(path: &Path) -> Result<ClassInfo, String> {
 
 fn worker_path() -> Result<PathBuf, String> {
     let executable = std::env::current_exe().map_err(|error| error.to_string())?;
-    let worker = executable.with_file_name("openwave-vst-worker.exe");
+    let dir = executable.parent().ok_or("exe has no folder")?;
+    // tests run from target/release/deps
     #[cfg(test)]
-    let worker = worker
-        .parent()
-        .and_then(Path::parent)
-        .map_or(worker.clone(), |directory| directory.join("openwave-vst-worker.exe"));
-    if !worker.is_file() {
-        return Err(format!(
-            "Setsu Mix's VST worker is missing at {}. Build with cargo build --bins.",
-            worker.display()
-        ));
-    }
-    Ok(worker)
+    let dir = dir.parent().unwrap_or(dir);
+    openwave::vdev::service::find_in(dir, openwave::vdev::service::VST_WORKER).ok_or_else(|| {
+        format!("Setsu Mix's VST worker is missing in {}. Build with cargo build --bins.", dir.display())
+    })
 }
 
 #[derive(PartialEq)]
@@ -1882,16 +1889,25 @@ mod tests {
     }
 }
 
+/// the audio half of a mic plugin, owned by the chain's audio thread
 pub(crate) struct MicStage {
     endpoint: BlockEndpoint,
-    _instance: Instance,
     input: Vec<f32>,
     output: Vec<f32>,
-    latency: usize,
+}
+
+/// the control half: window, saved state, lifetime. dropping it ends the plugin's process
+pub(crate) struct MicPlugin {
+    instance: Instance,
+    pub name: String,
+    state: Option<Arc<String>>,
+    dirty: bool,
+    pending: Option<vst_audio::RequestId>,
+    last_request: Instant,
 }
 
 impl MicStage {
-    pub fn open(effect: &SavedEffect) -> Result<Self, String> {
+    pub fn open(effect: &SavedEffect) -> Result<(Self, MicPlugin), String> {
         use crate::mic_chain::N;
         let config = Configuration {
             sample_rate: 48000,
@@ -1899,7 +1915,8 @@ impl MicStage {
             sandbox: current_sandbox(),
             ..Default::default()
         };
-        let (mut instance, _, _, _) = load(effect.path(), &config, effect.decode()?.as_deref())?;
+        let (mut instance, class, _, _) =
+            load(&local_path(effect.path()), &config, effect.decode()?.as_deref())?;
         let mut endpoint = instance.take_blocks().ok_or("Missing mic worker endpoint")?;
         endpoint.restart(1).map_err(|e| format!("{e:?}"))?;
         let g = endpoint.geometry();
@@ -1908,20 +1925,31 @@ impl MicStage {
             || !(1..=MAX_PLANES).contains(&ins)
             || !(1..=MAX_PLANES).contains(&outs)
         {
-            return Err("Unsupported mic plugin geometry".into());
+            return Err("This plugin does not work on a stereo mic".into());
         }
-        let latency = endpoint.latency_frames();
-        Ok(Self {
-            endpoint,
-            _instance: instance,
-            input: vec![0.; N * ins],
-            output: vec![0.; N * outs],
-            latency,
-        })
+        let stage = Self { endpoint, input: vec![0.; N * ins], output: vec![0.; N * outs] };
+        let plugin = MicPlugin {
+            instance,
+            name: class.name,
+            // a new plugin has no state yet, ask for its defaults once
+            dirty: effect.state.is_none(),
+            state: effect.state.clone(),
+            pending: None,
+            last_request: Instant::now(),
+        };
+        Ok((stage, plugin))
     }
+
+    /// moves when the user turns on linear phase or lookahead in the plugin's own window
     pub fn latency(&self) -> usize {
-        self.latency
+        self.endpoint.latency_frames()
     }
+
+    /// for a stage that sat out of the chain, so its old block does not come out first
+    pub fn rejoin(&mut self) {
+        let _ = self.endpoint.restart(1);
+    }
+
     pub fn process(&mut self, audio: &mut [[f32; 2]]) -> Result<(), ()> {
         use crate::mic_chain::N;
         for (ch, plane) in self.input.chunks_exact_mut(N).take(2).enumerate() {
@@ -1933,9 +1961,6 @@ impl MicStage {
             .endpoint
             .process_wait(&self.input, &mut self.output, Duration::from_millis(40))
             .map_err(|_| ())?;
-        if self.endpoint.latency_frames() != self.latency {
-            return Err(());
-        }
         if status == Rendered::Priming {
             audio.fill([0.; 2]);
             return Ok(());
@@ -1948,5 +1973,78 @@ impl MicStage {
             }
         }
         Ok(())
+    }
+}
+
+impl MicPlugin {
+    pub fn pid(&self) -> u32 {
+        self.instance.controller().worker_pid()
+    }
+
+    pub fn open_window(&self, auto_scale: bool) -> Result<(), String> {
+        let scaling = if auto_scale {
+            vst_audio::EditorScaling::Auto
+        } else {
+            vst_audio::EditorScaling::Off
+        };
+        self.instance
+            .controller()
+            .request(Command::OpenEditorWith { parent: None, scaling })
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+
+    /// drains events, hands back the state when an edit in the plugin's window changed it. the
+    /// error is a request the plugin turned down, or a state too big to keep
+    pub fn poll(&mut self) -> (Option<Arc<String>>, Option<String>) {
+        let (mut changed, mut error) = (None, None);
+        while let Some(event) = self.instance.try_next_event() {
+            match event {
+                HostEvent::State { request, bytes } => {
+                    if request.is_some() && request != self.pending {
+                        continue;
+                    }
+                    self.pending = None;
+                    if bytes.len() > MAX_STATE {
+                        error = Some("Its settings are over 1 MB and were not saved".into());
+                        continue;
+                    }
+                    let state = Arc::new(STANDARD.encode(bytes));
+                    if self.state.as_ref() != Some(&state) {
+                        self.state = Some(state.clone());
+                        changed = Some(state);
+                    }
+                }
+                HostEvent::RequestFailed { request, reason } => {
+                    if Some(request) == self.pending {
+                        self.pending = None;
+                    } else {
+                        error = Some(reason);
+                    }
+                }
+                HostEvent::NotificationsLost => {
+                    self.pending = None;
+                    self.dirty = true;
+                }
+                HostEvent::ParameterEdited { .. }
+                | HostEvent::ParametersChanged
+                | HostEvent::EditorClosed => self.dirty = true,
+                _ => {}
+            }
+        }
+        let now = Instant::now();
+        if now >= self.last_request + REQUEST_TIMEOUT {
+            self.pending = None;
+        }
+        if self.dirty
+            && self.pending.is_none()
+            && now >= self.last_request + STATE_INTERVAL
+            && let Ok(id) = self.instance.controller().request(Command::SaveState)
+        {
+            self.pending = Some(id);
+            self.last_request = now;
+            self.dirty = false;
+        }
+        (changed, error)
     }
 }

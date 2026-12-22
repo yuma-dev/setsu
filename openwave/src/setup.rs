@@ -5,7 +5,9 @@
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
-use openwave::vdev::service::{ENGINE_EXE, SERVICE_NAME, install_dir};
+use openwave::vdev::service::{
+    DEVICE_HELPER, ENGINE_EXE, SERVICE_EXE, SERVICE_NAME, VST_WORKER, find_in, install_dir,
+};
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_SERVICE_DOES_NOT_EXIST, HANDLE, HLOCAL, LocalFree, WAIT_OBJECT_0,
 };
@@ -30,9 +32,7 @@ use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 use crate::usbip_installer::{self, SetupOutcome};
 
 // copied next to the engine, the engine finds both by its own folder
-const SIBLINGS: [&str; 3] =
-    ["openwave-vst-worker.exe", "openwave-vdev.exe", "openwave-vdev-svc.exe"];
-const SVC_EXE: &str = "openwave-vdev-svc.exe";
+const SIBLINGS: [[&str; 2]; 3] = [VST_WORKER, DEVICE_HELPER, SERVICE_EXE];
 
 // exit codes setsu reads
 pub const RESTART_REQUIRED: i32 = 3010;
@@ -145,14 +145,16 @@ pub fn install(sid: &str) -> Result<bool, String> {
     let dir = install_dir()?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     copy(&source, &dir.join(ENGINE_EXE))?;
-    for name in SIBLINGS {
-        copy(&from.join(name), &dir.join(name))?;
+    for names in SIBLINGS {
+        let file = find_in(from, names).ok_or_else(|| format!("{} is missing", names[0]))?;
+        copy(&file, &dir.join(names[0]))?;
     }
+    remove_old_names(&dir);
     if from.join("LICENSE").is_file() {
         let _ = std::fs::copy(from.join("LICENSE"), dir.join("LICENSE"));
     }
 
-    let binary = HSTRING::from(format!("\"{}\" {sid}", dir.join(SVC_EXE).display()));
+    let binary = HSTRING::from(format!("\"{}\" {sid}", dir.join(SERVICE_EXE[0]).display()));
     let name = HSTRING::from(SERVICE_NAME);
     let service = Service(
         unsafe {
@@ -186,6 +188,20 @@ pub fn install(sid: &str) -> Result<bool, String> {
     };
     unsafe { StartServiceW(service.0, None) }.map_err(|e| format!("start service: {e}"))?;
     Ok(restart)
+}
+
+// a worker the running engine still uses can only be renamed. under the new name's .old it goes
+// with the next swap (replace_running)
+fn remove_old_names(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let file = entry.file_name().to_string_lossy().into_owned();
+        let Some([new, _]) = SIBLINGS.into_iter().find(|[_, old]| file.starts_with(old)) else { continue };
+        if std::fs::remove_file(entry.path()).is_err() {
+            let stamp = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_nanos());
+            let _ = std::fs::rename(entry.path(), dir.join(format!("{new}.old-{stamp}")));
+        }
+    }
 }
 
 fn copy(from: &Path, to: &Path) -> Result<(), String> {
@@ -237,4 +253,31 @@ pub fn uninstall() -> Result<bool, String> {
     std::thread::sleep(std::time::Duration::from_millis(500));
     let _ = std::fs::remove_dir_all(install_dir()?);
     Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_repair_leaves_no_file_under_an_old_name() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in [
+            "Setsu Audio.exe",
+            "Setsu Mix VST.exe",
+            "openwave-vst-worker.exe",
+            "openwave-vst-worker.exe.old-1797913612773",
+            "openwave-vdev.exe",
+            "openwave-vdev-svc.exe",
+        ] {
+            std::fs::write(dir.path().join(name), []).unwrap();
+        }
+        remove_old_names(dir.path());
+        let mut left: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["Setsu Audio.exe", "Setsu Mix VST.exe"]);
+    }
 }

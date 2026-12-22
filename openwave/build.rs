@@ -35,17 +35,18 @@ fn main() {
 
     // what the service exes are, apart from the package version they also carry. setsu offers a
     // --repair (uac, the devices drop) only when the bundled one is higher than the installed one
-    // (main/mix/setsu.js), so bump it with any change to the service or openwave-vdev, and only then
-    const SERVICE_REVISION: u32 = 1;
+    // (main/mix/setsu.js), so bump it with any change to the service or the device helper, and only then
+    const SERVICE_REVISION: u32 = 2;
 
+    // cargo name, description, shipped name. scripts/vendor-mix.mjs does the renaming
     let bins = [
-        ("openwave", "Setsu Mix Audio Mixer", "openwave.exe", true),
-        ("openwave-vdev", "Setsu Mix Virtual Audio Device Helper", "openwave-vdev.exe", false),
-        ("openwave-vdev-svc", "Setsu Mix Virtual Audio Service", "openwave-vdev-svc.exe", false),
-        ("openwave-vst-worker", "Setsu Mix VST Audio Worker", "openwave-vst-worker.exe", false),
+        ("openwave", "Setsu Mix Audio Mixer", "Setsu Audio", true),
+        ("openwave-vdev", "Setsu Mix Virtual Audio Device Helper", "Setsu Mix Devices", false),
+        ("openwave-vdev-svc", "Setsu Mix Virtual Audio Service", "Setsu Mix Service", false),
+        ("openwave-vst-worker", "Setsu Mix VST Audio Worker", "Setsu Mix VST", false),
     ];
 
-    for (bin_name, description, filename, include_icon) in bins {
+    for (bin_name, description, shipped, include_icon) in bins {
         let rc_path = out_dir.join(format!("{bin_name}.rc"));
         let res_path = out_dir.join(format!("{bin_name}.res"));
         let icon_line = if include_icon { "1 ICON \"assets\\\\openwave.ico\"\r\n\r\n" } else { "" };
@@ -71,9 +72,9 @@ BEGIN\r\n\
             VALUE \"CompanyName\", \"Setsu Mix\\0\"\r\n\
             VALUE \"FileDescription\", \"{description}\\0\"\r\n\
             VALUE \"FileVersion\", \"{version}.0\\0\"\r\n\
-            VALUE \"InternalName\", \"{bin_name}\\0\"\r\n\
+            VALUE \"InternalName\", \"{shipped}\\0\"\r\n\
             VALUE \"LegalCopyright\", \"Copyright (c) 2026 OpenWave contributors\\0\"\r\n\
-            VALUE \"OriginalFilename\", \"{filename}\\0\"\r\n\
+            VALUE \"OriginalFilename\", \"{shipped}.exe\\0\"\r\n\
             VALUE \"ProductName\", \"Setsu Mix\\0\"\r\n\
             VALUE \"ProductVersion\", \"{version}\\0\"\r\n\
 {revision_line}\

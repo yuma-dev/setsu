@@ -975,7 +975,7 @@ mod tests {
         }
         profile.virtual_mixer.set_master(&graph.pcm[5].0, Level { gain: 0.75, muted: true });
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("five.openwave");
+        let path = dir.path().join("five.setsumix");
         crate::config::save_backup(&path, &profile, None).unwrap();
         let (restored, _) = crate::config::open_backup(&path).unwrap();
         assert!(graph.config.same_devices(&restored.virtual_mixer));
@@ -1026,7 +1026,7 @@ mod tests {
         route.input = "removed".into();
         profile.virtual_mixer.routes.push(route);
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("invalid.openwave");
+        let path = dir.path().join("invalid.setsumix");
         crate::config::save_backup(&path, &profile, None).unwrap();
         assert!(crate::config::open_backup(&path).is_err());
     }

@@ -49,11 +49,15 @@ const PIPE: PCWSTR = w!(r"\\.\pipe\SetsuAudio");
 // admin only folder. the service trusts whatever exe sits at this path, so it can not be user writable
 pub const INSTALL_DIR: &str = "Setsu Audio";
 pub const ENGINE_EXE: &str = "Setsu Audio.exe";
+// shipped name, then cargo's. installs from before eval.13 have the cargo names until a --repair
+pub const VST_WORKER: [&str; 2] = ["Setsu Mix VST.exe", "openwave-vst-worker.exe"];
+pub const DEVICE_HELPER: [&str; 2] = ["Setsu Mix Devices.exe", "openwave-vdev.exe"];
+pub const SERVICE_EXE: [&str; 2] = ["Setsu Mix Service.exe", "openwave-vdev-svc.exe"];
 const HEADER: [u8; 4] = *b"OW\x01\x01";
 const UPDATE: [u8; 8] = *b"OW\x01\x02\0\0\0\0";
 // the engine and its plugin worker run as the user, swapping them gives nothing the user could not
-// do already. the service exe and openwave-vdev.exe run as system and never come from here
-const UPDATABLE: [&str; 2] = [ENGINE_EXE, "openwave-vst-worker.exe"];
+// do already. the service exe and the device helper run as system and never come from here
+const UPDATABLE: [&str; 2] = [ENGINE_EXE, VST_WORKER[0]];
 // under the owner's profile, read while impersonating them so a junction can not point the
 // service at a file only system may read
 pub const UPDATE_DIR: &str = r"AppData\Local\Setsu Audio\update";
@@ -68,6 +72,10 @@ static STOPPING: AtomicBool = AtomicBool::new(false);
 
 pub fn install_dir() -> Result<PathBuf, String> {
     Ok(ipc::program_files()?.join(INSTALL_DIR))
+}
+
+pub fn find_in(dir: &std::path::Path, names: [&str; 2]) -> Option<PathBuf> {
+    names.map(|name| dir.join(name)).into_iter().find(|path| path.is_file())
 }
 
 fn mixer_path() -> Result<PathBuf, String> {

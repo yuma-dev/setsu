@@ -1037,10 +1037,31 @@ impl BuiltinNoiseGate {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BuiltinKind {
+    Gate,
+    Shape,
+    Even,
+}
+
+impl BuiltinKind {
+    pub const ALL: [Self; 3] = [Self::Gate, Self::Shape, Self::Even];
+}
+
+fn default_builtin_order() -> [BuiltinKind; 3] {
+    BuiltinKind::ALL
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BuiltinEffectConfig {
     #[serde(default)]
     pub bypass: bool,
+    #[serde(default = "default_builtin_order")]
+    pub order: [BuiltinKind; 3],
+    /// setsu's eq, free bands. runs right after the fixed four band `eq` the slint ui edits
+    #[serde(default)]
+    pub shape: ParametricEqConfig,
     #[serde(default)]
     pub noise_gate: NoiseGateConfig,
     #[serde(default)]
@@ -1049,10 +1070,44 @@ pub struct BuiltinEffectConfig {
     pub compressor: CompressorConfig,
 }
 
+impl Default for BuiltinEffectConfig {
+    fn default() -> Self {
+        Self {
+            bypass: false,
+            order: default_builtin_order(),
+            shape: Default::default(),
+            noise_gate: Default::default(),
+            eq: Default::default(),
+            compressor: Default::default(),
+        }
+    }
+}
+
 impl BuiltinEffectConfig {
+    pub fn enabled(&self, kind: BuiltinKind) -> bool {
+        match kind {
+            BuiltinKind::Gate => self.noise_gate.enabled,
+            BuiltinKind::Shape => self.eq.enabled || self.shape.enabled,
+            BuiltinKind::Even => self.compressor.enabled,
+        }
+    }
+
+    /// the same settings with only these kinds left on
+    pub fn only(&self, kinds: &[BuiltinKind]) -> Self {
+        let mut config = self.clone();
+        config.noise_gate.enabled &= kinds.contains(&BuiltinKind::Gate);
+        config.eq.enabled &= kinds.contains(&BuiltinKind::Shape);
+        config.shape.enabled &= kinds.contains(&BuiltinKind::Shape);
+        config.compressor.enabled &= kinds.contains(&BuiltinKind::Even);
+        config
+    }
+
     pub fn sanitize(&self) -> Self {
+        let whole = BuiltinKind::ALL.iter().all(|kind| self.order.contains(kind));
         Self {
             bypass: self.bypass,
+            order: if whole { self.order } else { default_builtin_order() },
+            shape: self.shape.sanitize(),
             noise_gate: self.noise_gate.sanitize(),
             eq: self.eq.sanitize(),
             compressor: self.compressor.sanitize(),
@@ -1060,7 +1115,7 @@ impl BuiltinEffectConfig {
     }
 
     pub fn is_active(&self) -> bool {
-        !self.bypass && (self.noise_gate.enabled || self.eq.enabled || self.compressor.enabled)
+        !self.bypass && BuiltinKind::ALL.iter().any(|kind| self.enabled(*kind))
     }
 }
 
@@ -1076,8 +1131,10 @@ pub struct BuiltinEffectChain {
     bypass: bool,
     bypass_wet: f64,
     bypass_step: f64,
+    order: [BuiltinKind; 3],
     pub noise_gate: BuiltinNoiseGate,
     pub eq: BuiltinEq,
+    pub shape: ParametricEq,
     pub compressor: BuiltinCompressor,
 }
 
@@ -1091,6 +1148,8 @@ impl BuiltinEffectChain {
             bypass: config.bypass,
             bypass_wet: if config.bypass { 0.0 } else { 1.0 },
             bypass_step,
+            order: config.order,
+            shape: ParametricEq::new(sample_rate, config.shape),
             noise_gate: BuiltinNoiseGate::new(sample_rate, config.noise_gate),
             eq: BuiltinEq::new(sample_rate, config.eq),
             compressor: BuiltinCompressor::new(sample_rate, config.compressor),
@@ -1100,6 +1159,8 @@ impl BuiltinEffectChain {
     pub fn config(&self) -> BuiltinEffectConfig {
         BuiltinEffectConfig {
             bypass: self.bypass,
+            order: self.order,
+            shape: self.shape.config().clone(),
             noise_gate: self.noise_gate.config().clone(),
             eq: self.eq.config().clone(),
             compressor: self.compressor.config().clone(),
@@ -1109,6 +1170,10 @@ impl BuiltinEffectChain {
     pub fn apply_config(&mut self, config: &BuiltinEffectConfig) {
         let config = config.sanitize();
         self.bypass = config.bypass;
+        self.order = config.order;
+        if config.shape != *self.shape.config() {
+            self.shape.set_config(config.shape);
+        }
         self.noise_gate.set_config(config.noise_gate);
         self.eq.set_config(config.eq);
         self.compressor.set_config(config.compressor);
@@ -1123,12 +1188,14 @@ impl BuiltinEffectChain {
         self.bypass_step = 1.0 / (0.005 * sample_rate).max(1.0);
         self.noise_gate.set_sample_rate(sample_rate);
         self.eq.set_sample_rate(sample_rate);
+        self.shape = ParametricEq::new(sample_rate, self.shape.config().clone());
         self.compressor.set_sample_rate(sample_rate);
     }
 
     pub fn reset(&mut self) {
         self.noise_gate.reset();
         self.eq.reset();
+        self.shape.reset();
         self.compressor.reset();
     }
 
@@ -1136,6 +1203,7 @@ impl BuiltinEffectChain {
         !self.bypass
             && (!self.noise_gate.is_bypassed()
                 || !self.eq.is_bypassed()
+                || self.shape.config().enabled
                 || !self.compressor.is_bypassed())
     }
 
@@ -1169,9 +1237,17 @@ impl BuiltinEffectChain {
         } else {
             self.bypass_wet += diff.signum() * self.bypass_step;
         }
-        let (l, r) = self.noise_gate.process_frame(dry_l, dry_r);
-        let (l, r) = self.eq.process_frame(l, r);
-        let (wet_l, wet_r) = self.compressor.process_frame(l, r);
+        let (mut wet_l, mut wet_r) = (dry_l, dry_r);
+        for kind in self.order {
+            (wet_l, wet_r) = match kind {
+                BuiltinKind::Gate => self.noise_gate.process_frame(wet_l, wet_r),
+                BuiltinKind::Shape => {
+                    let (l, r) = self.eq.process_frame(wet_l, wet_r);
+                    self.shape.process_frame(l, r)
+                }
+                BuiltinKind::Even => self.compressor.process_frame(wet_l, wet_r),
+            };
+        }
         let w = self.bypass_wet as f32;
         (dry_l + w * (wet_l - dry_l), dry_r + w * (wet_r - dry_r))
     }
@@ -1423,6 +1499,10 @@ impl ParametricEq {
         for stage in &mut self.stages[..self.active] {
             (l, r) = stage.process_frame(l, r, self.smooth_alpha);
         }
+        // a removed band stays until it has glided to flat
+        if self.active > self.config.bands.len() && !self.stages[self.active - 1].smoothing {
+            self.active -= 1;
+        }
         (l as f32, r as f32)
     }
 
@@ -1432,10 +1512,6 @@ impl ParametricEq {
         }
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {
             (*l, *r) = self.process_frame(*l, *r);
-        }
-        let wanted = self.config.bands.len();
-        if self.active > wanted && self.stages[wanted..self.active].iter().all(|s| !s.smoothing) {
-            self.active = wanted;
         }
     }
 }
@@ -1692,6 +1768,7 @@ mod tests {
                     noise_gate: NoiseGateConfig { enabled: true, ..NoiseGateConfig::default() },
                     eq: EqPreset::BroadcastVoice.config(),
                     compressor: CompressorConfig { enabled: true, ..CompressorConfig::default() },
+                    ..Default::default()
                 },
             );
 
@@ -1744,6 +1821,7 @@ mod tests {
                 makeup_gain_db: 3.5,
                 detector: DetectorMode::Peak,
             },
+            ..Default::default()
         };
 
         let json = serde_json::to_string(&original).expect("serialize BuiltinEffectConfig");
@@ -1789,6 +1867,7 @@ mod tests {
                 makeup_gain_db: f32::INFINITY,
                 detector: DetectorMode::Rms,
             },
+            ..Default::default()
         };
         let sanitized = broken.sanitize();
         assert!(sanitized.eq.hpf_freq_hz.is_finite());
@@ -1821,6 +1900,7 @@ mod tests {
                 detector: DetectorMode::Peak,
                 ..CompressorConfig::default()
             },
+            ..Default::default()
         };
         chain.apply_config(&active_cfg);
         assert!(chain.is_active());
@@ -1941,5 +2021,42 @@ mod parametric_eq_tests {
         }
         assert!(l.iter().chain(&r).all(|v| v.is_finite()));
         assert_eq!(eq.active, 1);
+    }
+
+    #[test]
+    fn effects_run_in_the_picked_order() {
+        let tone: Vec<_> = (0..9600).map(|i| [0.5 * (i as f32 * 0.05).sin(); 2]).collect();
+        let level = |order| {
+            let mut chain = BuiltinEffectChain::new(
+                48_000.0,
+                BuiltinEffectConfig {
+                    order,
+                    // quiet enough after the eq that the gate shuts, loud enough before it
+                    shape: ParametricEqConfig { enabled: true, bands: vec![bell(380.0, -24.0, 0.3)] },
+                    noise_gate: NoiseGateConfig {
+                        enabled: true,
+                        open_threshold_db: -20.0,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            );
+            let mut frames = tone.clone();
+            chain.process_frames(&mut frames);
+            frames[4800..].iter().fold(0.0_f32, |peak, f| peak.max(f[0].abs()))
+        };
+        use BuiltinKind::{Even, Gate, Shape};
+        assert!(level([Gate, Shape, Even]) > 0.01);
+        assert!(level([Shape, Gate, Even]) < 0.001);
+    }
+
+    #[test]
+    fn a_broken_order_falls_back_and_only_keeps_the_rest_off() {
+        let mut config = BuiltinEffectConfig { order: [BuiltinKind::Gate; 3], ..Default::default() };
+        config.noise_gate.enabled = true;
+        config.compressor.enabled = true;
+        assert_eq!(config.sanitize().order, BuiltinKind::ALL);
+        let lead = config.only(&[BuiltinKind::Gate]);
+        assert!(lead.enabled(BuiltinKind::Gate) && !lead.enabled(BuiltinKind::Even));
     }
 }

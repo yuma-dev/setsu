@@ -40,7 +40,7 @@ fn list(dir: &Path) -> Result<Vec<String>, String> {
     for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;
         if entry.file_type().is_ok_and(|t| t.is_file())
-            && let Some(name) = entry.file_name().to_str().and_then(|s| s.strip_suffix(".openwave"))
+            && let Some(name) = entry.file_name().to_str().and_then(|s| s.strip_suffix(config::BACKUP_EXT))
             && (is_daily(name) || name.starts_with("Profile "))
         {
             names.push(name.to_owned());
@@ -52,7 +52,7 @@ fn list(dir: &Path) -> Result<Vec<String>, String> {
 
 fn prune(dir: &Path) -> Result<(), String> {
     for name in list(dir)?.into_iter().filter(|n| is_daily(n)).skip(KEEP) {
-        fs::remove_file(dir.join(format!("{name}.openwave"))).map_err(|e| e.to_string())?;
+        fs::remove_file(dir.join(format!("{name}{}", config::BACKUP_EXT))).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -84,7 +84,7 @@ impl Mixer {
             } else {
                 list(&dir)?.into_iter().find(|n| n == name).ok_or("Profile no longer available")?
             };
-            let path = dir.join(format!("{name}.openwave"));
+            let path = dir.join(format!("{name}{}", config::BACKUP_EXT));
             if delete {
                 fs::remove_file(path).map_err(|e| e.to_string())?;
                 Ok("Profile deleted")
@@ -127,8 +127,13 @@ impl Mixer {
         let worker = std::thread::Builder::new().name("daily-backup".into()).spawn(move || {
             let dir = directory()?;
             let date = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
-            let name =
-                format!("{DAILY}{:04}-{:02}-{:02}.openwave", date.wYear, date.wMonth, date.wDay);
+            let name = format!(
+                "{DAILY}{:04}-{:02}-{:02}{}",
+                date.wYear,
+                date.wMonth,
+                date.wDay,
+                config::BACKUP_EXT
+            );
             let path = dir.join(name);
             if !path.try_exists().map_err(|e| e.to_string())? {
                 let mut snapshot = config::MixerConfig::default();
@@ -153,9 +158,9 @@ mod tests {
     fn only_managed_daily_files_rotate() {
         let dir = tempfile::tempdir().unwrap();
         for day in 1..=9 {
-            fs::write(dir.path().join(format!("Daily 2026-02-{day:02}.openwave")), []).unwrap();
+            fs::write(dir.path().join(format!("Daily 2026-02-{day:02}.setsumix")), []).unwrap();
         }
-        for file in ["Profile Work.openwave", "Daily notes.openwave", "other.openwave"] {
+        for file in ["Profile Work.setsumix", "Daily notes.setsumix", "other.setsumix"] {
             fs::write(dir.path().join(file), []).unwrap();
         }
         prune(dir.path()).unwrap();

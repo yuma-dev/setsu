@@ -1,12 +1,11 @@
 // setsu mix engine client, loaded by the preload only when the setsu_mix experiment is on. the
-// control token from %APPDATA%\OpenWave\control.json stays in here, page code only gets call()
+// control token from the engine's control.json stays in here, page code only gets call()
 // one connection for requests and meters, a second one for "wait": the engine answers a parked wait
 // only when the deck model changes (or after 20 s) and a connection handles one request at a time
 const net = require('node:net')
 const fs = require('node:fs')
-const path = require('node:path')
+const {engineFile} = require('./paths.cjs')
 
-const control = path.join(process.env.APPDATA || '', 'OpenWave', 'control.json')
 // read only commands plus the ones the mix page needs. quit, wave firmware and the like stay out
 const ALLOWED = new Set(['state', 'deck', 'meters', 'apps', 'app_route', 'app_icons', 'devices', 'look', 'effect', 'wave', 'mic_mute', 'mic_effect', 'plugins', 'stats'])
 
@@ -52,7 +51,7 @@ function connect(onEvent) {
     if (closed) return
     let info
     try {
-      info = JSON.parse(fs.readFileSync(control, 'utf8'))
+      info = JSON.parse(fs.readFileSync(engineFile('control.json'), 'utf8'))
       if (!Number.isInteger(info.port) || typeof info.token !== 'string') throw Error()
     } catch {
       onEvent('offline')

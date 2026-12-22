@@ -8,7 +8,7 @@
 // - updates: a newer bundled engine is staged in %LOCALAPPDATA%\Setsu Audio\update and the service
 //   swaps it in (--apply-update, no uac). the running engine keeps going on the old file until
 //   the user restarts it, a restart is ~3 s of silence and drops the devices for a moment
-// - the service exe and openwave-vdev.exe only change through --repair (uac), so that is a button
+// - the service exe and the device helper only change through --repair (uac), so that is a button
 //
 // the engine is never restarted from here without a click
 
@@ -19,20 +19,24 @@ const fsp = fs.promises;
 const crypto = require('crypto');
 const { spawn, execFile } = require('child_process');
 const logger = require('../../utils/logger');
+const { engineFile } = require('./paths.cjs');
 
 const RUN_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
 // same name the standalone build used, so the old value gets repointed instead of doubled
 const RUN_VALUE = 'SetsuAudio';
 const ENGINE_EXE = 'Setsu Audio.exe';
 // what --apply-update takes, the rest needs --repair (openwave src/vdev/service.rs UPDATABLE)
-const UPDATABLE = [ENGINE_EXE, 'openwave-vst-worker.exe'];
-const SERVICE_EXE = 'openwave-vdev-svc.exe';
+const VST_EXE = 'Setsu Mix VST.exe';
+const UPDATABLE = [ENGINE_EXE, VST_EXE];
+const SERVICE_EXE = 'Setsu Mix Service.exe';
+// names from before eval.13. an install keeps them until its next --repair, and its service only
+// takes the plugin worker under the old one
+const OLD_NAMES = { [VST_EXE]: 'openwave-vst-worker.exe', [SERVICE_EXE]: 'openwave-vdev-svc.exe' };
 const RESTART_REQUIRED = 3010;
 const CANCELLED = 1223;
 
 const bundleDir = () => (app.isPackaged ? path.join(process.resourcesPath, 'mix') : path.join(app.getAppPath(), 'vendor', 'mix'));
 const installDir = () => path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Setsu Audio');
-const engineConfigDir = () => path.join(process.env.APPDATA, 'OpenWave');
 const mixData = () => path.join(process.env.APPDATA, 'Setsu Mix');
 const updateDir = () => path.join(process.env.LOCALAPPDATA, 'Setsu Audio', 'update');
 // the standalone build from scripts/install-mix-app.ps1, before the tray app moved into setsu
@@ -60,8 +64,9 @@ function pidAlive(pid) {
 }
 
 const manifest = () => readJson(path.join(bundleDir(), 'manifest.json'));
-const engineRunning = () => pidAlive(readJson(path.join(engineConfigDir(), 'control.json'))?.pid);
+const engineRunning = () => pidAlive(readJson(engineFile('control.json'))?.pid);
 const appRunning = () => pidAlive(readJson(path.join(mixData(), 'app.json'))?.pid);
+const installedName = (name) => (OLD_NAMES[name] && !fs.existsSync(path.join(installDir(), name)) ? OLD_NAMES[name] : name);
 const installed = () => fs.existsSync(path.join(installDir(), ENGINE_EXE));
 
 // numeric parts compare as numbers, so eval.10 > eval.9. a plain release beats its prereleases
@@ -103,7 +108,7 @@ async function differing(names) {
   const want = manifest()?.sha256 || {};
   const out = [];
   for (const name of names) {
-    const installedFile = path.join(installDir(), name);
+    const installedFile = path.join(installDir(), installedName(name));
     const bundled = path.join(bundleDir(), name);
     const [a, b] = await Promise.all([fsp.stat(installedFile).catch(() => null), fsp.stat(bundled).catch(() => null)]);
     if (!b) continue;
@@ -130,7 +135,7 @@ async function serviceRevision(file) {
 
 // the engine answers the token line with a hello that carries its version
 function runningVersion() {
-  const info = readJson(path.join(engineConfigDir(), 'control.json'));
+  const info = readJson(engineFile('control.json'));
   if (!info?.port || !pidAlive(info.pid)) return Promise.resolve(null);
   return new Promise((resolve) => {
     const socket = require('net').connect(info.port, '127.0.0.1');
@@ -226,7 +231,7 @@ async function setup() {
     logger.info(`[mix] setup exited ${code}`);
     if (code === CANCELLED) return { ok: false, cancelled: true };
     if (code !== 0 && code !== RESTART_REQUIRED) {
-      const log = await fsp.readFile(path.join(engineConfigDir(), 'setup.log'), 'utf8').catch(() => '');
+      const log = await fsp.readFile(engineFile('setup.log'), 'utf8').catch(() => '');
       return { ok: false, error: log.trim() || `setup exited with ${code}` };
     }
     await setAutostart(true);
@@ -249,7 +254,7 @@ async function stageUpdate() {
   const dir = updateDir();
   await fsp.rm(dir, { recursive: true, force: true });
   await fsp.mkdir(dir, { recursive: true });
-  for (const name of UPDATABLE) await fsp.copyFile(path.join(bundleDir(), name), path.join(dir, name));
+  for (const name of UPDATABLE) await fsp.copyFile(path.join(bundleDir(), name), path.join(dir, installedName(name)));
   // must be the installed exe, the service only answers it
   const code = await new Promise((resolve) => {
     execFile(path.join(installDir(), ENGINE_EXE), ['--apply-update'], { windowsHide: true, timeout: 60000 }, (error) => resolve(error ? (error.code ?? 1) : 0));
@@ -275,13 +280,13 @@ async function status() {
     busy,
     // the installed file is the bundled one already, the running engine is older
     restartPending: newer && isInstalled && !(await differing(UPDATABLE)).length,
-    serviceOutdated: isInstalled && (await serviceRevision(path.join(bundleDir(), SERVICE_EXE)) ?? 0) > (await serviceRevision(path.join(installDir(), SERVICE_EXE)) ?? Infinity),
+    serviceOutdated: isInstalled && (await serviceRevision(path.join(bundleDir(), SERVICE_EXE)) ?? 0) > (await serviceRevision(path.join(installDir(), installedName(SERVICE_EXE))) ?? Infinity),
   };
 }
 
 // the service relaunches an engine that died, so ending it is the restart
 async function restartEngine() {
-  const pid = readJson(path.join(engineConfigDir(), 'control.json'))?.pid;
+  const pid = readJson(engineFile('control.json'))?.pid;
   if (!pidAlive(pid)) return { ok: false, error: 'not_running' };
   logger.info('[mix] engine restart asked for');
   await new Promise((r) => execFile('taskkill', ['/F', '/PID', String(pid)], { windowsHide: true }, () => r()));

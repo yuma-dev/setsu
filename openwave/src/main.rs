@@ -18,6 +18,7 @@ mod legacy_effects;
 mod level;
 mod low_cut;
 mod mic_chain;
+mod mic_effects;
 mod plugin_library;
 mod plugins;
 mod preset;
@@ -442,6 +443,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     openwave::realtime::configure_process_for_audio(false);
 
+    // the instance mutex is ours, so no engine has the folder open
+    if headless {
+        config::move_old_folder();
+    }
     let (mut config, import_status) = match initial_import {
         Some((cfg, count)) => (cfg, Some(Ok(count))),
         None => (config::load_persisted(), None),
@@ -481,17 +486,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let devices = if headless { Some(headless::VirtualDevices::start(&config)?) } else { None };
     plugins::set_sandbox_enabled(config.vst_sandbox);
-    let mut capture_hosts = std::collections::HashMap::new();
-    if screenshot_dir.is_none() && std::env::var_os("OW_UNIVERSAL").is_some() {
-        for strip in &config.strips {
-            if let Some(id) = &strip.external_input
-                && strip.rack.iter().any(|e| e.enabled)
-            {
-                let host = mic_chain::start(&strip.rack)?;
-                capture_hosts.insert(id.clone(), host);
-            }
-        }
-    }
+    let capture_hosts =
+        if screenshot_dir.is_none() && std::env::var_os("OW_UNIVERSAL").is_some() {
+            mic_effects::start_hosts(&mut config.strips)?
+        } else {
+            Default::default()
+        };
     let (readings, controls, audio_worker, hardware) = if screenshot_dir.is_some() {
         let (_, snap_rx) = latest::Latest::channel();
         (snap_rx, audio::Controls::disconnected(), None, wave3::Controller::noop())
@@ -499,7 +499,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let (r, c, w) = audio::start_with_hosts(
             audio::StreamFormat::new(config.buffers, audio::SAMPLE_RATE),
             config.selected_device_id.clone(),
-            &capture_hosts,
+            &capture_processors(&capture_hosts),
         );
         // OW_UNIVERSAL: never touch the elgato driver api, the wl3 driver is not the layout this code knows
         let hardware = if std::env::var_os("OW_UNIVERSAL").is_some() {
@@ -607,11 +607,17 @@ pub(crate) enum HardwareRestore {
     Applying(wave3::HardwareSettings, Receiver<Result<(), String>>),
 }
 
+fn capture_processors(
+    hosts: &std::collections::HashMap<String, mic_chain::Host>,
+) -> audio::CaptureProcessors {
+    hosts.iter().map(|(id, host)| (id.clone(), host.shared.clone())).collect()
+}
+
 pub(crate) struct Mixer {
     pub(crate) readings: latest::Latest<audio::Snapshot>,
     pub(crate) controls: audio::Controls,
     pub(crate) audio_worker: Option<std::thread::JoinHandle<()>>,
-    capture_hosts: audio::CaptureProcessors,
+    capture_hosts: std::collections::HashMap<String, mic_chain::Host>,
     virtual_hosts: std::collections::HashMap<String, virtual_effects::Host>,
     pub(crate) virtual_graph: Option<vdev_mixer::Graph>,
     pub(crate) sample_rate: usize,
@@ -964,6 +970,7 @@ impl Mixer {
             }
         }
         self.sync_virtual_effects();
+        self.sync_mic_effects();
         self.sync_direct_headphones();
         if self.pending_effects_restore
             && self.snapshot.is_some()
@@ -1093,7 +1100,7 @@ impl Mixer {
             let (readings, controls, worker) = audio::start_with_hosts(
                 format,
                 self.config.selected_device_id.clone(),
-                &self.capture_hosts,
+                &capture_processors(&self.capture_hosts),
             );
             self.readings = readings;
             self.controls = controls;
@@ -1181,7 +1188,7 @@ impl Mixer {
 
     pub(crate) fn sync_builtin_dsp(&self) {
         let configs: [BuiltinEffectConfig; driver_mix::CHANNELS.len()] =
-            std::array::from_fn(|i| self.config.strips[i].builtin_dsp.clone());
+            std::array::from_fn(|i| self.capture_dsp(i));
         asio::sync_all_builtin_dsp(&configs);
         for (index, cfg) in configs.into_iter().enumerate() {
             let _ = self.hardware.send(wave3::Control::BuiltinDsp(index, cfg.is_active()));
@@ -1338,7 +1345,7 @@ impl Mixer {
             }
             let _ = self
                 .controls
-                .send(audio::Control::ChannelBuiltinDsp(index, strip.builtin_dsp.clone()));
+                .send(audio::Control::ChannelBuiltinDsp(index, self.capture_dsp(index)));
             let _ = self.controls.send(audio::Control::MonitorLevel((*name).into(), strip.monitor));
             let _ = self.controls.send(audio::Control::StreamLevel((*name).into(), strip.stream));
         }

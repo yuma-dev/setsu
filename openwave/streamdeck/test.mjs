@@ -289,8 +289,8 @@ async function plugin() {
   const engine = await fakeEngine()
   const deck = await fakeDeck()
   const appdata = fs.mkdtempSync(path.join(os.tmpdir(), 'setsu-deck-'))
-  fs.mkdirSync(path.join(appdata, 'OpenWave'))
-  fs.writeFileSync(path.join(appdata, 'OpenWave', 'control.json'), JSON.stringify({port: engine.server.address().port, token: engine.token, pid: 1}))
+  fs.mkdirSync(path.join(appdata, 'Setsu Mix', 'engine'), {recursive: true})
+  fs.writeFileSync(path.join(appdata, 'Setsu Mix', 'engine', 'control.json'), JSON.stringify({port: engine.server.address().port, token: engine.token, pid: 1}))
   const child = spawn(process.execPath, [path.join(here, 'com.setsu.mix.sdPlugin/bin/plugin.js'),
     '-port', String(deck.server.address().port), '-pluginUUID', 'PLUGIN', '-registerEvent', 'registerPlugin', '-info', '{}'],
   {env: {...process.env, APPDATA: appdata}, stdio: ['ignore', 'inherit', 'inherit']})
@@ -393,7 +393,7 @@ async function plugin() {
     await settled('k2', svg => svg.includes('Setsu Mix is off'), 'offline')
     const next = await fakeEngine()
     next.state.model.channels[2].mixes[0].level = 64
-    fs.writeFileSync(path.join(appdata, 'OpenWave', 'control.json'), JSON.stringify({port: next.server.address().port, token: next.token, pid: 2}))
+    fs.writeFileSync(path.join(appdata, 'Setsu Mix', 'engine', 'control.json'), JSON.stringify({port: next.server.address().port, token: next.token, pid: 2}))
     await settled('k2', svg => svg.includes('>64<'), 'back online')
     engine.kill = next.kill
 

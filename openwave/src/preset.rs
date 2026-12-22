@@ -58,7 +58,7 @@ pub fn dialog(save: bool, kind: FileKind) -> Result<Option<PathBuf>, String> {
         FileKind::WaveLinkRack => (w!("Wave Link rack\0*.wavelink\0"), w!("wavelink")),
         FileKind::Firmware => (w!("Elgato firmware\0*.dfu\0"), w!("dfu")),
         FileKind::VstEffect => (w!("VST effect\0*.vst3;*.dll\0"), w!("vst3")),
-        FileKind::OpenWaveBackup => (w!("Setsu Mix backup\0*.openwave\0"), w!("openwave")),
+        FileKind::OpenWaveBackup => (w!("Setsu Mix backup\0*.setsumix;*.openwave\0"), w!("setsumix")),
         FileKind::StreamDeckProfile => {
             (w!("Stream Deck profile\0*.streamDeckProfile\0"), w!("streamDeckProfile"))
         }

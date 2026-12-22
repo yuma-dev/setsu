@@ -2,7 +2,7 @@
   "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
   "UUID": "com.setsu.mix",
   "Name": "Setsu Mix",
-  "Version": "0.3.2.0",
+  "Version": "0.3.3.0",
   "Author": "Setsu",
   "Description": "Channel and mix controls for Setsu Mix.",
   "Icon": "imgs/plugin",

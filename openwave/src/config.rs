@@ -16,7 +16,10 @@ const LEGACY_MIC_FX: &str = "com.elgato.mix.microphoneFX";
 const LEGACY_STREAM_ENDPOINT: &str = "PCM_IN_01_V_00_SD2";
 const IMPORT_LIMIT: u64 = 32 * 1024 * 1024;
 const BACKUP_LIMIT: u64 = 128 * 1024 * 1024;
-const BACKUP_FORMAT: &str = "openwave/1";
+const BACKUP_FORMAT: &str = "setsu-mix/1";
+const OLD_BACKUP_FORMAT: &str = "openwave/1";
+pub const BACKUP_EXT: &str = ".setsumix";
+const OLD_BACKUP_EXT: &str = ".openwave";
 const MAX_APP_ROUTES: usize = 256;
 
 #[derive(Default, Deserialize, Serialize)]
@@ -176,6 +179,24 @@ pub struct Strip {
     pub link_faders: bool,
     #[serde(default)]
     pub builtin_dsp: openwave::builtin_dsp::BuiltinEffectConfig,
+    #[serde(default)]
+    pub mic: MicChain,
+}
+
+/// what setsu's mic page adds to a strip on top of the rack and the builtin dsp
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct MicChain {
+    /// top to bottom: "gate", "shape", "even", "voice" or a rack effect's id, see mic_effects.rs
+    pub order: Vec<String>,
+    pub voice_enabled: bool,
+    pub voice_strength: f32,
+}
+
+impl Default for MicChain {
+    fn default() -> Self {
+        Self { order: Vec::new(), voice_enabled: false, voice_strength: 0.8 }
+    }
 }
 
 impl Default for Settings {
@@ -195,6 +216,7 @@ impl Default for Settings {
                 external_input: None,
                 link_faders: false,
                 builtin_dsp: openwave::builtin_dsp::BuiltinEffectConfig::default(),
+                mic: MicChain::default(),
             }),
             buffers: Default::default(),
             masters: default_masters(),
@@ -240,7 +262,48 @@ impl Default for Settings {
 }
 
 pub fn config_path() -> Option<PathBuf> {
-    std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("OpenWave").join("config.json"))
+    std::env::var_os("APPDATA").map(|dir| folder(Path::new(&dir)).join("config.json"))
+}
+
+// %APPDATA%\OpenWave until eval.13. only the headless engine writes health.jsonl, an upstream
+// openwave's own folder has none and is left alone. main/mix/paths.cjs and the deck plugin's
+// engine.js pick the folder the same way
+fn folder(appdata: &Path) -> PathBuf {
+    let new = appdata.join("Setsu Mix").join("engine");
+    let old = appdata.join("OpenWave");
+    if !new.is_dir() && old.join("health.jsonl").is_file() { old } else { new }
+}
+
+/// only while no other engine runs. a folder that will not move stays in use until the next start
+pub fn move_old_folder() {
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        move_folder(Path::new(&appdata));
+    }
+}
+
+fn move_folder(appdata: &Path) {
+    let old = folder(appdata);
+    let new = appdata.join("Setsu Mix").join("engine");
+    if old == new || std::fs::create_dir_all(appdata.join("Setsu Mix")).is_err() {
+        return;
+    }
+    // setsu may be reading control.json right now, windows refuses the rename while it does
+    let moved = (0..10).any(|_| {
+        std::fs::rename(&old, &new).is_ok() || {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            false
+        }
+    });
+    if !moved {
+        eprintln!("settings stay in {}, it is in use", old.display());
+        return;
+    }
+    for entry in std::fs::read_dir(new.join("Profiles")).into_iter().flatten().flatten() {
+        let file = entry.file_name().to_string_lossy().into_owned();
+        if let Some(name) = file.strip_suffix(OLD_BACKUP_EXT) {
+            let _ = std::fs::rename(entry.path(), entry.path().with_file_name(format!("{name}{BACKUP_EXT}")));
+        }
+    }
 }
 
 pub fn load_persisted() -> MixerConfig {
@@ -366,6 +429,7 @@ impl Settings {
             strip.monitor = strip.monitor.sanitize();
             strip.stream = strip.stream.sanitize();
             strip.builtin_dsp = strip.builtin_dsp.sanitize();
+            strip.mic.voice_strength = crate::speech::sanitize_strength(strip.mic.voice_strength);
         }
         for bus in [Bus::Stream, Bus::Monitor] {
             if let Some(name) = self.mix_names[bus as usize].take() {
@@ -475,7 +539,7 @@ pub fn open_backup(
     }
     let backup: Backup<MixerConfig> =
         serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-    if backup.format != BACKUP_FORMAT {
+    if ![BACKUP_FORMAT, OLD_BACKUP_FORMAT].contains(&backup.format.as_str()) {
         return Err("This Setsu Mix backup uses an unsupported format".into());
     }
     let mut mixer = backup.mixer;
@@ -800,6 +864,7 @@ fn parse_with_plugins(
             external_input: None,
             link_faders: false,
             builtin_dsp: openwave::builtin_dsp::BuiltinEffectConfig::default(),
+            mic: MicChain::default(),
         };
     }
     let count = seen.into_iter().filter(|seen| *seen).count();
@@ -989,7 +1054,7 @@ mod tests {
     #[test]
     fn backups_restore_routes_and_preserve_existing_files() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("mixer.openwave");
+        let path = dir.path().join("mixer.setsumix");
         let mut original = MixerConfig::default();
         let game = driver_mix::channel("Game").unwrap();
         original.strips[game].stream.gain = 0.41;
@@ -1014,7 +1079,7 @@ mod tests {
     #[test]
     fn backups_round_trip_hardware_and_reject_invalid_gain() {
         let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("wave-three.openwave");
+        let path = folder.path().join("wave-three.setsumix");
         let settings = crate::wave3::Settings {
             muted: true,
             clipguard: false,
@@ -1144,7 +1209,7 @@ mod tests {
         assert!(config.strips[0].builtin_dsp.noise_gate.open_threshold_db.is_finite());
 
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("dsp.openwave");
+        let path = dir.path().join("dsp.setsumix");
         super::save_backup(&path, &config, None).unwrap();
         let (restored, _) = super::open_backup(&path).unwrap();
         assert!(restored.stream_deck_enabled);
@@ -1169,7 +1234,7 @@ mod tests {
         config.speech_strength = 99.0;
 
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("untrusted.openwave");
+        let path = dir.path().join("untrusted.setsumix");
         super::save_backup(&path, &config, None).unwrap();
         let (restored, _) = super::open_backup(&path).unwrap();
         assert_eq!(restored.strips[0].rack.len(), 1);
@@ -1185,5 +1250,51 @@ mod tests {
         );
         assert!(restored.strips[0].monitor.gain <= 1.0);
         assert!(restored.speech_strength <= 1.0);
+    }
+}
+
+#[cfg(test)]
+mod folder_tests {
+    use super::*;
+
+    #[test]
+    fn the_old_folder_moves_once_with_everything_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("OpenWave");
+        let new = dir.path().join("Setsu Mix").join("engine");
+        assert_eq!(folder(dir.path()), new);
+        std::fs::create_dir_all(old.join("Profiles")).unwrap();
+        std::fs::write(old.join("config.json"), "mine").unwrap();
+        // an upstream openwave, not ours
+        move_folder(dir.path());
+        assert!(old.is_dir() && !new.exists());
+
+        std::fs::write(old.join("health.jsonl"), []).unwrap();
+        std::fs::write(old.join("Profiles").join("Profile Work.openwave"), []).unwrap();
+        assert_eq!(folder(dir.path()), old);
+        move_folder(dir.path());
+        assert_eq!(folder(dir.path()), new);
+        assert!(!old.exists());
+        assert_eq!(std::fs::read_to_string(new.join("config.json")).unwrap(), "mine");
+        assert!(new.join("Profiles").join("Profile Work.setsumix").is_file());
+
+        // an older engine started again and made a new one, the moved settings win
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("health.jsonl"), []).unwrap();
+        move_folder(dir.path());
+        assert_eq!(folder(dir.path()), new);
+        assert_eq!(std::fs::read_to_string(new.join("config.json")).unwrap(), "mine");
+    }
+
+    #[test]
+    fn a_backup_from_before_the_rename_still_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mine.setsumix");
+        save_backup(&path, &MixerConfig::default(), None).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains(BACKUP_FORMAT));
+        let old = dir.path().join("mine.openwave");
+        std::fs::write(&old, text.replace(BACKUP_FORMAT, OLD_BACKUP_FORMAT)).unwrap();
+        assert!(open_backup(&path).is_ok() && open_backup(&old).is_ok());
     }
 }

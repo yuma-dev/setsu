@@ -1822,7 +1822,7 @@ impl super::Mixer {
         })
     }
 
-    // virtual channel racks only, the mic chain loads its enabled plugins once at engine start
+    // virtual channel racks only, mic effects are edited on the mic page
     fn deck_effects(&self) -> Value {
         let mut out = serde_json::Map::new();
         for state in self.virtual_states() {
@@ -1930,7 +1930,7 @@ mod tests {
         config.rename_mix(Bus::Stream, "  Broadcast  ");
         config.rename_mix(Bus::Monitor, "Headphones");
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("names.openwave");
+        let file = dir.path().join("names.setsumix");
         crate::config::save_backup(&file, &config, None).unwrap();
         let (mut restored, _) = crate::config::open_backup(&file).unwrap();
         assert_eq!(

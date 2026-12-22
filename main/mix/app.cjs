@@ -15,7 +15,7 @@ const { app, BrowserWindow, Tray, Menu, globalShortcut, ipcMain, nativeImage, sc
 const HOTKEY = 'Control+Alt+M';
 const RUN_NAME = 'SetsuAudio';
 const ENGINE = path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Setsu Audio', 'Setsu Audio.exe');
-const CONTROL = path.join(process.env.APPDATA, 'OpenWave', 'control.json');
+const { engineFile } = require('./paths.cjs');
 const DATA = path.join(process.env.APPDATA, 'Setsu Mix');
 // dev runs as `electron . --mix`, the app path has to stay in the run value
 const ARGS = app.isPackaged ? ['--mix', '--background'] : [app.getAppPath(), '--mix', '--background'];
@@ -44,7 +44,7 @@ const log = (event, data = {}) => {
 let launches = [];
 function engineAlive() {
   try {
-    const { pid } = JSON.parse(fs.readFileSync(CONTROL, 'utf8').replace(/^\uFEFF/, ''));
+    const { pid } = JSON.parse(fs.readFileSync(engineFile('control.json'), 'utf8').replace(/^\uFEFF/, ''));
     process.kill(pid, 0);
     return true;
   } catch {

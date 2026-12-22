@@ -35,7 +35,7 @@ impl Attach {
                     |value: &str| value.parse::<u16>().map_err(|_| "Invalid USB/IP address");
                 Self::new(number(&port)?, number(&device)?)
             }
-            _ => Err("Usage: openwave-vdev attach <local port> <device number>".into()),
+            _ => Err("Usage: attach <local port> <device number>".into()),
         }
     }
 }
@@ -64,12 +64,11 @@ pub(crate) fn attach(request: Attach, driver: &Path) -> Result<(), String> {
     if unsafe { IsUserAnAdmin().as_bool() } {
         return invoke(request, driver);
     }
-    let helper = std::env::current_exe()
-        .map_err(|error| error.to_string())?
-        .with_file_name("openwave-vdev.exe");
-    if !helper.is_file() {
-        return Err("The Setsu Mix virtual device helper is missing".into());
-    }
+    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    let helper = exe
+        .parent()
+        .and_then(|dir| super::service::find_in(dir, super::service::DEVICE_HELPER))
+        .ok_or("The Setsu Mix virtual device helper is missing")?;
     let target = HSTRING::from(helper.as_os_str());
     let parameters = HSTRING::from(format!("attach {} {}", request.port, request.device));
     let mut execute = SHELLEXECUTEINFOW {

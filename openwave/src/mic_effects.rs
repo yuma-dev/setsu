@@ -1,0 +1,483 @@
+// the mic page's effects, edited while the mic is live. a strip's chain is one list of builtins and
+// plugins. builtins above the first running plugin (or noise removal) run right in the capture and
+// add no delay, everything from there down runs in the mic's chain host (mic_chain.rs)
+
+use crate::config::Strip;
+use crate::mic_chain::{Event, Host, Item};
+use crate::plugins::{MAX_EFFECTS, SavedEffect};
+use crate::{Mixer, audio, driver_mix};
+use openwave::builtin_dsp::{BandShape, BuiltinEffectConfig, BuiltinKind, EqBand};
+use serde_json::{Value, json};
+
+const BUILTINS: [&str; 4] = ["gate", "shape", "even", "voice"];
+
+fn kind(id: &str) -> Option<BuiltinKind> {
+    match id {
+        "gate" => Some(BuiltinKind::Gate),
+        "shape" => Some(BuiltinKind::Shape),
+        "even" => Some(BuiltinKind::Even),
+        _ => None,
+    }
+}
+
+fn enabled(strip: &Strip, id: &str) -> bool {
+    match kind(id) {
+        Some(kind) => strip.builtin_dsp.enabled(kind),
+        None if id == "voice" => strip.mic.voice_enabled,
+        None => find(strip, id).is_some_and(|effect| effect.enabled),
+    }
+}
+
+fn find<'a>(strip: &'a Strip, id: &str) -> Option<&'a SavedEffect> {
+    strip.rack.iter().find(|effect| effect.id.to_string() == id)
+}
+
+// the saved order minus what is gone, plus what got in some other way: a builtin the slint ui
+// turned on goes first like it always ran, imported plugins go last
+fn order(strip: &Strip) -> Vec<String> {
+    let mut order: Vec<String> = Vec::new();
+    for id in &strip.mic.order {
+        let known = BUILTINS.contains(&id.as_str()) || find(strip, id).is_some();
+        if known && !order.contains(id) {
+            order.push(id.clone());
+        }
+    }
+    let mut first: Vec<String> = BUILTINS
+        .iter()
+        .filter(|id| enabled(strip, id) && !order.iter().any(|o| o == *id))
+        .map(|id| (*id).to_owned())
+        .collect();
+    first.append(&mut order);
+    for effect in &strip.rack {
+        let id = effect.id.to_string();
+        if !first.contains(&id) {
+            first.push(id);
+        }
+    }
+    first
+}
+
+// where the chain host takes over
+fn split(strip: &Strip, order: &[String]) -> usize {
+    order.iter().position(|id| kind(id).is_none() && enabled(strip, id)).unwrap_or(order.len())
+}
+
+fn capture_dsp(strip: &Strip) -> BuiltinEffectConfig {
+    let order = order(strip);
+    let lead: Vec<_> =
+        order[..split(strip, &order)].iter().filter_map(|id| kind(id)).collect();
+    let mut config = strip.builtin_dsp.only(&lead);
+    let mut full = lead.clone();
+    full.extend(BuiltinKind::ALL.into_iter().filter(|kind| !lead.contains(kind)));
+    config.order = [full[0], full[1], full[2]];
+    config
+}
+
+fn host_items(strip: &Strip) -> Vec<Item> {
+    let order = order(strip);
+    let from = split(strip, &order);
+    order
+        .iter()
+        .enumerate()
+        .filter_map(|(index, id)| match kind(id) {
+            Some(kind) if index > from => {
+                Some(Item::Builtin(kind, strip.builtin_dsp.only(&[kind])))
+            }
+            Some(_) => None,
+            None if id == "voice" => {
+                Some(Item::Voice(strip.mic.voice_enabled.then_some(strip.mic.voice_strength)))
+            }
+            // the ones that are off come along, so turning one back on does not load it again
+            None => find(strip, id).cloned().map(Item::Vst),
+        })
+        .collect()
+}
+
+/// one host per hardware mic, effects or not, so the first effect needs no engine restart
+pub(crate) fn start_hosts(
+    strips: &mut [Strip],
+) -> Result<std::collections::HashMap<String, Host>, String> {
+    let mut hosts = std::collections::HashMap::new();
+    for strip in strips {
+        let Some(input) = strip.external_input.clone() else { continue };
+        for effect in strip.rack.iter_mut().filter(|effect| effect.id == 0) {
+            effect.assign_id();
+        }
+        hosts.insert(input, Host::start(host_items(strip))?);
+    }
+    Ok(hosts)
+}
+
+// a flat start with handles where a voice usually wants them
+fn default_bands() -> Vec<EqBand> {
+    let band = |shape, freq_hz, q| EqBand { enabled: true, shape, freq_hz, gain_db: 0.0, q };
+    vec![
+        band(BandShape::LowCut, 80.0, 0.707),
+        band(BandShape::Bell, 250.0, 1.0),
+        band(BandShape::Bell, 3000.0, 1.0),
+        band(BandShape::HighShelf, 9000.0, 0.707),
+    ]
+}
+
+fn merge(into: &mut Value, patch: &Value) {
+    match (into, patch) {
+        (Value::Object(into), Value::Object(patch)) => {
+            for (key, value) in patch {
+                // only settings that exist, a typo must not vanish into the config
+                if let Some(slot) = into.get_mut(key) {
+                    merge(slot, value);
+                }
+            }
+        }
+        (into, patch) => *into = patch.clone(),
+    }
+}
+
+fn set_enabled(strip: &mut Strip, id: &str, on: bool) -> Result<(), String> {
+    let dsp = &mut strip.builtin_dsp;
+    match id {
+        "gate" => dsp.noise_gate.enabled = on,
+        "shape" => {
+            dsp.shape.enabled = on;
+            // the slint ui's four band eq sits in the same row, off means both
+            dsp.eq.enabled &= on;
+        }
+        "even" => dsp.compressor.enabled = on,
+        "voice" => strip.mic.voice_enabled = on,
+        _ => {
+            strip
+                .rack
+                .iter_mut()
+                .find(|effect| effect.id.to_string() == id)
+                .ok_or("That effect is gone")?
+                .enabled = on;
+        }
+    }
+    if on {
+        dsp.bypass = false;
+    }
+    Ok(())
+}
+
+// everything but the plugin window, which needs the host
+fn edit(strip: &mut Strip, body: &Value) -> Result<Option<String>, String> {
+    let id = body["effect"].as_str().unwrap_or_default().to_owned();
+    let mut order = order(strip);
+    let known = order.contains(&id);
+    let gone = || "That effect is gone".to_string();
+    match body["op"].as_str().unwrap_or_default() {
+        "add" => {
+            let id = if let Some(path) = body["path"].as_str() {
+                if strip.rack.len() >= MAX_EFFECTS {
+                    return Err(format!("A mic takes up to {MAX_EFFECTS} plugins"));
+                }
+                let mut effect = SavedEffect::from_path(path.into());
+                effect.assign_id();
+                let id = effect.id.to_string();
+                strip.rack.push(effect);
+                id
+            } else {
+                if !BUILTINS.contains(&id.as_str()) {
+                    return Err("Unknown effect".into());
+                }
+                if id == "shape" && strip.builtin_dsp.shape.bands.is_empty() {
+                    strip.builtin_dsp.shape.bands = default_bands();
+                }
+                set_enabled(strip, &id, true)?;
+                id
+            };
+            if !order.contains(&id) {
+                order.push(id.clone());
+            }
+            strip.mic.order = order;
+            return Ok(Some(id));
+        }
+        "remove" if known => {
+            if BUILTINS.contains(&id.as_str()) {
+                set_enabled(strip, &id, false)?;
+            }
+            strip.rack.retain(|effect| effect.id.to_string() != id);
+            order.retain(|other| *other != id);
+        }
+        "enable" if known => {
+            set_enabled(strip, &id, body["enabled"].as_bool().ok_or("enabled")?)?;
+        }
+        // before: the row it goes in front of, none puts it last
+        "move" if known => {
+            order.retain(|other| *other != id);
+            let before = body["before"].as_str().unwrap_or_default();
+            let at = order.iter().position(|other| other == before).unwrap_or(order.len());
+            order.insert(at, id);
+        }
+        "rename" if known => {
+            let name = body["name"].as_str().unwrap_or_default();
+            strip
+                .rack
+                .iter_mut()
+                .find(|effect| effect.id.to_string() == id)
+                .ok_or_else(gone)?
+                .set_alias(name);
+        }
+        "set" => {
+            let mut value = serde_json::to_value(&strip.builtin_dsp).map_err(|e| e.to_string())?;
+            merge(&mut value, &body["dsp"]);
+            let dsp: BuiltinEffectConfig =
+                serde_json::from_value(value).map_err(|e| format!("bad setting: {e}"))?;
+            strip.builtin_dsp = dsp.sanitize();
+            if let Some(strength) = body["voice"].as_f64() {
+                strip.mic.voice_strength = crate::speech::sanitize_strength(strength as f32);
+            }
+        }
+        "remove" | "enable" | "move" | "rename" => return Err(gone()),
+        other => return Err(format!("unknown op {other:?}")),
+    }
+    // the rack keeps the same order, wave link exports and the slint ui read it from there
+    strip.rack.sort_by_key(|effect| order.iter().position(|id| *id == effect.id.to_string()));
+    strip.mic.order = order;
+    Ok(None)
+}
+
+impl Mixer {
+    fn mic_host(&self, strip: usize) -> Option<&Host> {
+        let input = self.config.strips.get(strip)?.external_input.as_ref()?;
+        self.capture_hosts.get(input)
+    }
+
+    /// what the capture itself runs for a strip
+    pub(crate) fn capture_dsp(&self, strip: usize) -> BuiltinEffectConfig {
+        let strip = &self.config.strips[strip];
+        let hosted =
+            strip.external_input.as_ref().is_some_and(|i| self.capture_hosts.contains_key(i));
+        if hosted { capture_dsp(strip) } else { strip.builtin_dsp.clone() }
+    }
+
+    fn apply_mic(&self, strip: usize) {
+        let _ = self
+            .controls
+            .send(audio::Control::ChannelBuiltinDsp(strip, self.capture_dsp(strip)));
+        if let Some(host) = self.mic_host(strip) {
+            host.set(host_items(&self.config.strips[strip]));
+        }
+    }
+
+    pub(crate) fn mic_effect(&mut self, body: &Value) -> Result<Value, String> {
+        let strip = body["strip"]
+            .as_u64()
+            .map(|index| index as usize)
+            .filter(|index| *index < driver_mix::CHANNELS.len())
+            .ok_or("strip")?;
+        let host = self.mic_host(strip).ok_or("That mic is not connected to Setsu Mix")?;
+        if body["op"] == "window" {
+            let id = body["effect"].as_str().and_then(|id| id.parse().ok()).ok_or("effect")?;
+            host.open_window(id, self.config.vst_auto_scale);
+            return Ok(json!({ "ok": true }));
+        }
+        let mut next = self.config.strips[strip].clone();
+        let added = edit(&mut next, body)?;
+        self.config.strips[strip] = next;
+        self.apply_mic(strip);
+        // a slider sends 16 of these a second, the 10 s save picks those up
+        if body["op"] != "set" {
+            self.persist_config();
+        }
+        Ok(json!({ "ok": true, "effect": added }))
+    }
+
+    /// settings changed in plugin windows, and new plugins that did not load
+    pub(crate) fn sync_mic_effects(&mut self) {
+        for index in 0..self.config.strips.len() {
+            let Some(host) = self.mic_host(index) else { continue };
+            let events: Vec<_> = host.events.try_iter().collect();
+            let mut rejected = false;
+            for event in events {
+                let (id, state) = match event {
+                    Event::State(id, state) => (id, Some(state)),
+                    Event::Rejected(id) => (id, None),
+                };
+                let rack = &mut self.config.strips[index].rack;
+                let Some(effect) = rack.iter_mut().find(|effect| effect.id == id) else { continue };
+                if let Some(state) = state {
+                    effect.set_state(state);
+                } else {
+                    effect.enabled = false;
+                    rejected = true;
+                }
+            }
+            if rejected {
+                self.apply_mic(index);
+            }
+        }
+    }
+
+    /// deck model block for the mic page, by strip
+    pub(crate) fn mic_model(&self) -> Value {
+        let mut out = serde_json::Map::new();
+        for (index, strip) in self.config.strips.iter().enumerate() {
+            let Some(host) = self.mic_host(index) else { continue };
+            let view = host.view.lock().unwrap();
+            let effects: Vec<Value> = order(strip)
+                .iter()
+                .map(|id| {
+                    let on = enabled(strip, id);
+                    let Some(effect) = find(strip, id) else {
+                        return json!({ "id": id, "builtin": true, "enabled": on });
+                    };
+                    let plugin = view.get(&effect.id);
+                    let name = plugin.filter(|p| !p.name.is_empty()).map(|p| p.name.as_str());
+                    let name =
+                        effect.alias().or(name).map_or_else(|| effect.label(), str::to_owned);
+                    json!({
+                        "id": id,
+                        "name": name,
+                        "file": effect.file_label(),
+                        "enabled": on,
+                        "status": plugin.map_or("off", |p| p.status),
+                        "error": plugin.map_or("", |p| p.error.as_str()),
+                    })
+                })
+                .collect();
+            out.insert(
+                index.to_string(),
+                json!({
+                    "effects": effects,
+                    "dsp": strip.builtin_dsp,
+                    "voice": strip.mic.voice_strength,
+                    "latencyMs": (host.status.latency_frames() as f64 / 48.0).round(),
+                }),
+            );
+        }
+        Value::Object(out)
+    }
+
+    /// live numbers next to the peaks: gate, compressor, plugin cpu, dropouts since the start
+    pub(crate) fn mic_meters(&self) -> Value {
+        let mut out = serde_json::Map::new();
+        for (index, strip) in self.config.strips.iter().enumerate() {
+            let Some(host) = self.mic_host(index) else { continue };
+            let order = order(strip);
+            let from = split(strip, &order);
+            let hosted = |id: &str| order.iter().skip(from).any(|other| other == id);
+            let (open, gate, reduction) = host.status.meters();
+            let capture = match &self.snapshot {
+                Some(Ok(levels)) => levels.builtin_meters[index],
+                _ => Default::default(),
+            };
+            let cpu: serde_json::Map<String, Value> = host
+                .view
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(id, p)| (id.to_string(), json!((p.cpu * 10.0).round() / 10.0)))
+                .collect();
+            let round = |db: f32| (db * 10.0).round() / 10.0;
+            let in_host = hosted("gate");
+            out.insert(
+                index.to_string(),
+                json!({
+                    "gateOpen": if in_host { open } else { capture.gate_open },
+                    "gateDb": round(if in_host { gate } else { capture.gate_attenuation_db }),
+                    "reductionDb": round(if hosted("even") { reduction } else { capture.compressor_gain_reduction_db }),
+                    "dropouts": host.status.misses(),
+                    "cpu": cpu,
+                }),
+            );
+        }
+        Value::Object(out)
+    }
+}
+
+/// every plugin in the usual vst folders. walks the disk, not for the event loop
+pub(crate) fn installed() -> Value {
+    let plugins: Vec<Value> = crate::plugins::installed()
+        .map(|(path, _)| {
+            let vst2 = path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("dll"));
+            json!({
+                "name": path.file_stem().unwrap_or_default().to_string_lossy(),
+                "path": path,
+                "format": if vst2 { "VST2" } else { "VST3" },
+            })
+        })
+        .collect();
+    json!({ "ok": true, "plugins": plugins })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn strip(plugins: usize) -> Strip {
+        let mut strip = crate::config::Settings::default().strips[0].clone();
+        for n in 0..plugins {
+            let mut effect = SavedEffect::from_path(format!(r"C:\vst\p{n}.vst3").into());
+            effect.assign_id();
+            strip.rack.push(effect);
+        }
+        strip
+    }
+
+    fn ids(strip: &Strip) -> Vec<String> {
+        strip.rack.iter().map(|e| e.id.to_string()).collect()
+    }
+
+    fn run(strip: &mut Strip, body: Value) -> Option<String> {
+        edit(strip, &body).unwrap()
+    }
+
+    #[test]
+    fn builtins_before_a_plugin_stay_in_the_capture() {
+        let mut s = strip(1);
+        let plugin = ids(&s)[0].clone();
+        run(&mut s, json!({"op": "add", "effect": "even"}));
+        run(&mut s, json!({"op": "add", "effect": "gate"}));
+        assert_eq!(order(&s), [plugin.as_str(), "even", "gate"]);
+        assert!(!capture_dsp(&s).is_active(), "both are below the plugin");
+        assert_eq!(host_items(&s).len(), 3);
+
+        run(&mut s, json!({"op": "move", "effect": "gate", "before": plugin}));
+        assert_eq!(order(&s), ["gate", plugin.as_str(), "even"]);
+        let dsp = capture_dsp(&s);
+        assert!(dsp.noise_gate.enabled && !dsp.compressor.enabled);
+        assert_eq!(host_items(&s).len(), 2);
+
+        // no running plugin, no chain, no delay
+        run(&mut s, json!({"op": "enable", "effect": plugin, "enabled": false}));
+        let dsp = capture_dsp(&s);
+        assert!(dsp.noise_gate.enabled && dsp.compressor.enabled);
+        assert_eq!(dsp.order[..2], [BuiltinKind::Gate, BuiltinKind::Even]);
+        assert!(matches!(&host_items(&s)[..], [Item::Vst(e)] if !e.enabled));
+    }
+
+    #[test]
+    fn moves_keep_the_rack_in_step_and_removes_clean_up() {
+        let mut s = strip(3);
+        let before = ids(&s);
+        run(&mut s, json!({"op": "move", "effect": before[2], "before": before[0]}));
+        assert_eq!(ids(&s), [&*before[2], &*before[0], &*before[1]]);
+        run(&mut s, json!({"op": "remove", "effect": before[0]}));
+        assert_eq!(order(&s), [&*before[2], &*before[1]]);
+        assert!(edit(&mut s, &json!({"op": "enable", "effect": before[0], "enabled": true})).is_err());
+        let id = run(&mut s, json!({"op": "add", "path": r"C:\vst\new.vst3"})).unwrap();
+        assert_eq!(order(&s).last(), Some(&id));
+    }
+
+    #[test]
+    fn settings_merge_and_clamp() {
+        let mut s = strip(0);
+        run(&mut s, json!({"op": "add", "effect": "shape"}));
+        assert_eq!(s.builtin_dsp.shape.bands.len(), 4);
+        run(&mut s, json!({"op": "set", "dsp": {"noise_gate": {"open_threshold_db": -500.0}, "nonsense": 1}}));
+        assert_eq!(s.builtin_dsp.noise_gate.open_threshold_db, -80.0);
+        assert_eq!(s.builtin_dsp.shape.bands.len(), 4, "the rest stays");
+        let band = json!({"shape": "Bell", "freq_hz": 500.0, "gain_db": 3.0, "q": 1.0});
+        run(&mut s, json!({"op": "set", "dsp": {"shape": {"bands": [band]}}}));
+        assert_eq!(s.builtin_dsp.shape.bands[0].gain_db, 3.0);
+        assert!(edit(&mut s, &json!({"op": "set", "dsp": {"noise_gate": {"hold_ms": "x"}}})).is_err());
+    }
+
+    #[test]
+    fn effects_turned_on_elsewhere_show_up() {
+        let mut s = strip(1);
+        s.builtin_dsp.noise_gate.enabled = true;
+        assert_eq!(order(&s), ["gate".to_owned(), ids(&s)[0].clone()]);
+    }
+}
