@@ -472,6 +472,34 @@ impl Mixer {
         }
     }
 
+    /// how loud others get this mic: in the mix that is the windows mic if it is on there, else in
+    /// the loudest one. None when it is muted everywhere
+    pub fn sent_level(
+        &self,
+        sources: &[(crate::audio::Reading, Option<crate::audio::Capture>)],
+        masters: [Level; 2],
+        strip: usize,
+        prefer: Option<&str>,
+    ) -> Option<f32> {
+        let index = sources.iter().position(|(reading, _)| reading.channel == Some(strip))?;
+        let reading = &sources[index].0;
+        let level = |output: &Output| {
+            let master = match output.bus {
+                Some(Bus::Stream) => masters[Bus::Stream as usize].effective(),
+                _ => output.master.map_or(1.0, |level| level.sanitize().effective()),
+            };
+            let gain = output.physical.get(index).copied().flatten();
+            master * gain.unwrap_or_else(|| reading.stream_level().effective())
+        };
+        // the monitor mix is only for the user's own ears
+        let sent = || self.outputs.iter().filter(|output| output.bus != Some(Bus::Monitor));
+        sent()
+            .find(|output| Some(output.id.as_str()) == prefer)
+            .map(level)
+            .filter(|level| *level > 0.0)
+            .or_else(|| sent().map(level).reduce(f32::max).filter(|level| *level > 0.0))
+    }
+
     pub fn has_outputs(&self) -> bool {
         !self.outputs.is_empty()
     }
@@ -1128,5 +1156,48 @@ mod tests {
             assert_eq!(live.gains, restored.gains);
             assert_eq!(live.physical, restored.physical);
         }
+    }
+
+    #[test]
+    fn a_take_plays_as_loud_as_the_mix_others_get() {
+        let endpoint = |id: &str, bus: Option<Bus>| Endpoint {
+            spec: VirtualDeviceSpec {
+                id: id.into(),
+                name: id.into(),
+                direction: VirtualDirection::Output,
+                sample_rate: 48_000,
+                channels: 2,
+            },
+            bus,
+            master: bus.is_none().then_some(Level::new(1.0)),
+            playback: None,
+        };
+        let devices = vec![
+            endpoint("ears", Some(Bus::Monitor)),
+            endpoint("stream", Some(Bus::Stream)),
+            endpoint("mic", None),
+        ];
+        let mut graph = Graph {
+            pcm: devices.iter().map(|d| (d.spec.id.clone(), Arc::new(Pcm::default()))).collect(),
+            config: Config { devices, ..Default::default() },
+            effects: Default::default(),
+            channel_mix: Default::default(),
+        };
+        let sources = [(crate::audio::Reading::new("Mic In", "Mic", None), None)];
+        let mut heard = |gain: f32, prefer: Option<&str>, stream: f32| {
+            let level = Level::new(gain);
+            graph.config.set_route(Route { input: "Mic In".into(), output: "mic".into(), level });
+            let mut mixer = Mixer::new(48_000);
+            mixer.configure(&graph, &["Mic In".into()]);
+            let mut masters = [Level::new(1.0); 2];
+            masters[Bus::Stream as usize] = Level::new(stream);
+            mixer.sent_level(&sources, masters, 0, prefer)
+        };
+        assert_eq!(heard(0.7, Some("mic"), 1.0), Some(0.7));
+        assert_eq!(heard(0.7, None, 0.5), Some(0.7));
+        // off in the preferred one
+        assert_eq!(heard(0.0, Some("mic"), 0.5), Some(0.5));
+        // the monitor mix has it at 1.0 and does not count
+        assert_eq!(heard(0.0, Some("mic"), 0.0), None);
     }
 }

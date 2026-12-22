@@ -222,7 +222,7 @@ impl AudioEndpoint {
 }
 
 impl Reading {
-    fn new(name: &str, title: &str, error: Option<String>) -> Self {
+    pub(crate) fn new(name: &str, title: &str, error: Option<String>) -> Self {
         let channel = driver_mix::channel(name);
         Self {
             name: match channel {
@@ -1071,6 +1071,14 @@ fn run_audio_session(
             }
         }
         take.check_lapse();
+        if take.playing() {
+            take.level = virtual_mix
+                .as_ref()
+                .and_then(|mixer| {
+                    mixer.sent_level(sources, masters, take.strip, take.mix.as_deref())
+                })
+                .unwrap_or(1.0);
+        }
         if !take.playing() {
             take_render = None;
         } else {

@@ -300,7 +300,12 @@ impl Mixer {
                 self.mic_host(strip).ok_or("That mic is not connected to Setsu Mix")?;
                 Some(Command::Record(strip, take::room(self.sample_rate)))
             }
-            "play" => Some(Command::Play),
+            "play" => {
+                let name = self.config.settings.lock_capture.as_deref();
+                let devices = &self.config.virtual_mixer.devices;
+                let mix = devices.iter().find(|d| Some(d.spec.name.as_str()) == name);
+                Some(Command::Play(mix.map(|d| d.spec.id.clone())))
+            }
             "stop" => Some(Command::Stop),
             "dry" => Some(Command::Dry(body["on"].as_bool().ok_or("on")?)),
             // the page is gone

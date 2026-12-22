@@ -47,7 +47,7 @@ export default function TakeRow({ strip }: { strip: number }) {
     : recording
       ? `Talk the way you normally do, up to ${take.max} seconds.`
       : playing
-        ? "Only you hear this. Your mic is silent for everyone else until you stop."
+        ? "Only you hear this, at the volume others get you. Your mic is silent for them until you stop."
         : "";
   return (
     <div className="sm-take" data-state={state}>

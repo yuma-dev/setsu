@@ -95,7 +95,8 @@ impl View {
 pub enum Command {
     /// strip, and room for the take so the audio thread does not allocate it
     Record(usize, Vec<Frame>),
-    Play,
+    /// the mix whose volume it plays at, see Mixer::sent_level
+    Play(Option<String>),
     Stop,
     Dry(bool),
     Clear,
@@ -123,6 +124,10 @@ pub struct Take {
     // 0 with effects, 1 without
     blend: f32,
     asked: Instant,
+    pub mix: Option<String>,
+    // the faders come after the effects. without them the loop was louder than what others get
+    pub level: f32,
+    gain: f32,
     pub out: DriftBuffer,
 }
 
@@ -144,6 +149,9 @@ impl Take {
             dry: false,
             blend: 0.0,
             asked: Instant::now(),
+            mix: None,
+            level: 1.0,
+            gain: 1.0,
             out: DriftBuffer::new(rate).adaptive(),
         }
     }
@@ -178,9 +186,11 @@ impl Take {
                 self.enter(State::Recording);
                 return old;
             }
-            Command::Play => {
+            Command::Play(mix) => {
                 self.stop();
                 if self.state == State::Ready {
+                    self.mix = mix;
+                    self.gain = self.level;
                     (self.fed, self.heard, self.tail) = (0, 0, 0);
                     self.blend = f32::from(u8::from(self.dry));
                     self.out.clear();
@@ -286,7 +296,9 @@ impl Take {
                 let to = f32::from(u8::from(self.dry));
                 self.blend += (to - self.blend).clamp(-step, step);
                 let k = self.blend;
-                self.out.push(std::array::from_fn(|i| wet[i] * (1.0 - k) + dry[i] * k));
+                self.gain += (self.level - self.gain).clamp(-step, step);
+                let gain = self.gain;
+                self.out.push(std::array::from_fn(|i| (wet[i] * (1.0 - k) + dry[i] * k) * gain));
                 let gain = 1.0 - (self.heard as f32 * step).min(1.0);
                 *frame = frame.map(|s| s * gain);
                 self.heard += 1;
@@ -364,7 +376,7 @@ mod tests {
         let mut chain = Delay::new(1440);
         // live mic at 0.1 has filled the chain
         chain.process(&mut vec![[0.1; 2]; 1440]);
-        take.command(Command::Play);
+        take.command(Command::Play(None));
         let mut run = |take: &mut Take| {
             let mut packet = [[0.1; 2]; 480];
             take.feed(&mut packet);
@@ -394,7 +406,7 @@ mod tests {
         take.feed(&mut raw);
         let listen = |dry: bool, take: &mut Take| {
             take.command(Command::Dry(dry));
-            take.command(Command::Play);
+            take.command(Command::Play(None));
             let mut chain = Delay::new(960);
             let mut heard = Vec::new();
             for _ in 0..24 {
@@ -414,9 +426,28 @@ mod tests {
     }
 
     #[test]
+    fn it_plays_at_the_volume_of_the_mix() {
+        let (mut take, _) = recorded(0.5, RATE / 10);
+        for dry in [false, true] {
+            take.command(Command::Dry(dry));
+            take.level = 0.5;
+            take.command(Command::Play(None));
+            // someone pulls the fader while it plays
+            for level in [0.5, 0.2] {
+                take.level = level;
+                let mut packet = [[0.0; 2]; 480];
+                take.feed(&mut packet);
+                take.hear(&mut packet, 0);
+                let last = take.out.drain_all().last().unwrap()[0];
+                assert!((last - 0.5 * level).abs() < 1e-6, "{last}");
+            }
+        }
+    }
+
+    #[test]
     fn a_page_that_went_away_gives_the_mic_back() {
         let (mut take, view) = recorded(0.5, RATE / 10);
-        take.command(Command::Play);
+        take.command(Command::Play(None));
         take.asked -= LAPSE;
         view.keep();
         take.check_lapse();
@@ -431,7 +462,7 @@ mod tests {
         let (mut take, view) = recorded(0.5, 4800);
         assert_eq!(take.command(Command::Clear).len(), 4800);
         assert_eq!(view.state(), State::Empty);
-        take.command(Command::Play);
+        take.command(Command::Play(None));
         assert_eq!(view.state(), State::Empty);
     }
 }
