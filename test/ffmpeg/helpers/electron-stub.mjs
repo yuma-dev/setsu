@@ -5,7 +5,11 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 
 export const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'cliplib-ffmpeg-profile-'));
-const buffers = new Map();
+let clipboardItems = [];
+class ClipboardItem {
+  constructor(data) { this.data = data; this.types = Object.keys(data); }
+  async getType(type) { return this.data[type]; }
+}
 let text = '';
 export const handlers = new Map();
 const ipcMain = Object.assign(new EventEmitter(), {
@@ -19,11 +23,12 @@ export function invoke(channel, event, ...args) {
 export const electron = {
   app: { isPackaged: false, isReady: () => true, getPath: () => profile, getVersion: () => '0.0.0-test' },
   clipboard: {
-    writeBuffer: (name, value) => buffers.set(name, Buffer.from(value)),
-    readBuffer: name => buffers.get(name) || Buffer.alloc(0),
+    write: async items => { clipboardItems = items; },
+    read: async () => clipboardItems,
     writeText: value => { text = value; },
     readText: () => text
   },
+  ClipboardItem,
   ipcMain,
   BrowserWindow: { getAllWindows: () => [] }
 };

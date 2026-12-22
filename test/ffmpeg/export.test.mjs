@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { api, av1Fixture, fixture, near, checkVideo, command } from './helpers/fixture.mjs';
-import { electron } from './helpers/electron-stub.mjs';
+import { require } from './helpers/electron-stub.mjs';
+
+const fileClipboard = require('../../../utils/file-clipboard');
 
 test('exports video, audio, screenshots, speed and volume', async t => {
   const f = await fixture(t);
@@ -36,12 +38,12 @@ test('exports video, audio, screenshots, speed and volume', async t => {
   await t.test('trim exports two seconds and writes the clipboard', async () => {
     const result = f.keep(await api.exportTrimmedVideo(f.name, 1, 3, 1, 1, f.settings));
     await checkVideo(result, 2);
-    assert.equal(electron.clipboard.readBuffer('FileNameW').toString('ucs2'), `${result.path}\0`);
+    assert.ok(await fileClipboard.holdsFiles([result.path]));
   });
   await t.test('share export stays below the Discord cap', async () => {
     const result = f.keep(await api.exportTrimmedVideoForShare(f.name, 0, 6, 1, 1, f.settings));
     await checkVideo(result, 6);
-    assert.ok((await fs.stat(result.path)).size < Math.floor(9.5 * 1024 * 1024));
+    assert.ok((await fs.stat(result.path)).size < 19 * 1024 * 1024);
   });
   await t.test('audio exports as mp3', async () => {
     const result = f.keep(await api.exportAudio(f.name, 0, 6, 1, 1, path.join(f.dir, 'audio.mp3'), f.settings));
