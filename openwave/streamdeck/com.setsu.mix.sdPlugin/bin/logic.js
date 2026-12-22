@@ -19,8 +19,8 @@ export function findMix(model, id) {
 export function pickable(model, selected) {
   const channels = (model?.channels || []).filter(c => c.isAvailable || c.id === selected?.channel)
   return {
-    channels: channels.map(c => ({id: c.id, name: c.name})),
-    mixes: (model?.mixes || []).map(m => ({id: m.id, name: mixName(m.name)})),
+    channels: channels.map(c => ({id: c.id, name: c.look?.name || c.name})),
+    mixes: (model?.mixes || []).map(m => ({id: m.id, name: m.look?.name || mixName(m.name)})),
   }
 }
 
@@ -53,7 +53,8 @@ export function target(model, kind, settings) {
     return {
       kind,
       id: channel.id,
-      name: channel.name,
+      name: channel.look?.name || channel.name,
+      look: channel.look,
       type: channel.type,
       available: channel.isAvailable,
       sends: all,
@@ -64,7 +65,7 @@ export function target(model, kind, settings) {
   }
   const mix = findMix(model, settings.mix)
   if (!mix) return null
-  return {kind, id: mix.id, name: mixName(mix.name), available: true, muted: mix.isMuted, level: mix.level}
+  return {kind, id: mix.id, name: mix.look?.name || mixName(mix.name), look: mix.look, available: true, muted: mix.isMuted, level: mix.level}
 }
 
 export function usesSlider(settings) {
@@ -335,7 +336,7 @@ export function effectChannels(model) {
 export function effectTarget(model, settings) {
   const channel = findChannel(model, settings.channel)
   if (!channel) return null
-  const base = {kind: 'effect', channel: channel.name, type: channel.type, available: channel.isAvailable}
+  const base = {kind: 'effect', channel: channel.name, type: channel.type, look: channel.look, available: channel.isAvailable}
   if (!settings.effect || settings.effect === ALL) return {...base, name: 'Effects', on: !channel.isBypassed, all: true}
   const effect = model.effects?.[channel.id]?.find(e => e.id === settings.effect)
   if (!effect) return {...base, name: 'Effect removed', on: false, missing: true}
@@ -368,7 +369,7 @@ export function outputTarget(model, settings) {
   const current = model.selectedOutput?.[outputKey(mix.id)] ?? ''
   const device = (model.outputs || []).find(o => o.id === current)?.name
     ?? (current === '' || current === STREAM_VIRTUAL ? 'Virtual device only' : 'Unplugged device')
-  return {kind: 'output', mixId: mix.id, mix: mixName(mix.name), name: device, current, available: true}
+  return {kind: 'output', mixId: mix.id, mix: mixName(mix.name), look: mix.look, name: device, current, available: true}
 }
 
 function pressOutput(model, settings) {

@@ -10,6 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import {fileURLToPath} from 'node:url'
 import * as L from './com.setsu.mix.sdPlugin/bin/logic.js'
+import * as K from './com.setsu.mix.sdPlugin/bin/keys.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const LOCAL = L.LOCAL, STREAM = L.STREAM, TV = '0e7a0000-0000-4000-8000-000000000005'
@@ -407,7 +408,20 @@ async function plugin() {
   }
 }
 
+// a colour and icon picked in setsu win over the name defaults, any colour stays visible
+function looks() {
+  const model = sample()
+  model.channels[2].look = {icon: 'game', color: '#000000', name: 'Tunes'}
+  model.mixes[2].look = {color: '#ff0000'}
+  const channel = L.target(model, 'channel', {channel: 'music', mix: LOCAL})
+  assert.equal(channel.name, 'Tunes')
+  assert.deepEqual(K.look(channel), ['game', '#999999'])
+  assert.deepEqual(K.look(L.target(model, 'mix', {mix: TV})), ['tv', '#ff3333'])
+  assert.deepEqual(K.look(L.target(model, 'mix', {mix: LOCAL})), ['headphones', '#70b5ff'])
+}
+
 logic()
+looks()
 console.log('logic ok')
 await plugin()
 console.log('plugin ok')

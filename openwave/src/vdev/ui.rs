@@ -106,9 +106,7 @@ pub(super) fn wire(window: &MainWindow, mixer: &Rc<RefCell<Mixer>>, first_run: b
                 0 => (VirtualDirection::Input, None),
                 1 => (VirtualDirection::Output, Some(Bus::Monitor)),
                 2 => (VirtualDirection::Output, Some(Bus::Stream)),
-                3 if mixer.borrow().config.virtual_mixer.custom_outputs().count() < 3 => {
-                    (VirtualDirection::Output, None)
-                }
+                3 => (VirtualDirection::Output, None),
                 _ => return,
             };
             let mut config = mixer.borrow().config.virtual_mixer.clone();

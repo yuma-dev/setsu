@@ -301,6 +301,24 @@ fn serve_client(stream: TcpStream, token: &str, tx: &Sender<Request>) {
             }
             continue;
         }
+        // the app list and app moves talk to windows too, only the remembered rule goes to the loop
+        if body["cmd"] == "apps" || body["cmd"] == "app_route" {
+            let reply = match apps_command(&body) {
+                Ok(Some(remember)) => {
+                    let (reply_tx, reply_rx) = mpsc::channel();
+                    let _ = tx.send(Request { body: remember, reply: reply_tx });
+                    reply_rx.recv().unwrap_or_else(|_| json!({ "error": "engine stopped" }))
+                }
+                Ok(None) => list_apps().unwrap_or_else(|error| json!({ "error": error })),
+                Err(error) => json!({ "error": error }),
+            };
+            let mut reply = reply;
+            reply["id"] = id;
+            if writeln!(writer, "{reply}").is_err() {
+                return;
+            }
+            continue;
+        }
         let (reply_tx, reply_rx) = mpsc::channel();
         if tx.send(Request { body, reply: reply_tx }).is_err() {
             return;
@@ -311,6 +329,40 @@ fn serve_client(stream: TcpStream, token: &str, tx: &Sender<Request>) {
             return;
         }
     }
+}
+
+fn wait_apps(update: &crate::app_routing::Update) -> Result<crate::app_routing::State, String> {
+    update.result.recv_timeout(Duration::from_secs(5)).map_err(|_| "Windows did not list the apps in time".to_string())?
+}
+
+// apps playing sound right now, grouped by exe, with the source each one plays into
+// (a source id, a wave channel name, "Other Windows device", or null for the windows default)
+fn list_apps() -> Result<Value, String> {
+    let state = wait_apps(&crate::app_routing::update(None))?;
+    let apps: Vec<Value> = state
+        .applications
+        .iter()
+        .map(|app| json!({ "name": app.name, "path": app.exe_path(), "pid": app.pid, "route": app.route }))
+        .collect();
+    Ok(json!({ "ok": true, "apps": apps }))
+}
+
+// app_route {path, channel}: moves every running copy of that exe, channel null sends it back to the
+// windows default. answers with the remember request for the event loop, so the next start does it too
+fn apps_command(body: &Value) -> Result<Option<Value>, String> {
+    if body["cmd"] == "apps" {
+        return Ok(None);
+    }
+    let path = body["path"].as_str().filter(|p| !p.is_empty()).ok_or("path")?;
+    let channel = body["channel"].as_str().map(str::to_owned);
+    let state = wait_apps(&crate::app_routing::update(None))?;
+    let app = state
+        .applications
+        .into_iter()
+        .find(|app| app.exe_path().to_string_lossy().eq_ignore_ascii_case(path))
+        .ok_or("That app is not playing anything right now")?;
+    wait_apps(&crate::app_routing::update(Some((app, channel.clone()))))?;
+    Ok(Some(json!({ "cmd": "remember_route", "path": path, "channel": channel })))
 }
 
 fn bus(value: &Value) -> Option<Bus> {
@@ -333,12 +385,24 @@ fn edit_level(level: &mut Level, body: &Value) {
 
 fn deck_model(mixer: &mut Mixer, wave: Option<&WaveHid>) -> Value {
     let mut model = mixer.deck_model();
+    for list in ["channels", "mixes"] {
+        add_looks(&mut model[list], &mixer.config.looks);
+    }
     let state = wave.and_then(WaveHid::state);
     if let Some(state) = &state {
         model["micMuted"] = json!(state.muted);
     }
     model["wave"] = state.map_or(Value::Null, |s| s.json());
     model
+}
+
+// every key and strip draws the colour and icon the user picked, whatever it is
+fn add_looks(list: &mut Value, looks: &HashMap<String, crate::config::Look>) {
+    for item in list.as_array_mut().into_iter().flatten() {
+        if let Some(look) = item["id"].as_str().and_then(|id| looks.get(id)) {
+            item["look"] = json!(look);
+        }
+    }
 }
 
 fn mic_muted(mixer: &Mixer, wave: Option<&WaveHid>) -> bool {
@@ -353,7 +417,12 @@ fn handle(mixer: &mut Mixer, body: &Value, wave: Option<&WaveHid>) -> Value {
         "deck" => {
             let method = body["method"].as_str().unwrap_or_default();
             match mixer.control_deck(method, &body["params"]) {
-                Ok(result) => json!({ "ok": true, "result": result }),
+                Ok(mut result) => {
+                    for list in ["channels", "mixes"] {
+                        add_looks(&mut result[list], &mixer.config.looks);
+                    }
+                    json!({ "ok": true, "result": result })
+                }
                 Err((code, message)) => json!({ "error": message, "code": code }),
             }
         }
@@ -389,6 +458,48 @@ fn handle(mixer: &mut Mixer, body: &Value, wave: Option<&WaveHid>) -> Value {
             mixer.apply_master(bus);
             json!({ "ok": true })
         }
+        "remember_route" => {
+            let path = body["path"].as_str().unwrap_or_default();
+            let routes = &mut mixer.config.auto_app_routes;
+            routes.retain(|r| !r.executable.eq_ignore_ascii_case(path));
+            if let Some(channel) = body["channel"].as_str() {
+                routes.push(crate::app_routing::SavedRoute { executable: path.into(), channel: channel.into() });
+            }
+            mixer.persist_config();
+            json!({ "ok": true })
+        }
+        "look" => match set_look(&mut mixer.config.looks, body) {
+            Ok(()) => {
+                mixer.persist_config();
+                json!({ "ok": true })
+            }
+            Err(error) => json!({ "error": error }),
+        },
+        "devices" => match edit_devices(&mixer.config.virtual_mixer, body) {
+            Ok((config, id)) => {
+                if body["op"] == "remove" {
+                    mixer.config.looks.remove(&id);
+                }
+                // the default device lock goes by name, a rename has to take it along
+                let name = |c: &crate::vdev_mixer::Config| {
+                    c.devices.iter().find(|d| d.spec.id == id).map(|d| d.spec.name.clone())
+                };
+                if let (Some(old), Some(new)) = (name(&mixer.config.virtual_mixer), name(&config)) {
+                    let settings = &mut *mixer.config;
+                    for lock in [&mut settings.lock_playback, &mut settings.lock_capture] {
+                        if lock.as_deref() == Some(old.as_str()) {
+                            *lock = Some(new.clone());
+                        }
+                    }
+                }
+                // VirtualDevices::poll sees the new config and applies it, the service keeps the
+                // devices that did not change so nothing else drops out
+                mixer.config.virtual_mixer = config;
+                mixer.persist_config();
+                json!({ "ok": true, "id": id })
+            }
+            Err(error) => json!({ "error": error }),
+        },
         "channel" => {
             let Some(bus) = bus(&body["bus"]) else { return json!({ "error": "bus" }) };
             let index = body["index"].as_i64().unwrap_or(-1) as i32;
@@ -400,6 +511,95 @@ fn handle(mixer: &mut Mixer, body: &Value, wave: Option<&WaveHid>) -> Value {
         }
         other => json!({ "error": format!("unknown cmd {other:?}") }),
     }
+}
+
+fn set_look(looks: &mut HashMap<String, crate::config::Look>, body: &Value) -> Result<(), String> {
+    let id = body["id"].as_str().filter(|id| !id.is_empty() && id.len() <= 128).ok_or("id")?;
+    let mut look = looks.get(id).cloned().unwrap_or_default();
+    if let Some(color) = body["color"].as_str() {
+        let hex = color.strip_prefix('#').unwrap_or("x");
+        if !color.is_empty() && (hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit())) {
+            return Err("color must be #rrggbb".into());
+        }
+        look.color = color.to_ascii_lowercase();
+    }
+    if let Some(icon) = body["icon"].as_str() {
+        if icon.len() > 32 || !icon.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+            return Err("icon must be a short name".into());
+        }
+        look.icon = icon.into();
+    }
+    if let Some(name) = body["name"].as_str() {
+        look.name = name.trim().chars().take(64).collect();
+    }
+    if look == crate::config::Look::default() {
+        looks.remove(id);
+    } else {
+        looks.insert(id.into(), look);
+    }
+    Ok(())
+}
+
+// sources are virtual inputs (a speaker in windows), mixes are virtual outputs (a mic in windows)
+fn edit_devices(
+    current: &crate::vdev_mixer::Config,
+    body: &Value,
+) -> Result<(crate::vdev_mixer::Config, String), String> {
+    use openwave::vdev::VirtualDirection;
+    let mut config = current.clone();
+    let name = || {
+        let name = body["name"].as_str().unwrap_or_default().trim();
+        if name.is_empty() || name.chars().count() > 40 {
+            return Err::<_, String>("name must be 1 to 40 characters".into());
+        }
+        Ok(name.to_owned())
+    };
+    let index = || {
+        let id = body["id"].as_str().unwrap_or_default();
+        config.devices.iter().position(|d| d.spec.id == id).ok_or_else(|| "unknown device".to_string())
+    };
+    let id = match body["op"].as_str().unwrap_or_default() {
+        "add" => {
+            let direction = match body["kind"].as_str() {
+                Some("source") => VirtualDirection::Input,
+                Some("mix") => VirtualDirection::Output,
+                _ => return Err("kind must be source or mix".into()),
+            };
+            let endpoint = crate::vdev_controller::new_endpoint(&name()?, direction, None)?;
+            let id = endpoint.spec.id.clone();
+            config.devices.push(endpoint);
+            config.setup_finished = true;
+            id
+        }
+        "rename" => {
+            let (index, name) = (index()?, name()?);
+            config.devices[index].spec.name = name;
+            config.devices[index].spec.id.clone()
+        }
+        "remove" => {
+            let index = index()?;
+            // headphones and stream carry the hardware mic path, they stay
+            if config.devices[index].bus.is_some() {
+                return Err("Headphones and Stream cannot be removed".into());
+            }
+            let removed = config.devices.remove(index);
+            let id = removed.spec.id;
+            config.routes.retain(|route| route.input != id && route.output != id);
+            id
+        }
+        // before: the id it goes in front of, none or unknown puts it last
+        "move" => {
+            let device = config.devices.remove(index()?);
+            let id = device.spec.id.clone();
+            let before = body["before"].as_str().unwrap_or_default();
+            let at = config.devices.iter().position(|d| d.spec.id == before).unwrap_or(config.devices.len());
+            config.devices.insert(at, device);
+            id
+        }
+        other => return Err(format!("unknown op {other:?}")),
+    };
+    config.validate()?;
+    Ok((config, id))
 }
 
 fn state(mixer: &Mixer, wave: Option<&WaveHid>) -> Value {
@@ -709,5 +909,60 @@ fn write_glitches() {
             "want": g.want,
         });
         let _ = writeln!(file, "{line}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn base() -> crate::vdev_mixer::Config {
+        let mut config = crate::vdev_mixer::Config::default();
+        crate::vdev_controller::add_preset(&mut config, 0).unwrap();
+        config
+    }
+
+    #[test]
+    fn devices_add_rename_move_remove() {
+        let config = base();
+        let (config, id) = edit_devices(&config, &json!({"op": "add", "kind": "mix", "name": "Discord"})).unwrap();
+        let (mut config, _) = edit_devices(&config, &json!({"op": "add", "kind": "mix", "name": "Two"})).unwrap();
+        for n in 0..4 {
+            config = edit_devices(&config, &json!({"op": "add", "kind": "mix", "name": format!("m{n}")})).unwrap().0;
+        }
+        assert!(config.custom_outputs().count() > 3, "no cap of three mixes any more");
+        let (config, _) = edit_devices(&config, &json!({"op": "rename", "id": id, "name": " Chat "})).unwrap();
+        assert!(config.devices.iter().any(|d| d.spec.id == id && d.spec.name == "Chat"));
+        let first = config.devices[0].spec.id.clone();
+        let (config, _) = edit_devices(&config, &json!({"op": "move", "id": id, "before": first})).unwrap();
+        assert_eq!(config.devices[0].spec.id, id);
+        let (config, _) = edit_devices(&config, &json!({"op": "remove", "id": id})).unwrap();
+        assert!(config.devices.iter().all(|d| d.spec.id != id));
+        assert!(config.routes.iter().all(|r| r.input != id && r.output != id));
+    }
+
+    #[test]
+    fn devices_reject_bad_edits() {
+        let config = base();
+        assert!(edit_devices(&config, &json!({"op": "add", "kind": "mix", "name": ""})).is_err());
+        assert!(edit_devices(&config, &json!({"op": "add", "kind": "speaker", "name": "x"})).is_err());
+        assert!(edit_devices(&config, &json!({"op": "rename", "id": "nope", "name": "x"})).is_err());
+        let headphones = config.devices.iter().find(|d| d.bus.is_some()).unwrap().spec.id.clone();
+        assert!(edit_devices(&config, &json!({"op": "remove", "id": headphones})).is_err());
+    }
+
+    #[test]
+    fn looks_take_any_colour_and_clear() {
+        let mut looks = HashMap::new();
+        set_look(&mut looks, &json!({"id": "a", "color": "#12ABef", "icon": "gamepad-2"})).unwrap();
+        assert_eq!(looks["a"].color, "#12abef");
+        assert!(set_look(&mut looks, &json!({"id": "a", "color": "red"})).is_err());
+        assert!(set_look(&mut looks, &json!({"id": "a", "icon": "<svg>"})).is_err());
+        set_look(&mut looks, &json!({"id": "a", "color": "", "icon": ""})).unwrap();
+        assert!(looks.is_empty());
+        let mut list = json!([{"id": "b"}]);
+        set_look(&mut looks, &json!({"id": "b", "name": "Desk mic"})).unwrap();
+        add_looks(&mut list, &looks);
+        assert_eq!(list[0]["look"]["name"], "Desk mic");
     }
 }

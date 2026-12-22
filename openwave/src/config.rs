@@ -135,6 +135,22 @@ pub struct Settings {
     pub keep_kernel_mix_on_quit: bool,
     #[serde(default)]
     pub hidden_channels: [bool; CHANNELS.len()],
+    // icon and colour per source or mix, keyed by deck id. setsu and the deck plugin draw from it,
+    // kept out of virtual_mixer so a colour change never reapplies the devices
+    #[serde(default)]
+    pub looks: HashMap<String, Look>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+pub struct Look {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon: String,
+    // #rrggbb
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub color: String,
+    // shown in setsu only, windows keeps the device name (hardware mics)
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
 }
 
 fn default_true() -> bool {
@@ -218,6 +234,7 @@ impl Default for Settings {
             ui_hide_on_close: true,
             keep_kernel_mix_on_quit: false,
             hidden_channels: [false; CHANNELS.len()],
+            looks: HashMap::new(),
         }
     }
 }

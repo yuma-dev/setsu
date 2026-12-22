@@ -29,7 +29,7 @@ Level keys have three looks: static, vertical slider, horizontal slider. A slide
 ## Work on it
 
 - test: `"%APPDATA%\Elgato\StreamDeck\NodeJS\24.22.1\node.exe" openwave/streamdeck/test.mjs` runs the real plugin process between a fake Stream Deck and a fake engine
-- key faces are in bin/keys.js. Tints and icons follow src/renderer/mix/MixPage.tsx, keep them in step. Icons are lucide (ISC, LICENSE-lucide)
+- key faces are in bin/keys.js. Each channel and mix draws the icon and colour picked in Setsu (`look` in the engine's deck model, config.json `looks`), the name tables in keys.js are only defaults. bin/color.js lifts any colour so it reads on the black keys. Icons are lucide (ISC, LICENSE-lucide), bin/icons.js is written by `node scripts/mix-icons.mjs` in the setsu repo and the mix page imports the same file
 - to look at faces without a deck, write the svgs from logic.js into an html page and screenshot it with headless chrome
 - ship: bump `Version` in manifest.json, then `pwsh openwave/streamdeck/pack.ps1 -Install` from PowerShell (Git Bash's tar cannot read G: paths). Stream Deck keeps the old plugin without a word when the version did not go up
 - log: `%APPDATA%\Elgato\StreamDeck\logs\com.setsu.mix0.log`

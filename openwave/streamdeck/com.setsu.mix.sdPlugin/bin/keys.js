@@ -1,6 +1,7 @@
 // key faces, in the mix page's look (src/renderer/mix/mix.css): channel tints, lucide icons in tinted
 // tiles, a tint glow from the bottom, an 8 px style rail with the white grooved thumb, twin peak bars
 import {icons} from './icons.js'
+import {readable} from './color.js'
 
 // same tints and icons as MixPage.tsx, keep them in step
 const SOURCES = {
@@ -14,12 +15,19 @@ const MIXES = {
 }
 const WAVE = {gain: ['mic', '#cd83ed'], output: ['headphones', '#70b5ff'], pcmix: ['sliders', '#afa3ff'], clipguard: ['gauge', '#ffc55d']}
 
+// what the user picked in setsu wins, the name tables are only the defaults
 export function look(t) {
+  const [icon, color] = defaultLook(t)
+  const picked = t?.kind === 'effect' ? {color: t.look?.color} : t?.look
+  return [icons[picked?.icon] ? picked.icon : icon, picked?.color ? readable(picked.color) : color]
+}
+
+function defaultLook(t) {
   if (!t) return ['lines', '#8b8b98']
   if (t.kind === 'mix') return MIXES[t.name] ?? ['lines', '#afa3ff']
   if (t.kind === 'output') return MIXES[t.mix] ?? ['lines', '#afa3ff']
   if (t.kind === 'wave') return WAVE[t.control] ?? ['mic', '#cd83ed']
-  if (t.kind === 'effect') return [t.all ? 'sparkles' : 'wave', look({name: t.channel, type: t.type})[1]]
+  if (t.kind === 'effect') return [t.all ? 'sparkles' : 'wave', defaultLook({name: t.channel, type: t.type})[1]]
   if (SOURCES[t.name]) return SOURCES[t.name]
   if (t.type === 'microphone' || /mic|xlr/i.test(t.name)) return ['mic', /arctis/i.test(t.name) ? '#eb8eca' : '#cd83ed']
   return ['lines', '#cd83ed']

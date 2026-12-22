@@ -71,9 +71,6 @@ impl Config {
                 }
             }
         }
-        if self.custom_outputs().count() > 3 {
-            return Err("Setsu Mix supports three additional mixes".into());
-        }
         let mut sends = HashSet::new();
         for route in &self.routes {
             if !inputs.contains(route.input.as_str()) || !outputs.contains(route.output.as_str()) {
