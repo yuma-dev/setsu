@@ -56,6 +56,7 @@ function Sidebar({
   collapsed,
   backRoute = "library",
 }: SidebarProps) {
+  const openMix = useCallback(() => onNavigate("mix"), [onNavigate]);
   const toast = useToast();
   const unread = useUnreadCount();
   // feed needs a Setsu login, logged out it isn't in the nav at all
@@ -226,7 +227,7 @@ function Sidebar({
       {/* only renders once __recap() turned it on; after the recap was seen, only in settings */}
       <RecapPill inSettings={route === "settings"} />
       {/* the update while one is available or in flight, a ko-fi link otherwise */}
-      <UpdatePill />
+      <UpdatePill inMix={route === "mix"} openMix={openMix} />
       {/* only renders during the one-time library listen */}
       <AnalysisPill />
 

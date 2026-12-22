@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Link2, Unlink2 } from "lucide-react";
 import Icon from "./Icon";
-import { call, deck, wantSend } from "./engine";
+import { call, deck, refresh, wantSend } from "./engine";
 import type { Mix, Source } from "./model";
 
 export const APP_DRAG = "application/x-setsu-app";
@@ -47,9 +48,36 @@ export const setSend = (source: { id: string }, mixId: string, patch: { level?: 
     ],
   });
 };
-// a send left at 0 would look broken right after it was added
-export const addSend = (source: Source, mixId: string) =>
-  setSend(source, mixId, (source.sends[mixId]?.level ?? 0) < 0.02 ? { muted: false, level: 1 } : { muted: false });
+// a send left at 0 would look broken right after it was added. a linked one joins at the level of the others
+export const addSend = (source: Source, mixId: string) => {
+  const others = Object.values(source.sends).filter((s) => !s.muted);
+  if (source.linked && others.length) return setSend(source, mixId, { muted: false, level: others[0].level });
+  return setSend(source, mixId, (source.sends[mixId]?.level ?? 0) < 0.02 ? { muted: false, level: 1 } : { muted: false });
+};
+
+/** one level for all mixes, `level` is the one they all get */
+export async function setLinked(source: Source, linked: boolean, level?: number) {
+  await call({ cmd: "look", id: source.id, linked });
+  const mixId = Object.keys(source.sends)[0];
+  if (linked && mixId) await setSend(source, mixId, { level: level ?? loudest(source) });
+  await refresh();
+}
+const loudest = (s: Source) => Math.max(...Object.values(s.sends).filter((x) => !x.muted).map((x) => x.level), 0) || 1;
+
+export function LinkButton({ source: s, level }: { source: Source; level?: number }) {
+  const to = Math.round((level ?? loudest(s)) * 100);
+  return (
+    <button
+      className="sm-tie"
+      aria-pressed={s.linked}
+      aria-label={s.name + ", same volume in every mix"}
+      title={s.linked ? "Same volume in every mix. Click to set them one by one" : `Use ${to}% in every mix and keep them the same`}
+      onClick={() => void setLinked(s, !s.linked, level)}
+    >
+      {s.linked ? <Link2 /> : <Unlink2 />}
+    </button>
+  );
+}
 
 // the look map is keyed by deck id, the same key the stream deck plugin reads
 export const setLook = (id: string, look: { icon?: string; color?: string; name?: string }) => call({ cmd: "look", id, ...look });
@@ -120,7 +148,7 @@ export function useWheel(ref: React.RefObject<HTMLElement | null>, onWheel: (e: 
 }
 
 /** children is the peak meter behind it */
-export function VFader({ label, value, muted, onChange, children }: { label: string; value: number; muted: boolean; onChange(v: number): void; children?: ReactNode }) {
+export function VFader({ label, value, muted, onChange, children, beside }: { label: string; value: number; muted: boolean; onChange(v: number): void; children?: ReactNode; beside?(level: number): ReactNode }) {
   const level = useLevel(value, onChange);
   const ref = useRef<HTMLInputElement>(null);
   useWheel(ref, level.wheel);
@@ -143,10 +171,13 @@ export function VFader({ label, value, muted, onChange, children }: { label: str
           onChange={(e) => level.set(e.currentTarget.valueAsNumber / 100)}
         />
       </div>
-      <output className="sm-value">
-        {pos}
-        <small>%</small>
-      </output>
+      <div className="sm-value">
+        <output>
+          {pos}
+          <small>%</small>
+        </output>
+        {beside?.(level.value)}
+      </div>
     </>
   );
 }

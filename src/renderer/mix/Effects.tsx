@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { AppWindow, ChevronDown, GripVertical, Loader2, Pencil, Plus, Trash2 } from "lucide-react";
-import { call } from "./engine";
+import { call, deck, effectCall } from "./engine";
 import Equalizer from "./Equalizer";
 import { response, toFreq, type Band } from "./eq";
 import type { ChainEffect, MicChain, MicDsp, Source } from "./model";
@@ -11,22 +11,23 @@ type Edit = (patch: Patch) => void;
 
 const BUILTINS: Record<string, [name: string, kind: string, what: string]> = {
   shape: ["Shape", "equalizer", "Bass, presence and air, up to 24 bands"],
-  even: ["Even out", "compressor", "Brings loud and quiet words closer together"],
-  gate: ["Quiet room", "gate", "Shuts the mic while you do not talk"],
-  voice: ["Noise removal", "built in, DeepFilterNet", "Takes out fans, keys and street noise"],
+  even: ["Even out", "compressor", "Brings loud and quiet parts closer together"],
+  gate: ["Quiet room", "gate", "Goes silent below a level you set"],
+  voice: ["Noise removal", "built in, DeepFilterNet", "For voices. Takes out fans, keys and street noise"],
 };
 
-const send = (strip: number, body: Record<string, unknown>) => call({ cmd: "mic_effect", strip, ...body }).catch(() => undefined);
+type Key = Source["key"];
+const send = (key: Key, body: Record<string, unknown>) => effectCall(key, body).catch(() => undefined);
 
 // what the user is dragging wins over the engine until it had time to answer
-function useDsp(strip: number, chain: MicChain) {
+function useDsp(which: Key, chain: MicChain) {
   const [draft, setDraft] = useState<{ dsp: MicDsp; voice: number } | null>(null);
   const timer = useRef(0);
   const waiting = useRef<{ dsp: Patch; voice?: number }>({ dsp: {} });
   const flush = useThrottle(() => {
     const body = waiting.current;
     waiting.current = { dsp: {} };
-    void send(strip, { op: "set", ...body });
+    void send(which, { op: "set", ...body });
   });
   useEffect(() => () => clearTimeout(timer.current), []);
   const now = draft ?? { dsp: chain.dsp, voice: chain.voice };
@@ -54,18 +55,18 @@ function useDsp(strip: number, chain: MicChain) {
 
 // the chain top to bottom, one effect open at a time, the rest folded to a row that still shows what
 // it is doing
-export default function Effects({ mic, head, foot }: { mic: Source; head: ReactNode; foot: ReactNode }) {
-  const chain = mic.chain!;
-  const strip = mic.strip!;
-  const dsp = useDsp(strip, chain);
+export default function Effects({ source, head, foot }: { source: Source; head: ReactNode; foot: ReactNode }) {
+  const chain = source.chain!;
+  const which = source.key;
+  const dsp = useDsp(which, chain);
   const [open, setOpen] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
-  const { order, handle, dragging, row } = useReorder(chain.effects.map((e) => e.id), (effect, before) => void send(strip, { op: "move", effect, before }));
+  const { order, handle, dragging, row } = useReorder(chain.effects.map((e) => e.id), (effect, before) => void send(which, { op: "move", effect, before }));
   const effects = order.map((id) => chain.effects.find((e) => e.id === id)).filter((e) => !!e);
 
   const add = async (body: Record<string, unknown>) => {
     setAdding(false);
-    const reply = await send(strip, { op: "add", ...body });
+    const reply = await send(which, { op: "add", ...body });
     if (reply?.effect) setOpen(reply.effect);
   };
 
@@ -73,12 +74,20 @@ export default function Effects({ mic, head, foot }: { mic: Source; head: ReactN
     <section className="sm-chain">
       <div className="sm-chain-head">
         <strong>Effects</strong>
-        <small>run top to bottom, changes are live</small>
+        <small>{source.kind === "mic" ? "run top to bottom, changes are live" : "built in ones run first, then your VSTs. changes are live"}</small>
         <button className="sm-chip" data-panel-anchor aria-expanded={adding} onClick={() => setAdding(!adding)}>
           <Plus /> Add effect or VST
         </button>
         {adding ? <AddEffect chain={chain} add={add} close={() => setAdding(false)} /> : null}
       </div>
+      {source.bypassed && effects.length ? (
+        <div className="sm-row sm-bypassed">
+          <span>All effects are off.</span>
+          <button className="sm-chip" onClick={() => void deck("setChannel", { id: source.id, isBypassed: false })}>
+            Turn on
+          </button>
+        </div>
+      ) : null}
       <div className="sm-wire">
         {head}
         {effects.map((e, i) => (
@@ -86,8 +95,8 @@ export default function Effects({ mic, head, foot }: { mic: Source; head: ReactN
             <span className="sm-num">{i + 1}</span>
             <Effect
               effect={e}
-              strip={strip}
-              source={mic.id}
+              which={which}
+              source={source}
               dsp={dsp}
               grip={handle(e.id)}
               open={open === e.id}
@@ -101,7 +110,7 @@ export default function Effects({ mic, head, foot }: { mic: Source; head: ReactN
               <Plus size={12} />
             </span>
             <button className="sm-effect sm-effect-empty" data-panel-anchor onClick={() => setAdding(true)}>
-              No effects yet, your voice goes out as it comes in.
+              No effects yet, the sound goes out as it comes in.
             </button>
           </div>
         )}
@@ -113,7 +122,7 @@ export default function Effects({ mic, head, foot }: { mic: Source; head: ReactN
 
 type Dsp = ReturnType<typeof useDsp>;
 
-function Effect({ effect, strip, source, dsp, grip, open, toggle }: { effect: ChainEffect; strip: number; source: string; dsp: Dsp; grip: object; open: boolean; toggle(): void }) {
+function Effect({ effect, which, source, dsp, grip, open, toggle }: { effect: ChainEffect; which: Key; source: Source; dsp: Dsp; grip: object; open: boolean; toggle(): void }) {
   const builtin = BUILTINS[effect.id];
   const name = builtin ? builtin[0] : effect.name;
   const busy = effect.enabled && effect.status === "loading";
@@ -132,25 +141,25 @@ function Effect({ effect, strip, source, dsp, grip, open, toggle }: { effect: Ch
           <strong>{name}</strong>
           <small>{builtin ? builtin[1] : effect.format}</small>
         </button>
-        {effect.error ? <span className="sm-fx-error" title={effect.error}>{busy ? "Restarting" : "Did not load"}</span> : <Mini effect={effect} strip={strip} dsp={dsp} busy={busy} />}
+        {effect.error ? <span className="sm-fx-error" title={effect.error}>{busy ? "Restarting" : "Did not load"}</span> : <Mini effect={effect} which={which} dsp={dsp} busy={busy} />}
         {builtin ? null : (
-          <button className="sm-chip" onClick={() => void send(strip, { op: "window", effect: effect.id })}>
+          <button className="sm-chip" onClick={() => void send(which, { op: "window", effect: effect.id })}>
             <AppWindow /> Open window
           </button>
         )}
-        <Toggle on={effect.enabled} label={name} onChange={(enabled) => void send(strip, { op: "enable", effect: effect.id, enabled })} />
+        <Toggle on={effect.enabled} label={name} onChange={(enabled) => void send(which, { op: "enable", effect: effect.id, enabled })} />
         <button className="sm-icon-btn sm-fold" aria-label={open ? "Fold " + name : "Open " + name} aria-expanded={open} onClick={toggle}>
           <ChevronDown />
         </button>
       </div>
       {open ? (
         <div className="sm-fx-body">
-          {effect.id === "shape" ? <Equalizer strip={strip} bands={dsp.dsp.shape.bands} set={(bands) => dsp.edit({ shape: { bands } })} /> : null}
-          {effect.id === "even" ? <EvenBody dsp={dsp} strip={strip} /> : null}
-          {effect.id === "gate" ? <GateBody dsp={dsp} strip={strip} source={source} /> : null}
-          {effect.id === "voice" ? <VoiceBody dsp={dsp} /> : null}
-          {builtin ? null : <PluginBody effect={effect} strip={strip} />}
-          <button className="sm-link sm-fx-remove" onClick={() => void send(strip, { op: "remove", effect: effect.id })}>
+          {effect.id === "shape" ? <Equalizer which={which} bands={dsp.dsp.shape.bands} set={(bands) => dsp.edit({ shape: { bands } })} /> : null}
+          {effect.id === "even" ? <EvenBody dsp={dsp} which={which} /> : null}
+          {effect.id === "gate" ? <GateBody dsp={dsp} which={which} source={source} /> : null}
+          {effect.id === "voice" ? <VoiceBody dsp={dsp} mic={source.kind === "mic"} /> : null}
+          {builtin ? null : <PluginBody effect={effect} which={which} />}
+          <button className="sm-link sm-fx-remove" onClick={() => void send(which, { op: "remove", effect: effect.id })}>
             <Trash2 /> Remove
           </button>
         </div>
@@ -160,7 +169,7 @@ function Effect({ effect, strip, source, dsp, grip, open, toggle }: { effect: Ch
 }
 
 // engine.ts useMeters fills everything with data-mic, react only draws the shell
-function Mini({ effect, strip, dsp, busy }: { effect: ChainEffect; strip: number; dsp: Dsp; busy: boolean }) {
+function Mini({ effect, which, dsp, busy }: { effect: ChainEffect; which: Key; dsp: Dsp; busy: boolean }) {
   if (busy) {
     return (
       <span className="sm-fx-mini">
@@ -179,16 +188,16 @@ function Mini({ effect, strip, dsp, busy }: { effect: ChainEffect; strip: number
     case "even":
       return (
         <span className="sm-fx-mini">
-          <i className="sm-gr" data-mic={strip + ":even"} />
-          <span className="sm-db" data-mic={strip + ":evenDb"} />
+          <i className="sm-gr" data-mic={which + ":even"} />
+          <span className="sm-db" data-mic={which + ":evenDb"} />
         </span>
       );
     case "gate":
-      return <span className="sm-pill sm-fx-mini" data-mic={strip + ":gate"} />;
+      return <span className="sm-pill sm-fx-mini" data-mic={which + ":gate"} />;
     case "voice":
       return <span className="sm-fx-mini">{Math.round(dsp.voice * 100)}%</span>;
     default:
-      return <span className="sm-fx-mini" data-mic={`${strip}:cpu:${effect.id}`} />;
+      return <span className="sm-fx-mini" data-mic={`${which}:cpu:${effect.id}`} />;
   }
 }
 
@@ -232,7 +241,7 @@ const COMP_PRESETS: [string, Partial<Comp>][] = [
   ["Always loud", { threshold_db: -30, ratio: 6, attack_ms: 4, release_ms: 90, knee_db: 6, makeup_gain_db: 9 }],
 ];
 
-function EvenBody({ dsp, strip }: { dsp: Dsp; strip: number }) {
+function EvenBody({ dsp, which }: { dsp: Dsp; which: Key }) {
   const c = dsp.dsp.compressor;
   const set = (patch: Partial<Comp>) => dsp.edit({ compressor: patch });
   // in against out, -60 to 0 dB both ways, same knee as the engine
@@ -257,8 +266,8 @@ function EvenBody({ dsp, strip }: { dsp: Dsp; strip: number }) {
         <Knob label="Lets go in" value={c.release_ms} min={20} max={1000} step={10} show={ms} onChange={(release_ms) => set({ release_ms })} />
         <div className="sm-even-now">
           <span>Turning down</span>
-          <i className="sm-gr" data-mic={strip + ":even"} />
-          <span className="sm-db" data-mic={strip + ":evenDb"} />
+          <i className="sm-gr" data-mic={which + ":even"} />
+          <span className="sm-db" data-mic={which + ":evenDb"} />
         </div>
       </div>
       <div className="sm-presets">
@@ -273,11 +282,11 @@ function EvenBody({ dsp, strip }: { dsp: Dsp; strip: number }) {
   );
 }
 
-function GateBody({ dsp, strip, source }: { dsp: Dsp; strip: number; source: string }) {
+function GateBody({ dsp, which, source }: { dsp: Dsp; which: Key; source: Source }) {
   const g = dsp.dsp.noise_gate;
   const set = (patch: Partial<MicDsp["noise_gate"]>) => dsp.edit({ noise_gate: patch });
   // it reads rms, after the effects above it. off it measures nothing, then the mic's own level will do
-  const meter = g.enabled ? { "data-mic": strip + ":gateLevel" } : { "data-meter": source };
+  const meter = g.enabled ? { "data-mic": which + ":gateLevel" } : { "data-meter": source.id };
   return (
     <div className="sm-gate">
       <div key={String(g.enabled)} className="sm-gate-level" {...meter} style={{ "--at": ((g.open_threshold_db + 60) / 60) * 100 + "%" } as CSSProperties}>
@@ -292,7 +301,7 @@ function GateBody({ dsp, strip, source }: { dsp: Dsp; strip: number; source: str
           onChange={(e) => set({ open_threshold_db: e.currentTarget.valueAsNumber })}
         />
       </div>
-      <p className="sm-hint">Opens at {db(g.open_threshold_db)}. Put the line above the noise of your room and below your voice.</p>
+      <p className="sm-hint">Opens at {db(g.open_threshold_db)}. {source.kind === "mic" ? "Put the line above the noise of your room and below your voice." : "Put the line above the noise and below what you want to hear."}</p>
       <div className="sm-knobs">
         <Knob label="Stays open" value={g.hold_ms} min={0} max={800} step={10} show={ms} onChange={(hold_ms) => set({ hold_ms })} />
         <Knob label="Fades out in" value={g.release_ms} min={10} max={1000} step={10} show={ms} onChange={(release_ms) => set({ release_ms })} />
@@ -302,21 +311,21 @@ function GateBody({ dsp, strip, source }: { dsp: Dsp; strip: number; source: str
   );
 }
 
-function VoiceBody({ dsp }: { dsp: Dsp }) {
+function VoiceBody({ dsp, mic }: { dsp: Dsp; mic: boolean }) {
   return (
     <div className="sm-gate">
       <div className="sm-knobs">
         <Knob label="Strength" value={Math.round(dsp.voice * 100)} min={0} max={100} show={(v) => v + "%"} onChange={(v) => dsp.setVoice(v / 100)} />
       </div>
-      <p className="sm-hint">Turns the mic mono and adds about 20 ms on top of the 30 ms the first plugin or this costs.</p>
+      <p className="sm-hint">{mic ? "Turns the mic mono and adds about 20 ms on top of the 30 ms the first plugin or this costs." : "Made for voices, music suffers. Turns the sound mono and adds about 20 ms."}</p>
     </div>
   );
 }
 
-function PluginBody({ effect, strip }: { effect: ChainEffect; strip: number }) {
+function PluginBody({ effect, which }: { effect: ChainEffect; which: Key }) {
   const [name, setName] = useState<string | null>(null);
   const save = () => {
-    if (name !== null && name.trim() !== effect.name) void send(strip, { op: "rename", effect: effect.id, name });
+    if (name !== null && name.trim() !== effect.name) void send(which, { op: "rename", effect: effect.id, name });
     setName(null);
   };
   return (

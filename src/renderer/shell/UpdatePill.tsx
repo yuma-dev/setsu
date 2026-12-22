@@ -1,8 +1,9 @@
-import { memo, type CSSProperties } from "react";
+import { memo, useEffect, useState, type CSSProperties } from "react";
 import { Download, Loader2, RefreshCw, RotateCcw } from "lucide-react";
 import { startUpdateDownload, useUpdater } from "./useUpdater";
 import { KOFI_URL, openExternal } from "../ui/openExternal";
 import { useKofiNoteShown } from "./kofiSession";
+import { useUpdate as useMixUpdating } from "../mix/update";
 
 // Four-point sparkle used for the hover star burst (Game Launcher style).
 function StarSvg() {
@@ -32,11 +33,41 @@ function HeartSvg() {
   );
 }
 
+// setsu mix has its own update, and its banner sits on a page few people open daily. checked a few times,
+// not polled: at start, once the new engine had time to land next to the old one, after an update ran and when
+// the mix tab is left
+function useMixUpdate(inMix: boolean) {
+  const [ready, setReady] = useState(false);
+  const busy = useMixUpdating().phase !== "idle";
+  useEffect(() => {
+    if (inMix) return;
+    const check = () =>
+      window.setsuMix?.status?.().then(
+        (s) => setReady(s.installed && (s.restartPending || s.serviceOutdated)),
+        () => {},
+      );
+    const timers = [1000, 45_000].map((ms) => window.setTimeout(check, ms));
+    return () => timers.forEach(clearTimeout);
+  }, [busy, inMix]);
+  return ready && !busy && !inMix;
+}
+
 // sits between the stat cards and profile card in the rail
 // style copied from the Game Launcher rail updater: purple accent, progress fill, hover star burst
-function UpdatePill() {
+function UpdatePill({ inMix, openMix }: { inMix: boolean; openMix(): void }) {
   const { phase, latestVersion, percent } = useUpdater();
   const noteShown = useKofiNoteShown();
+  const mixReady = useMixUpdate(inMix);
+  if (phase === "idle" && mixReady) {
+    return (
+      <button type="button" data-rail-tip="Setsu Mix update" className="rail-update rail-update--available" onClick={openMix}>
+        <span className="r-ico">
+          <Download size={15} />
+        </span>
+        <span className="rail-label">Setsu Mix update</span>
+      </button>
+    );
+  }
   // nothing to update, the slot asks for a tip instead, unless the post-update note already did
   if (phase === "idle") {
     if (noteShown) return null;

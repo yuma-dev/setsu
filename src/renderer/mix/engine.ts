@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { derive, type MixState } from "./model";
+import { engineOnline } from "./update";
 
 // one engine connection per window, shared by the mix page and its sidebar rail. it opens with the
 // first subscriber and closes a few seconds after the last one leaves, so switching tabs is free
@@ -69,8 +70,8 @@ function open() {
   clearTimeout(closeTimer);
   if (session || !window.setsuMix) return;
   session = window.setsuMix.connect((event, payload) => {
-    if (event === "offline") return put({ online: false });
-    if (event === "online") return put({ online: true });
+    if (event === "offline") return engineOnline(false), put({ online: false });
+    if (event === "online") return engineOnline(true), put({ online: true });
     model = payload;
     rebuild();
     // a fader drag sends many models, the config behind them rarely changes
@@ -120,6 +121,8 @@ export async function call(body: { cmd: string; [key: string]: unknown }, quiet 
   }
 }
 
+export const effectCall = (key: number | string, body: Record<string, unknown>, quiet = false) =>
+  call({ cmd: "mic_effect", ...(typeof key === "number" ? { strip: key } : { source: key }), ...body }, quiet);
 export const deck = (method: string, params: Record<string, unknown>) => call({ cmd: "deck", method, params });
 export const clearError = () => put({ error: "" });
 
@@ -130,8 +133,8 @@ const loud = (p: number) => (p <= 0.000001 ? 0 : Math.max(0, Math.min(1, (20 * M
 const text = (node: HTMLElement, value: string) => {
   if (node.textContent !== value) node.textContent = value;
 };
-// data-mic is "<strip>:<what>", the mic page's live numbers
-function drawMic(node: HTMLElement, mics: Record<string, { gateOpen: boolean; gateLevel?: number; reductionDb: number; dropouts: number; cpu: Record<string, number> }>) {
+// data-mic is "<source key>:<what>", the live numbers of its page
+function drawMic(node: HTMLElement, mics: Record<string, { gateOpen: boolean; gateLevel?: number; reductionDb: number; dropouts?: number; cpu?: Record<string, number> }>) {
   const [strip, what, id] = node.dataset.mic!.split(":");
   const m = mics[strip];
   if (!m) return;
@@ -141,9 +144,9 @@ function drawMic(node: HTMLElement, mics: Record<string, { gateOpen: boolean; ga
   } else if (what === "gateLevel") node.style.setProperty("--l", loud(10 ** ((m.gateLevel ?? -120) / 20)).toFixed(3));
   else if (what === "even") node.style.setProperty("--gr", Math.min(1, m.reductionDb / 24).toFixed(3));
   else if (what === "evenDb") text(node, (m.reductionDb < 0.05 ? "0.0" : "-" + m.reductionDb.toFixed(1)) + " dB");
-  else if (what === "dropouts") text(node, String(m.dropouts));
+  else if (what === "dropouts") text(node, String(m.dropouts ?? 0));
   // the engine counts one core as 100, task manager the whole cpu
-  else if (what === "cpu") text(node, ((m.cpu[id] ?? 0) / navigator.hardwareConcurrency).toFixed(1) + "% cpu");
+  else if (what === "cpu" && m.cpu) text(node, ((m.cpu[id] ?? 0) / navigator.hardwareConcurrency).toFixed(1) + "% cpu");
 }
 
 // ~30 hz while visible and online, nothing when hidden or minimised. peaks go straight onto

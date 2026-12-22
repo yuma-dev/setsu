@@ -8,10 +8,10 @@ import { readable } from "../../../openwave/streamdeck/com.setsu.mix.sdPlugin/bi
 export const LOCAL = "com.elgato.mix.local";
 export const STREAM = "com.elgato.mix.stream";
 
-export type Look = { icon?: string; color?: string; name?: string };
+export type Look = { icon?: string; color?: string; name?: string; linked?: boolean };
 export type Send = { level: number; muted: boolean };
 
-/** one row of a mic's chain. builtins go by "gate", "shape", "even" and "voice" */
+/** one row of a source's chain. builtins go by "gate", "shape", "even" and "voice" */
 export interface ChainEffect {
   id: string;
   builtin?: boolean;
@@ -32,7 +32,8 @@ export interface MicChain {
   dsp: MicDsp;
   /** noise removal strength, 0 to 1 */
   voice: number;
-  latencyMs: number;
+  /** mics only, the rest runs inside the mixer */
+  latencyMs?: number;
 }
 
 export interface Source {
@@ -47,17 +48,21 @@ export interface Source {
   look: Look;
   /** picture, see mics.tsx */
   mic?: string;
-  /** missing before engine eval.13, which could not edit a mic's effects */
+  /** missing on engines that could not edit it yet, mics before eval.13, the rest before eval.19 */
   chain?: MicChain;
   available: boolean;
   bypassed: boolean;
   sends: Record<string, Send>;
+  /** the same level in every mix, the engine keeps them together */
+  linked: boolean;
   /** exe paths routed here by rule */
   apps: string[];
   /** effect names in chain order */
   rack: { name: string; enabled: boolean }[];
   /** index into settings.strips for hardware mics */
   strip?: number;
+  /** how the effect commands and live numbers call it, the strip for a mic, the id for the rest */
+  key: number | string;
   /** the windows default speaker, kept by the engine's default lock */
   isDefault: boolean;
 }
@@ -73,6 +78,8 @@ export interface Mix {
   muted: boolean;
   /** virtual device id, for rename and remove */
   device?: string;
+  /** what windows calls it */
+  windows: string;
   /** output device id it plays on, "" for nowhere */
   output: string;
   /** the windows default mic */
@@ -161,6 +168,7 @@ export function derive(model: Raw, settings: Raw): MixState {
     const key = kind === "headphones" ? "local" : kind === "stream" ? "stream" : m.id;
     return {
       id: m.id, kind, device, look,
+      windows: String(devices.find((d) => d.spec?.id === device)?.spec?.name ?? m.name),
       name: look.name || (kind === "custom" ? String(m.name).replace("Nomalized", "Normalized") : name),
       icon: look.icon || icon,
       color: readable(look.color || color),
@@ -185,7 +193,7 @@ export function derive(model: Raw, settings: Raw): MixState {
       : (model?.effects?.[c.id] ?? []).map((e: Raw) => ({ name: String(e.name), enabled: !!e.enabled }));
     const [defIcon, defColor] = SOURCE_DEFAULTS[c.name] ?? ["lines", PALETTE[(hue++ + 5) % PALETTE.length]];
     const mic = hardware ? micLookFor(String(c.name), look) : undefined;
-    const raw = hardware ? model?.mics?.[strip!] : undefined;
+    const raw = hardware ? model?.mics?.[strip!] : model?.chains?.[c.id];
     const micColor = mic === "headset" ? "#eb8eca" : "#cd83ed";
     sources.push({
       id: c.id,
@@ -195,11 +203,13 @@ export function derive(model: Raw, settings: Raw): MixState {
       icon: look.icon && !look.icon.startsWith("mic-") ? look.icon : hardware ? "mic" : defIcon,
       color: readable(look.color || (hardware ? micColor : defColor)),
       look, mic, strip,
+      key: strip ?? String(c.id),
       chain: raw ? chainOf(raw) : undefined,
       isDefault: !hardware && settings?.lock_playback === c.name,
       available: !!c.isAvailable,
       bypassed: !!c.isBypassed,
       sends,
+      linked: !!look.linked,
       apps: hardware ? [] : routes.filter((r) => r.channel === c.id).map((r) => String(r.executable)),
       rack,
     });

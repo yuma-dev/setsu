@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as Press } from "react";
 import { Ear, Plus, Power, Redo2, Trash2, Undo2, X } from "lucide-react";
-import { call, refresh, useMixStore } from "./engine";
+import { call, effectCall, refresh, useMixStore } from "./engine";
 import { HIGH, LOW, MAX_BANDS, PRESETS, edge, hz, isCut, parseNumber, qAt, response, toFreq, toX, type Band, type Shape } from "./eq";
 
 const DOTS = ["#5fd4f4", "#b8f04a", "#f0857a", "#818cf8", "#ffc55d", "#5ce0ba", "#ff83bf", "#cd83ed"];
@@ -44,7 +44,7 @@ interface Drag extends Point {
 
 // drag a dot for frequency and gain, the two small ones beside it (or the wheel) for width. every
 // number can be typed as well. pressing on the curve pulls a new band out of it
-export default function Equalizer({ strip, bands, set }: { strip: number; bands: Band[]; set(bands: Band[]): void }) {
+export default function Equalizer({ which, bands, set }: { which: number | string; bands: Band[]; set(bands: Band[]): void }) {
   const graph = useRef<HTMLDivElement>(null);
   const [{ w, h }, size] = useState({ w: 600, h: 300 });
   const [picked, pick] = useState<number | null>(null);
@@ -214,7 +214,7 @@ export default function Equalizer({ strip, bands, set }: { strip: number; bands:
   return (
     <div className="sm-equalizer" onKeyDown={keys}>
       <Bar
-        strip={strip}
+        which={which}
         bands={bands}
         load={(next) => {
           history.mark();
@@ -250,7 +250,7 @@ export default function Equalizer({ strip, bands, set }: { strip: number; bands:
           add({ freq_hz: freq, ...(cut ? { shape: cut, q: 0.707 } : { gain_db: gainOf(toGain(p.y)) }) });
         }}
       >
-        <Spectrum strip={strip} w={w} h={h} />
+        <Spectrum which={which} w={w} h={h} />
         <svg width={w} height={h} aria-hidden>
           {TICKS.map((f) => (
             <g key={f}>
@@ -404,7 +404,7 @@ function useHistory(bands: Band[], set: (bands: Band[]) => void) {
   };
 }
 
-function Bar({ strip, bands, load, history, range, setRange }: { strip: number; bands: Band[]; load(bands: Band[]): void; history: ReturnType<typeof useHistory>; range: number; setRange(r: number): void }) {
+function Bar({ which, bands, load, history, range, setRange }: { which: number | string; bands: Band[]; load(bands: Band[]): void; history: ReturnType<typeof useHistory>; range: number; setRange(r: number): void }) {
   const own = useMixStore().state?.eqPresets ?? [];
   const [name, setName] = useState<string | null>(null);
   const edit = (body: Record<string, unknown>) => void call({ cmd: "eq_preset", ...body }).then(refresh, () => {});
@@ -447,7 +447,7 @@ function Bar({ strip, bands, load, history, range, setRange }: { strip: number; 
         />
       )}
       <span className="sm-eq-tools">
-        <Without strip={strip} bands={bands} />
+        <Without which={which} bands={bands} />
         <button className="sm-icon-btn" aria-label="Undo" title="Undo, Ctrl+Z" disabled={!history.canUndo} onClick={history.undo}>
           <Undo2 />
         </button>
@@ -468,10 +468,10 @@ function Bar({ strip, bands, load, history, range, setRange }: { strip: number; 
 
 // flat while held. sent as bands that are off rather than an eq that is off, the engine glides
 // those instead of clicking. not an undo step
-function Without({ strip, bands }: { strip: number; bands: Band[] }) {
+function Without({ which, bands }: { which: number | string; bands: Band[] }) {
   const back = useRef<Band[] | null>(null);
   const [held, setHeld] = useState(false);
-  const send = (list: Band[]) => void call({ cmd: "mic_effect", strip, op: "set", dsp: { shape: { bands: list } } }, true).catch(() => {});
+  const send = (list: Band[]) => void effectCall(which, { op: "set", dsp: { shape: { bands: list } } }, true).catch(() => {});
   const hold = () => {
     if (back.current) return;
     back.current = bands;
@@ -618,7 +618,7 @@ const FLOOR = -84;
 const CEIL = -12;
 // what leaves the mic, after every effect. rises at once, falls slowly, tilted 3 dB per octave
 // since a voice drops about that much and would sit in the left corner otherwise
-function Spectrum({ strip, w, h }: { strip: number; w: number; h: number }) {
+function Spectrum({ which, w, h }: { which: number | string; w: number; h: number }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const dims = useRef({ w, h });
   dims.current = { w, h };
@@ -650,7 +650,7 @@ function Spectrum({ strip, w, h }: { strip: number; w: number; h: number }) {
     const tick = async () => {
       if (document.visibilityState === "visible") {
         try {
-          const reply = await call({ cmd: "meters", reader: "setsu-eq", spectrum: strip }, true);
+          const reply = await call({ cmd: "meters", reader: "setsu-eq", spectrum: which }, true);
           // an engine before eval.15 sends none
           if (stop || !Array.isArray(reply.spectrum)) return;
           draw(reply.spectrum);
@@ -665,6 +665,6 @@ function Spectrum({ strip, w, h }: { strip: number; w: number; h: number }) {
       stop = true;
       clearTimeout(timer);
     };
-  }, [strip]);
+  }, [which]);
   return <canvas ref={canvas} className="sm-eqg-live" aria-hidden />;
 }

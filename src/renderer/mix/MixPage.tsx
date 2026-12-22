@@ -1,20 +1,22 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { Columns3, Plus, Rows3, Settings2, Star, Trash2, Volume2, VolumeX, X } from "lucide-react";
+import UpdateView from "./UpdateView";
+import { clearUpdateError, useUpdate } from "./update";
 import AddMic from "./AddMic";
 import BackupMenu, { NoticeBar, type Notice } from "./Backup";
 import Icon from "./Icon";
 import LookEditor from "./LookEditor";
-import MicPage from "./MicPage";
 import RecordRow from "./RecordRow";
 import Routing from "./Routing";
+import SourcePage from "./SourcePage";
 import { NotRunning, SetupCard, UpdateBanner, useMixStatus } from "./Setup";
 import { call, clearError, refresh, showMix, useMeters, useMixStore } from "./engine";
 import { MicArt } from "./mics";
 import { PALETTE, appName, type Mix, type MixState, type Source } from "./model";
-import { APP_DRAG, AppIcon, HSlider, SOURCE_DRAG, Tile, VFader, addSend, setLook, setMix, setSend, tint, useDismiss, useLevel, useThrottle, useWheel } from "./parts";
+import { APP_DRAG, AppIcon, HSlider, LinkButton, SOURCE_DRAG, Tile, VFader, addSend, setLook, setMix, setSend, tint, useDismiss, useLevel, useThrottle, useWheel } from "./parts";
 import "./mix.css";
 
-type View = { page: "mixer" | "routing" } | { page: "mic"; id: string };
+type View = { page: "mixer" | "routing" } | { page: "source"; id: string; fresh?: boolean };
 const remember = (key: string, value?: string) => {
   try {
     if (value === undefined) return localStorage.getItem(key) ?? "";
@@ -31,11 +33,16 @@ export default function MixPage() {
   const [view, setView] = useState<View>({ page: "mixer" });
   const [selected, select] = useState(() => remember("mix-selected"));
   const [dense, setDense] = useState(() => remember("mix-dense") === "1");
-  const [panel, setPanel] = useState<{ kind: "mix" | "source"; id: string; fresh?: boolean } | null>(null);
+  const [panel, setPanel] = useState<{ id: string; fresh?: boolean } | null>(null);
   const [addingMic, setAddingMic] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   useMeters(root, online);
   const [status, reloadStatus] = useMixStatus(online);
+  const update = useUpdate();
+  const updating = update.phase !== "idle";
+  useEffect(() => {
+    if (!updating) reloadStatus();
+  }, [updating, reloadStatus]);
   const [top, setTop] = useState<HTMLElement | null>(null);
   const wrap = useWrap(top, (state?.mixes.length ?? 0) + view.page);
 
@@ -55,12 +62,14 @@ export default function MixPage() {
     remember("mix-selected", id);
   };
 
+  const openSource = (id: string, fresh?: boolean) => (setPanel(null), setView({ page: "source", id, fresh }));
+
   async function addMix() {
     const n = mixes.length + 1;
     const reply = await call({ cmd: "devices", op: "add", kind: "mix", name: "Mix " + n });
     await setLook(reply.id, { color: PALETTE[n % PALETTE.length], icon: "lines" });
     choose(reply.id);
-    setPanel({ kind: "mix", id: reply.id, fresh: true });
+    setPanel({ id: reply.id, fresh: true });
   }
 
   async function addSource() {
@@ -69,15 +78,16 @@ export default function MixPage() {
     await setLook(reply.id, { color: PALETTE[(n + 5) % PALETTE.length], icon: "lines" });
     // made while looking at this mix, so it goes in here
     if (mix) await setSend({ id: reply.id }, mix.id, { muted: false });
-    setPanel({ kind: "source", id: reply.id, fresh: true });
+    openSource(reply.id, true);
   }
 
   let body;
   if (!window.setsuMix) body = <p className="sm-status">Turn on Setsu Mix in Settings, Experimental.</p>;
+  else if (updating) body = <UpdateView update={update} />;
   else if (!(status?.installed ?? window.setsuMix.installed)) body = <SetupCard status={status} reload={reloadStatus} />;
   else if (!online || !state) body = <NotRunning status={status} />;
-  else if (view.page === "mic") {
-    body = <MicPage state={state} id={view.id} back={() => setView({ page: "mixer" })} open={(id) => setView({ page: "mic", id })} add={() => setAddingMic(true)} />;
+  else if (view.page === "source") {
+    body = <SourcePage key={view.fresh ? view.id : ""} state={state} id={view.id} fresh={view.fresh} back={() => setView({ page: "mixer" })} open={openSource} add={() => setAddingMic(true)} />;
   } else {
     body = (
       <>
@@ -86,9 +96,9 @@ export default function MixPage() {
             <Cards
               mixes={mixes}
               selected={mix?.id}
-              openId={panel?.kind === "mix" ? panel.id : ""}
-              onSelect={(m) => (m.id === mix?.id ? setPanel(panel?.id === m.id ? null : { kind: "mix", id: m.id }) : (choose(m.id), setPanel(null)))}
-              onMenu={(m) => setPanel({ kind: "mix", id: m.id })}
+              openId={panel?.id ?? ""}
+              onSelect={(m) => (m.id === mix?.id ? setPanel(panel?.id === m.id ? null : { id: m.id }) : (choose(m.id), setPanel(null)))}
+              onMenu={(m) => setPanel({ id: m.id })}
               onAdd={addMix}
             />
           ) : (
@@ -113,25 +123,23 @@ export default function MixPage() {
             ))}
           </div>
         </header>
-        {panel?.kind === "mix" && mixes.find((m) => m.id === panel.id) ? (
+        {panel && mixes.find((m) => m.id === panel.id) ? (
           <MixPanel key={panel.id} mix={mixes.find((m) => m.id === panel.id)!} state={state} fresh={!!panel.fresh} close={() => setPanel(null)} />
         ) : null}
         {view.page === "routing" ? (
           <Routing
             state={state}
             onMix={(m) => (choose(m.id), setView({ page: "mixer" }))}
-            onMic={(s) => setView({ page: "mic", id: s.id })}
+            onSource={(s) => openSource(s.id)}
             onAddMix={() => void addMix().then(() => setView({ page: "mixer" }))}
-            onAddSource={() => void addSource().then(() => setView({ page: "mixer" }))}
+            onAddSource={() => void addSource()}
           />
         ) : mix ? (
           <Strips
             state={state}
             mix={mix}
             dense={dense}
-            panel={panel?.kind === "source" ? panel : null}
-            setPanel={setPanel}
-            onMic={(s) => setView({ page: "mic", id: s.id })}
+            onSource={(s) => openSource(s.id)}
             onAdd={addSource}
             onAddMic={() => setAddingMic(true)}
           />
@@ -142,14 +150,19 @@ export default function MixPage() {
 
   return (
     <main ref={root} className={"sm" + (dense ? " sm-dense" : "")}>
-      {error ? (
+      {error && !updating ? (
         <button className="sm-error" role="alert" onClick={clearError}>
           {error} <X />
         </button>
       ) : null}
-      {online ? <UpdateBanner status={status} reload={reloadStatus} /> : null}
+      {online && !updating ? <UpdateBanner status={status} state={state} reload={reloadStatus} /> : null}
+      {update.error && !status?.serviceOutdated ? (
+        <button className="sm-error" role="alert" onClick={clearUpdateError}>
+          {update.error} <X />
+        </button>
+      ) : null}
       {notice && online ? <NoticeBar notice={notice} set={setNotice} /> : null}
-      {addingMic && state ? <AddMic state={state} added={(id) => setView({ page: "mic", id })} close={() => setAddingMic(false)} /> : null}
+      {addingMic && state ? <AddMic state={state} added={openSource} close={() => setAddingMic(false)} /> : null}
       {body}
     </main>
   );
@@ -323,11 +336,9 @@ function MixPanel({ mix, state, fresh, close }: { mix: Mix; state: MixState; fre
   );
 }
 
-function Strips({ state, mix, dense, panel, setPanel, onMic, onAdd, onAddMic }: {
+function Strips({ state, mix, dense, onSource, onAdd, onAddMic }: {
   state: MixState; mix: Mix; dense: boolean;
-  panel: { id: string; fresh?: boolean } | null;
-  setPanel(p: { kind: "source"; id: string; fresh?: boolean } | null): void;
-  onMic(s: Source): void; onAdd(): void; onAddMic(): void;
+  onSource(s: Source): void; onAdd(): void; onAddMic(): void;
 }) {
   const row = useRef<HTMLElement>(null);
   const [over, setOver] = useState(false);
@@ -358,16 +369,7 @@ function Strips({ state, mix, dense, panel, setPanel, onMic, onAdd, onAddMic }: 
       }}
     >
       {inside.map((s) => (
-        <Strip
-          key={s.id}
-          source={s}
-          mix={mix}
-          dense={dense}
-          editing={panel?.id === s.id ? panel : null}
-          onEdit={() => (s.kind === "mic" ? onMic(s) : setPanel(panel?.id === s.id ? null : { kind: "source", id: s.id }))}
-          closeEdit={() => setPanel(null)}
-          onMic={() => onMic(s)}
-        />
+        <Strip key={s.id} source={s} mix={mix} dense={dense} open={() => onSource(s)} />
       ))}
       <div className="sm-ghosts">
         <button className="sm-strip sm-ghost" onClick={onAdd}>
@@ -410,11 +412,7 @@ function useSlide(row: React.RefObject<HTMLElement | null>, mix: string) {
   });
 }
 
-function Strip({ source: s, mix, dense, editing, onEdit, closeEdit, onMic }: {
-  source: Source; mix: Mix; dense: boolean;
-  editing: { fresh?: boolean } | null;
-  onEdit(): void; closeEdit(): void; onMic(): void;
-}) {
+function Strip({ source: s, mix, dense, open }: { source: Source; mix: Mix; dense: boolean; open(): void }) {
   const send = s.sends[mix.id];
   const [over, setOver] = useState(false);
   const subtitle = s.kind === "mic" ? s.device.replace(/^Microphone \(\d+- |\)$/g, "").replace(/^Elgato /, "") : s.apps.length ? s.apps.slice(0, 2).map(appName).join(", ") + (s.apps.length > 2 ? " +" + (s.apps.length - 2) : "") : "";
@@ -443,24 +441,28 @@ function Strip({ source: s, mix, dense, editing, onEdit, closeEdit, onMic }: {
       <div className="sm-glow" aria-hidden />
       <div className="sm-head">
         {s.kind === "mic" ? (
-          <button className="sm-micart" onClick={onMic} aria-label={s.name + " settings"}>
+          <button className="sm-micart" onClick={open} tabIndex={-1} aria-hidden>
             <MicArt look={s.mic} />
           </button>
         ) : (
-          <Tile icon={s.icon} color={s.color} />
+          <button className="sm-tilebtn" onClick={open} tabIndex={-1} aria-hidden>
+            <Tile icon={s.icon} color={s.color} />
+          </button>
         )}
         <div className="sm-titles">
           <strong>{s.name}</strong>
           {!dense && subtitle ? <small>{subtitle}</small> : null}
         </div>
-        {!dense ? (
-          <button className="sm-gear" aria-label={"Edit " + s.name} data-panel-anchor onClick={onEdit}>
+        <div className="sm-tools">
+          <button className="sm-gear" aria-label={s.name + " settings"} title="Settings and effects" onClick={open}>
             <Settings2 />
           </button>
-        ) : null}
+          <button className="sm-gear" aria-label={`Take ${s.name} out of ${mix.name}`} title={"Take out of " + mix.name} onClick={() => void setSend(s, mix.id, { muted: true })}>
+            <X />
+          </button>
+        </div>
       </div>
-      {editing && s.kind === "source" ? <SourcePanel source={s} fresh={!!editing.fresh} close={closeEdit} /> : null}
-      <VFader label={s.name + " in " + mix.name} value={send.level} muted={mix.muted} onChange={(v) => void setSend(s, mix.id, { level: v })}>
+      <VFader label={s.name + " in " + mix.name} value={send.level} muted={mix.muted} onChange={(v) => void setSend(s, mix.id, { level: v })} beside={(level) => <LinkButton source={s} level={level} />}>
         <div className="sm-peak" data-meter={s.id} aria-hidden>
           <i />
           <i />
@@ -472,57 +474,6 @@ function Strip({ source: s, mix, dense, editing, onEdit, closeEdit, onMic }: {
         ))}
         {s.apps.length > (dense ? 2 : 4) ? <span className="sm-more">+{s.apps.length - (dense ? 2 : 4)}</span> : null}
       </div>
-      <div className="sm-foot">
-        {s.kind === "mic" ? (
-          <button onClick={onMic}>
-            <Settings2 /> {dense ? "Mic" : "Mic settings"}
-          </button>
-        ) : s.rack.length ? (
-          <button
-            data-on={!s.bypassed}
-            title={s.bypassed ? "Effects are off, click to turn them on" : "Click to turn the effects off"}
-            onClick={() => void call({ cmd: "deck", method: "setChannel", params: { id: s.id, isBypassed: !s.bypassed } })}
-          >
-            {s.rack.length} FX
-          </button>
-        ) : null}
-        <button onClick={() => void setSend(s, mix.id, { muted: true })} title={"Take " + s.name + " out of " + mix.name}>
-          Take out
-        </button>
-      </div>
     </article>
-  );
-}
-
-function SourcePanel({ source: s, fresh, close }: { source: Source; fresh: boolean; close(): void }) {
-  const ref = useDismiss(true, close);
-  const color = useThrottle((c: string) => void setLook(s.id, { color: c }), 150);
-  return (
-    <div className="sm-panel sm-srcpanel" ref={ref} role="dialog" aria-label={s.name + " settings"} style={tint(s.color)}>
-      <LookEditor
-        value={{ name: s.name, icon: s.icon, color: s.look.color || s.color }}
-        note={fresh ? "A new speaker in Windows. Drag apps onto it from the sidebar." : "Windows shows this name too."}
-        autoFocus={fresh}
-        onName={(n) => void call({ cmd: "devices", op: "rename", id: s.id, name: n })}
-        onIcon={(i) => void setLook(s.id, { icon: i })}
-        onColor={color}
-      />
-      <RecordRow id={s.id} />
-      {s.isDefault ? (
-        <p className="sm-hint">Windows plays everything here that has no source of its own, so it stays.</p>
-      ) : (
-        <div className="sm-panel-foot">
-          <button
-            className="sm-danger"
-            onClick={async () => {
-              await call({ cmd: "devices", op: "remove", id: s.id });
-              close();
-            }}
-          >
-            <Trash2 /> Delete source
-          </button>
-        </div>
-      )}
-    </div>
   );
 }

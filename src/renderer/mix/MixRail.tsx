@@ -4,6 +4,7 @@ import { MicArt } from "./mics";
 import { call, refresh, useMixStore, useShownMix } from "./engine";
 import { appName, type Source } from "./model";
 import { APP_DRAG, AppIcon, SOURCE_DRAG, addSend, tint } from "./parts";
+import { useUpdate } from "./update";
 import "./mix.css";
 
 type App = { name: string; path: string; pid: number | null; route: string | null; active?: boolean; played?: number | null };
@@ -19,6 +20,7 @@ const ago = (at: number, now: number) => {
 // the open mix does not have, drag one in or click it. an engine before eval.11 has no `played`, then every app with a session shows
 export default function MixRail() {
   const { online, state } = useMixStore();
+  const updating = useUpdate().phase !== "idle";
   const [apps, setApps] = useState<App[]>([]);
   const [now, setNow] = useState(() => Date.now() / 1000);
 
@@ -59,7 +61,7 @@ export default function MixRail() {
   const mix = state?.mixes.find((m) => m.id === shown);
   const out = mix ? state!.sources.filter((s) => !s.sends[mix.id] || s.sends[mix.id].muted) : [];
 
-  if (!online || !state) return null;
+  if (updating || !online || !state) return null;
   return (
     <>
       <div className="rail-section rail-section-fixed">

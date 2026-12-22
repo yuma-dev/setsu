@@ -3,15 +3,15 @@ import { Plus, VolumeX, X } from "lucide-react";
 import Icon from "./Icon";
 import { MicArt } from "./mics";
 import type { Mix, MixState, Source } from "./model";
-import { AppIcon, Tile, addSend, setSend, tint, useLevel, useWheel } from "./parts";
+import { AppIcon, LinkButton, Tile, addSend, setSend, tint, useLevel, useWheel } from "./parts";
 
 // rows are sources, columns are mixes. a click on an empty box sends the source there, a filled box
 // shows how loud: drag across it or scroll on it, right-click or its x takes the source out again.
 // hovering dims what is outside the hovered row and column so the lane is easy to follow
-export default function Routing({ state, onMix, onMic, onAddMix, onAddSource }: {
+export default function Routing({ state, onMix, onSource, onAddMix, onAddSource }: {
   state: MixState;
   onMix(m: Mix): void;
-  onMic(s: Source): void;
+  onSource(s: Source): void;
   onAddMix(): void;
   onAddSource(): void;
 }) {
@@ -45,7 +45,7 @@ export default function Routing({ state, onMix, onMic, onAddMix, onAddSource }: 
         <Plus />
       </button>
       {state.sources.map((s) => (
-        <Row key={s.id} source={s} mixes={state.mixes} hover={hover} setHover={setHover} onMic={onMic} />
+        <Row key={s.id} source={s} mixes={state.mixes} hover={hover} setHover={setHover} onSource={onSource} />
       ))}
       <button className="sm-rt-new sm-rt-newsource" onClick={onAddSource}>
         <Plus /> New source
@@ -54,22 +54,24 @@ export default function Routing({ state, onMix, onMic, onAddMix, onAddSource }: 
   );
 }
 
-function Row({ source: s, mixes, hover, setHover, onMic }: {
+function Row({ source: s, mixes, hover, setHover, onSource }: {
   source: Source; mixes: Mix[];
   hover: { row: string; col: string } | null;
   setHover(h: { row: string; col: string } | null): void;
-  onMic(s: Source): void;
+  onSource(s: Source): void;
 }) {
   const sent = mixes.filter((m) => s.sends[m.id] && !s.sends[m.id].muted).length;
   return (
     <>
       <div className="sm-rt-source" data-lit={hover?.row === s.id} style={tint(s.color)}>
         {s.kind === "mic" ? (
-          <button className="sm-micart sm-micart-sm" onClick={() => onMic(s)} aria-label={s.name + " settings"}>
+          <button className="sm-micart sm-micart-sm" onClick={() => onSource(s)} aria-label={s.name + " settings"}>
             <MicArt look={s.mic} />
           </button>
         ) : (
-          <Tile icon={s.icon} color={s.color} size={30} />
+          <button className="sm-tilebtn" onClick={() => onSource(s)} aria-label={s.name + " settings"}>
+            <Tile icon={s.icon} color={s.color} size={30} />
+          </button>
         )}
         <div className="sm-titles">
           <strong>{s.name}</strong>
@@ -84,6 +86,7 @@ function Row({ source: s, mixes, hover, setHover, onMic }: {
             <small>{sent ? `in ${sent} of ${mixes.length}` : "not in any mix"}</small>
           )}
         </div>
+        {sent ? <LinkButton source={s} /> : null}
       </div>
       {mixes.map((m) => (
         <Cell

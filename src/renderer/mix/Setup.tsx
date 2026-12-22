@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { RotateCw, Wrench } from "lucide-react";
+import { Download } from "lucide-react";
+import { finishUpdate, useUpdate } from "./update";
+import type { MixState } from "./model";
 
 type Status = Awaited<ReturnType<NonNullable<NonNullable<Window["setsuMix"]>["status"]>>>;
 type Result = Awaited<ReturnType<NonNullable<NonNullable<Window["setsuMix"]>["setup"]>>>;
@@ -56,8 +58,10 @@ export function SetupCard({ status, reload }: { status: Status | null; reload():
   );
 }
 
-// a newer engine came with this setsu. the engine is never restarted without this click
-export function UpdateBanner({ status, reload }: { status: Status | null; reload(): void }) {
+// a newer engine came with this setsu. the engine is never restarted without this click. the sidebar
+// says so on every page (shell/UpdatePill.tsx) and leads here
+export function UpdateBanner({ status, state, reload }: { status: Status | null; state: MixState | null; reload(): void }) {
+  const failed = useUpdate().error;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (!status || !(status.restartPending || status.serviceOutdated)) return null;
@@ -75,27 +79,24 @@ export function UpdateBanner({ status, reload }: { status: Status | null; reload
   if (status.serviceOutdated) {
     return (
       <div className="sm-update" role="status">
-        <Wrench />
+        <Download />
         <span>
-          This Setsu comes with a newer device service. Repairing asks for admin rights and your Setsu Mix devices drop while it runs.
-          {error ? <em> {error}</em> : null}
+          <strong>A Setsu Mix update is ready.</strong> Windows asks for permission once, and your Setsu Mix devices are gone for up to a minute.
+          {failed ? <em> {failed}</em> : null}
         </span>
-        <button disabled={busy} onClick={() => act(() => window.setsuMix!.repair!())}>
-          {busy ? "Repairing..." : "Repair"}
-        </button>
+        <button onClick={() => void finishUpdate(state).then(reload)}>Update now</button>
       </div>
     );
   }
   return (
     <div className="sm-update" role="status">
-      <RotateCw />
+      <Download />
       <span>
-        Setsu Mix {status.bundledVersion} is installed, {status.runningVersion} is still running. Restarting it is about 3 seconds of silence and your
-        devices drop for a moment.
+        <strong>A Setsu Mix update is ready.</strong> It takes about 3 seconds of silence.
         {error ? <em> {error}</em> : null}
       </span>
       <button disabled={busy} onClick={() => act(() => window.setsuMix!.restartEngine!())}>
-        {busy ? "Restarting..." : "Restart engine"}
+        {busy ? "Updating..." : "Update now"}
       </button>
     </div>
   );
