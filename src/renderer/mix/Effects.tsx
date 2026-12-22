@@ -4,6 +4,7 @@ import { call, deck, effectCall } from "./engine";
 import Equalizer from "./Equalizer";
 import { response, toFreq, type Band } from "./eq";
 import type { ChainEffect, MicChain, MicDsp, Source } from "./model";
+import TakeRow from "./TakeRow";
 import { Toggle, useDismiss, useReorder, useThrottle } from "./parts";
 
 type Patch = { [K in keyof MicDsp]?: Partial<MicDsp[K]> };
@@ -88,6 +89,7 @@ export default function Effects({ source, head, foot }: { source: Source; head: 
           </button>
         </div>
       ) : null}
+      {source.strip !== undefined ? <TakeRow strip={source.strip} /> : null}
       <div className="sm-wire">
         {head}
         {effects.map((e, i) => (

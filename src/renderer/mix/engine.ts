@@ -128,13 +128,13 @@ export const clearError = () => put({ error: "" });
 
 const reader = "setsu-" + Math.random().toString(36).slice(2, 8);
 // -60 dBFS to 0 across the bar
-const loud = (p: number) => (p <= 0.000001 ? 0 : Math.max(0, Math.min(1, (20 * Math.log10(p) + 60) / 60)));
+export const loud = (p: number) => (p <= 0.000001 ? 0 : Math.max(0, Math.min(1, (20 * Math.log10(p) + 60) / 60)));
 
 const text = (node: HTMLElement, value: string) => {
   if (node.textContent !== value) node.textContent = value;
 };
 // data-mic is "<source key>:<what>", the live numbers of its page
-function drawMic(node: HTMLElement, mics: Record<string, { gateOpen: boolean; gateLevel?: number; reductionDb: number; dropouts?: number; cpu?: Record<string, number> }>) {
+function drawMic(node: HTMLElement, mics: Record<string, { gateOpen: boolean; gateLevel?: number; reductionDb: number; dropouts?: number; take?: number | null; cpu?: Record<string, number> }>) {
   const [strip, what, id] = node.dataset.mic!.split(":");
   const m = mics[strip];
   if (!m) return;
@@ -144,6 +144,7 @@ function drawMic(node: HTMLElement, mics: Record<string, { gateOpen: boolean; ga
   } else if (what === "gateLevel") node.style.setProperty("--l", loud(10 ** ((m.gateLevel ?? -120) / 20)).toFixed(3));
   else if (what === "even") node.style.setProperty("--gr", Math.min(1, m.reductionDb / 24).toFixed(3));
   else if (what === "evenDb") text(node, (m.reductionDb < 0.05 ? "0.0" : "-" + m.reductionDb.toFixed(1)) + " dB");
+  else if (what === "take") node.style.setProperty("--at", m.take == null ? "-1" : m.take.toFixed(4));
   else if (what === "dropouts") text(node, String(m.dropouts ?? 0));
   // the engine counts one core as 100, task manager the whole cpu
   else if (what === "cpu" && m.cpu) text(node, ((m.cpu[id] ?? 0) / navigator.hardwareConcurrency).toFixed(1) + "% cpu");

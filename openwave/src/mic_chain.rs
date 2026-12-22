@@ -923,6 +923,11 @@ impl CaptureRack {
         }
     }
 
+    /// frames between what goes in and what comes out
+    pub fn latency(&self) -> usize {
+        self.status.latency_frames()
+    }
+
     pub fn process(&mut self, packet: &mut [Frame]) {
         self.run(packet);
         self.status.tap.write(packet.iter());
@@ -1016,6 +1021,31 @@ impl CaptureRack {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // the replay lines the raw take up with this number
+    #[test]
+    fn the_rack_is_as_late_as_it_says() {
+        let on = BuiltinEffectConfig::default().only(&[BuiltinKind::Shape]);
+        let host = Host::start(vec![Item::Builtin(BuiltinKind::Shape, on)]).unwrap();
+        host.status.active.store(true, Ordering::Release);
+        let mut rack = CaptureRack::new(host.shared.clone());
+        let mut heard = Vec::new();
+        for index in 0..40 {
+            let mut packet = [[0.0; 2]; 441];
+            if index == 20 {
+                packet[7] = [1.0; 2];
+            }
+            rack.process(&mut packet);
+            heard.extend(packet);
+            std::thread::sleep(Duration::from_millis(9));
+        }
+        let (at, _) = heard
+            .iter()
+            .enumerate()
+            .max_by(|(_, a), (_, b)| a[0].abs().total_cmp(&b[0].abs()))
+            .unwrap();
+        assert_eq!(at - (20 * 441 + 7), rack.latency());
+    }
 
     #[test]
     fn the_spectrum_peaks_where_the_tone_is() {

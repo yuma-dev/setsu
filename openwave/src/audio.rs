@@ -321,6 +321,8 @@ pub enum Control {
     SoundCheckPreview(sound_check::Effects),
     SoundCheckBuiltinDsp(BuiltinEffectConfig),
     ChannelBuiltinDsp(usize, BuiltinEffectConfig),
+    // answers once it is done, with a buffer to free over there
+    Take(crate::take::Command, Sender<Vec<[f32; 2]>>),
     ExternalInput(usize, Option<String>),
     EditEndpoint(usize, wave_endpoints::Edit),
 }
@@ -328,6 +330,7 @@ pub enum Control {
 pub struct Controls {
     sender: Sender<Control>,
     wake: Option<Arc<AudioEvent>>,
+    pub take: Arc<crate::take::View>,
 }
 
 impl Controls {
@@ -341,11 +344,11 @@ impl Controls {
     fn channel() -> (Self, Receiver<Control>) {
         let (sender, commands) = mpsc::channel();
         let wake = AudioEvent::new(false).ok().map(Arc::new);
-        (Self { sender, wake }, commands)
+        (Self { sender, wake, take: Arc::default() }, commands)
     }
 
     pub fn disconnected() -> Self {
-        Self { sender: mpsc::channel().0, wake: None }
+        Self { sender: mpsc::channel().0, wake: None, take: Arc::default() }
     }
 
     pub fn send(&self, command: Control) -> Result<(), mpsc::SendError<()>> {
@@ -384,6 +387,7 @@ pub fn start_with_hosts(
     let (publish, receiver) = Latest::channel_with(merge_peaks);
     let (control, commands) = Controls::channel();
     let wake = control.wake.clone();
+    let take_view = control.take.clone();
     let worker = thread::spawn(move || {
         let _rt_guard = AudioThreadGuard::enter();
         let initialized = wasapi::initialize_mta().ok();
@@ -395,6 +399,7 @@ pub fn start_with_hosts(
                     BuiltinEffectConfig::default(),
                 );
                 let mut virtual_graph = None;
+                let mut take = crate::take::Take::new(take_view.clone(), format.sample_rate);
                 loop {
                     let result = run_audio_session(
                         &publish,
@@ -404,7 +409,9 @@ pub fn start_with_hosts(
                         &mut sound_check,
                         &mut sound_check_dsp,
                         &mut virtual_graph,
+                        &mut take,
                     );
+                    take.stop();
                     sound_check.update(sound_check::Command::Stop);
                     sound_check_dsp.reset();
                     let (next, id) = match result {
@@ -424,6 +431,7 @@ pub fn start_with_hosts(
                         }
                     };
                     if next.sample_rate != format.sample_rate {
+                        take = crate::take::Take::new(take_view.clone(), next.sample_rate);
                         sound_check = SoundCheck::new(next.sample_rate);
                         sound_check_dsp.set_sample_rate(next.sample_rate as f64);
                     }
@@ -450,6 +458,7 @@ fn run_audio_session(
     sound_check: &mut SoundCheck,
     sound_check_dsp: &mut BuiltinEffectChain,
     virtual_graph: &mut Option<crate::vdev_mixer::Graph>,
+    take: &mut crate::take::Take,
 ) -> Result<Option<(StreamFormat, Option<String>)>, WasapiError> {
     let enumerator = DeviceEnumerator::new()?;
     let (default_changed, notifications) = mpsc::sync_channel(1);
@@ -502,6 +511,7 @@ fn run_audio_session(
     let mut driver_meter: [Option<Capture>; 2] = [None, None];
     let mut feed_bus = None;
     let mut playback = SoundCheckPlayback::default();
+    let mut take_render: Option<Render> = None;
     let mut wave_endpoints = wave_endpoints::snapshot();
     let mut endpoint_error = None;
     let mut gain_lock = None;
@@ -648,6 +658,17 @@ fn run_audio_session(
                 }
                 Control::SoundCheckBuiltinDsp(config) => {
                     sound_check_dsp.apply_config(&config);
+                }
+                Control::Take(command, reply) => {
+                    take_render = None;
+                    if let crate::take::Command::Record(strip, _) = command
+                        && !sources.iter().any(|(r, c)| r.channel == Some(strip) && c.is_some())
+                    {
+                        take.fail("That mic is not connected.");
+                        let _ = reply.send(Vec::new());
+                        continue;
+                    }
+                    let _ = reply.send(take.command(command));
                 }
                 Control::ChannelBuiltinDsp(channel, config) => {
                     if let Some(chain) = channel_dsp.get_mut(channel) {
@@ -917,7 +938,9 @@ fn run_audio_session(
                 let check = (reading.name == "Mic In"
                     && sound_check.state == sound_check::State::Recording)
                     .then_some(&mut *sound_check);
-                match stream.read(source_render, filter, dsp, check) {
+                let take =
+                    (reading.channel == Some(take.strip) && take.active()).then_some(&mut *take);
+                match stream.read(source_render, filter, dsp, check, take) {
                     Ok(peak) => {
                         hold_peak(&mut held_source_peaks[index], peak);
                     }
@@ -1035,7 +1058,7 @@ fn run_audio_session(
                 continue;
             }
             if let Some(source) = capture {
-                match source.read(None, None, None, None) {
+                match source.read(None, None, None, None, None) {
                     Ok(peak) => {
                         hold_peak(&mut held_mix_peak[index], peak);
                     }
@@ -1045,6 +1068,28 @@ fn run_audio_session(
                         state_changed = true;
                     }
                 }
+            }
+        }
+        take.check_lapse();
+        if !take.playing() {
+            take_render = None;
+        } else {
+            // a stream of its own, so it plays with hear yourself off and at its own volume
+            if take_render.is_none() {
+                match open_monitor(false, current_target, buffers, None) {
+                    (Some(render), _) => {
+                        take.out.set_virtual_target(buffers.sample_rate, Some(render.target_frames));
+                        take_render = Some(render);
+                    }
+                    (None, MonitorStatus::Unavailable(error)) => take.fail(&error),
+                    (None, _) => take.fail("There is nothing to play it on."),
+                }
+            }
+            if let Some(render) = &mut take_render
+                && let Err(error) = render.write_virtual(&mut take.out)
+            {
+                observe_invalidation(&topology_changed, &error);
+                take.fail(&error.to_string());
             }
         }
         state_changed |= playback.poll(
@@ -1125,6 +1170,7 @@ fn run_audio_session(
             || matches!(stream_status, MonitorStatus::Active)
             || !custom_playback.is_empty()
             || playback.render.is_some()
+            || take.active()
             || matches!(sound_check.state, sound_check::State::Recording)
             || external.iter().any(Option::is_some)
             || virtual_mix.as_ref().is_some_and(|mix| mix.has_outputs() || !mix.inputs.is_empty());
@@ -1697,6 +1743,11 @@ impl DriftBuffer {
     }
 
     #[cfg(test)]
+    #[cfg(test)]
+    pub(crate) fn drain_all(&mut self) -> Vec<[f32; 2]> {
+        self.frames.drain(..).collect()
+    }
+
     fn drain(&mut self, count: usize) -> std::collections::vec_deque::Drain<'_, [f32; 2]> {
         self.frames.drain(..count)
     }
@@ -1963,6 +2014,7 @@ impl Capture {
         mut filter: Option<&mut [LowCut; 2]>,
         mut dsp: Option<&mut BuiltinEffectChain>,
         mut sound_check: Option<&mut SoundCheck>,
+        mut take: Option<&mut crate::take::Take>,
     ) -> Result<[f32; 2], WasapiError> {
         let mut peak = [0.0_f32; 2];
         let mut largest = 0;
@@ -1980,17 +2032,26 @@ impl Capture {
                 }
                 return Ok(peak);
             }
-            if !routed && sound_check.is_none() {
+            if !routed && sound_check.is_none() && take.is_none() {
                 peak = scan_capture::<false>(packet, peak);
                 continue;
             }
-            peak = scan_capture::<true>(packet, peak);
+            // the loop is scanned as well, so the meter shows what the effects get
+            if let Some(take) = take.as_deref_mut().filter(|take| take.playing()) {
+                take.feed(packet);
+                peak = scan_capture::<false>(packet, peak);
+            } else {
+                peak = scan_capture::<true>(packet, peak);
+                if let Some(take) = take.as_deref_mut() {
+                    take.feed(packet);
+                }
+            }
             if let Some(check) = sound_check.as_deref_mut() {
                 for &frame in packet.iter() {
                     check.capture(frame);
                 }
             }
-            if !routed {
+            if !routed && take.is_none() {
                 continue;
             }
             if let Some(filters) = &mut filter {
@@ -2005,6 +2066,9 @@ impl Capture {
             }
             if let Some(rack) = &mut self.rack {
                 rack.process(packet);
+            }
+            if let Some(take) = take.as_deref_mut() {
+                take.hear(packet, self.rack.as_ref().map_or(0, |rack| rack.latency()));
             }
             if let Some(target) = render {
                 largest = largest.max(packet.len());
@@ -2399,7 +2463,7 @@ impl Render {
         master: f32,
         stream_playback: bool,
     ) -> Result<[f32; 2], WasapiError> {
-        let peak = source.read(Some(self.target_frames), None, None, None)?;
+        let peak = source.read(Some(self.target_frames), None, None, None, None)?;
         let frames = self.available()?;
         if frames == 0 {
             return Ok(peak);

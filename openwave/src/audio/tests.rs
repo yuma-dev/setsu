@@ -1192,7 +1192,7 @@ fn wasapi_round_trips_a_tone_at_both_wave3_rates() -> Result<(), Box<dyn std::er
                 if frames != 0 {
                     render.write_mix(frames, 1.0)?;
                 }
-                capture.read(Some(render.target_frames), None, None, None)?;
+                capture.read(Some(render.target_frames), None, None, None, None)?;
                 let count = capture.pending.len();
                 received.extend(capture.pending.drain(count).map(|[left, _]| left));
                 thread::sleep(Duration::from_millis(4));

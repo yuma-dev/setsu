@@ -289,6 +289,39 @@ impl Mixer {
         Ok(json!({ "ok": true, "effect": added }))
     }
 
+    /// record the raw mic, then loop it through the chain. the audio thread answers within a pass
+    pub(crate) fn mic_take(&mut self, body: &Value) -> Result<Value, String> {
+        use crate::take::{self, Command, State};
+        let view = self.controls.take.clone();
+        view.keep();
+        let command = match body["op"].as_str().unwrap_or_default() {
+            "record" => {
+                let strip = body["strip"].as_u64().ok_or("strip")? as usize;
+                self.mic_host(strip).ok_or("That mic is not connected to Setsu Mix")?;
+                Some(Command::Record(strip, take::room(self.sample_rate)))
+            }
+            "play" => Some(Command::Play),
+            "stop" => Some(Command::Stop),
+            "dry" => Some(Command::Dry(body["on"].as_bool().ok_or("on")?)),
+            // the page is gone
+            "clear" => Some(Command::Clear),
+            "keep" => None,
+            _ => return Err("op".into()),
+        };
+        if let Some(command) = command {
+            view.error.lock().unwrap().clear();
+            let (reply, done) = std::sync::mpsc::channel();
+            let sent = self.controls.send(audio::Control::Take(command, reply));
+            if sent.is_err() || done.recv_timeout(std::time::Duration::from_millis(500)).is_err() {
+                return Err("The audio is restarting, try again in a moment.".into());
+            }
+        }
+        if view.state() == State::Empty && body["op"] == "play" {
+            return Err("Record something first.".into());
+        }
+        Ok(json!({ "ok": true, "take": view.json() }))
+    }
+
     /// which is a strip for mics and an id for the other sources
     pub(crate) fn chain_spectrum(&self, which: &Value) -> Option<Vec<f32>> {
         let db = if let Some(id) = which.as_str() {
@@ -577,6 +610,7 @@ impl Mixer {
                     "gateLevel": round(if in_host { level } else { capture.gate_level_db }),
                     "reductionDb": round(if hosted("even") { reduction } else { capture.compressor_gain_reduction_db }),
                     "dropouts": host.status.misses(),
+                    "take": self.controls.take.progress(index),
                     "cpu": cpu,
                 }),
             );

@@ -7,7 +7,7 @@ const fs = require('node:fs')
 const {engineFile} = require('./paths.cjs')
 
 // read only commands plus the ones the mix page needs. quit, wave firmware and the like stay out
-const ALLOWED = new Set(['state', 'deck', 'meters', 'apps', 'app_route', 'app_icons', 'devices', 'look', 'effect', 'wave', 'mic_mute', 'mic_effect', 'plugins', 'mic_input', 'inputs', 'eq_preset', 'source_order', 'backup', 'stats'])
+const ALLOWED = new Set(['state', 'deck', 'meters', 'apps', 'app_route', 'app_icons', 'devices', 'look', 'effect', 'wave', 'mic_mute', 'mic_effect', 'mic_take', 'plugins', 'mic_input', 'inputs', 'eq_preset', 'source_order', 'backup', 'stats'])
 
 function line(port, token, onLine, onClose) {
   const socket = net.connect(port, '127.0.0.1')

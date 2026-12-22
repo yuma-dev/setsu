@@ -310,6 +310,20 @@
 .sm-menu button:hover { background: rgba(255, 255, 255, 0.06); }
 .sm-menu svg { color: var(--tint); }
 
+/* the recorded take, stays in reach while an effect further down is open */
+.sm-take { position: sticky; top: -16px; z-index: 3; margin-bottom: 14px; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 12px; border: 0.5px solid var(--b); background: #101116; }
+.sm-take[data-state="playing"] { border-color: color-mix(in srgb, var(--tint) 45%, transparent); }
+.sm-take .sm-hint, .sm-take .sm-fx-why { margin: 0; }
+.sm-take-row { display: flex; align-items: center; gap: 10px; min-height: 38px; }
+.sm-take-row > .sm-chip { flex: none; }
+.sm .sm-take-rec svg { color: #ff6b6b; fill: #ff6b6b; }
+.sm-wave { position: relative; flex: 1; min-width: 60px; height: 34px; display: flex; align-items: center; gap: 1px; }
+.sm-wave i { flex: 1; min-width: 1px; max-width: 5px; height: max(2px, calc(var(--v) * 100%)); border-radius: 1px; background: color-mix(in srgb, var(--tint) 60%, transparent); }
+.sm-take:not([data-state="recording"]) .sm-wave i { max-width: none; }
+.sm-take[data-state="playing"] .sm-wave::after { content: ""; position: absolute; top: 0; bottom: 0; left: calc(var(--at, -1) * 100%); width: 1.5px; background: #fff; }
+.sm-take-row .sm-seg { padding: 3px; }
+.sm-take-row .sm-seg button { height: 26px; padding: 0 11px; font-size: 12px; }
+
 /* effects, one open at a time */
 .sm-chain-head { position: relative; }
 .sm-chain-head > .sm-chip { margin-left: auto; }

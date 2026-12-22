@@ -640,6 +640,7 @@ fn handle(mixer: &mut Mixer, body: &Value, wave: Option<&WaveHid>) -> Value {
         }
         "backup" => backup(mixer, body).unwrap_or_else(|error| json!({ "error": error })),
         "mic_effect" => mixer.mic_effect(body).unwrap_or_else(|error| json!({ "error": error })),
+        "mic_take" => mixer.mic_take(body).unwrap_or_else(|error| json!({ "error": error })),
         "mic_input" => mixer.mic_input(body).unwrap_or_else(|error| json!({ "error": error })),
         "source_order" => match serde_json::from_value::<Vec<String>>(body["ids"].clone()) {
             Ok(ids) if ids.len() <= 100 && ids.iter().all(|id| id.len() <= 200) => {

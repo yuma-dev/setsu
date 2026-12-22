@@ -30,6 +30,7 @@ mod setup;
 mod sound_check;
 mod speech;
 mod stream_deck;
+mod take;
 #[path = "vdev/usbip_installer.rs"]
 mod usbip_installer;
 #[path = "vdev/controller.rs"]
