@@ -17,6 +17,26 @@
   !insertmacro killHelpers
 !macroend
 
+; replaces electron-builder's check, which starts %SYSTEMROOT%\System32\cmd.exe
+; through nsExec. nsExec does not expand the variable, so it always errors and
+; reads that as "not running". Setsu itself quits before an update, the Setsu Mix
+; tray app is the same exe and does not, and its open files made the old
+; uninstaller fail with "Failed to uninstall old application files: 2".
+; 128 is taskkill's "no such process". Setsu starts the tray app again
+!macro customCheckAppRunning
+  ${If} ${isUpdated}
+    Sleep 1000
+  ${EndIf}
+  ${For} $R1 1 10
+    nsExec::Exec 'taskkill /F /IM "${APP_EXECUTABLE_FILENAME}"'
+    Pop $R0
+    ${If} $R0 == 128
+      ${ExitFor}
+    ${EndIf}
+    Sleep 500
+  ${Next}
+!macroend
+
 ; runs in this version's uninstaller, which a later installer (or a manual
 ; downgrade) calls with --updated
 !macro customUnInit
