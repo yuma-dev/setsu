@@ -151,6 +151,7 @@ pub struct Status {
     misses: AtomicU64,
     gate_open: AtomicBool,
     gate_db: AtomicU32,
+    gate_level: AtomicU32,
     reduction_db: AtomicU32,
     // someone is looking at the page, worth asking windows for plugin cpu times
     watched: AtomicBool,
@@ -173,12 +174,13 @@ impl Status {
         self.misses.load(Ordering::Relaxed)
     }
 
-    /// gate open, gate attenuation, compressor reduction of the builtins that run in here
-    pub fn meters(&self) -> (bool, f32, f32) {
+    /// gate open, gate attenuation, level at the gate, compressor reduction of the builtins that run in here
+    pub fn meters(&self) -> (bool, f32, f32, f32) {
         self.watched.store(true, Ordering::Relaxed);
         (
             self.gate_open.load(Ordering::Relaxed),
             f32::from_bits(self.gate_db.load(Ordering::Relaxed)),
+            f32::from_bits(self.gate_level.load(Ordering::Relaxed)),
             f32::from_bits(self.reduction_db.load(Ordering::Relaxed)),
         )
     }
@@ -758,6 +760,8 @@ impl Audio {
                             status.gate_open.store(meters.gate_open, Ordering::Relaxed);
                             let db = meters.gate_attenuation_db.to_bits();
                             status.gate_db.store(db, Ordering::Relaxed);
+                            let db = meters.gate_level_db.to_bits();
+                            status.gate_level.store(db, Ordering::Relaxed);
                         }
                         BuiltinKind::Even => {
                             let db = meters.compressor_gain_reduction_db.to_bits();

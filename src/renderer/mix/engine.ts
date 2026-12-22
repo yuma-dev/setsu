@@ -109,14 +109,15 @@ const text = (node: HTMLElement, value: string) => {
   if (node.textContent !== value) node.textContent = value;
 };
 // data-mic is "<strip>:<what>", the mic page's live numbers
-function drawMic(node: HTMLElement, mics: Record<string, { gateOpen: boolean; reductionDb: number; dropouts: number; cpu: Record<string, number> }>) {
+function drawMic(node: HTMLElement, mics: Record<string, { gateOpen: boolean; gateLevel?: number; reductionDb: number; dropouts: number; cpu: Record<string, number> }>) {
   const [strip, what, id] = node.dataset.mic!.split(":");
   const m = mics[strip];
   if (!m) return;
   if (what === "gate") {
     node.dataset.on = String(m.gateOpen);
     text(node, m.gateOpen ? "Open" : "Closed");
-  } else if (what === "even") node.style.setProperty("--gr", Math.min(1, m.reductionDb / 24).toFixed(3));
+  } else if (what === "gateLevel") node.style.setProperty("--l", loud(10 ** ((m.gateLevel ?? -120) / 20)).toFixed(3));
+  else if (what === "even") node.style.setProperty("--gr", Math.min(1, m.reductionDb / 24).toFixed(3));
   else if (what === "evenDb") text(node, (m.reductionDb < 0.05 ? "0.0" : "-" + m.reductionDb.toFixed(1)) + " dB");
   else if (what === "dropouts") text(node, String(m.dropouts));
   // the engine counts one core as 100, task manager the whole cpu

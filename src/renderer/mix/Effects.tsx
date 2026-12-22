@@ -147,7 +147,7 @@ function Effect({ effect, strip, source, dsp, grip, open, toggle }: { effect: Ch
         <div className="sm-fx-body">
           {effect.id === "shape" ? <Equalizer strip={strip} bands={dsp.dsp.shape.bands} set={(bands) => dsp.edit({ shape: { bands } })} /> : null}
           {effect.id === "even" ? <EvenBody dsp={dsp} strip={strip} /> : null}
-          {effect.id === "gate" ? <GateBody dsp={dsp} source={source} /> : null}
+          {effect.id === "gate" ? <GateBody dsp={dsp} strip={strip} source={source} /> : null}
           {effect.id === "voice" ? <VoiceBody dsp={dsp} /> : null}
           {builtin ? null : <PluginBody effect={effect} strip={strip} />}
           <button className="sm-link sm-fx-remove" onClick={() => void send(strip, { op: "remove", effect: effect.id })}>
@@ -247,7 +247,7 @@ function EvenBody({ dsp, strip }: { dsp: Dsp; strip: number }) {
         <path d={line} />
       </svg>
       <div className="sm-knobs">
-        <Knob label="Starts at" value={c.threshold_db} min={-60} max={0} show={db} onChange={(threshold_db) => set({ threshold_db })} />
+        <Knob label="Starts at" value={c.threshold_db} min={-60} max={0} step={0.1} show={db} onChange={(threshold_db) => set({ threshold_db })} />
         <Knob label="Strength" value={c.ratio} min={1} max={12} step={0.5} show={(v) => v.toFixed(1) + ":1"} onChange={(ratio) => set({ ratio })} />
         <Knob label="Louder after" value={c.makeup_gain_db} min={0} max={24} step={0.5} show={db} onChange={(makeup_gain_db) => set({ makeup_gain_db })} />
         <Knob label="Grabs in" value={c.attack_ms} min={1} max={100} show={ms} onChange={(attack_ms) => set({ attack_ms })} />
@@ -270,17 +270,20 @@ function EvenBody({ dsp, strip }: { dsp: Dsp; strip: number }) {
   );
 }
 
-function GateBody({ dsp, source }: { dsp: Dsp; source: string }) {
+function GateBody({ dsp, strip, source }: { dsp: Dsp; strip: number; source: string }) {
   const g = dsp.dsp.noise_gate;
   const set = (patch: Partial<MicDsp["noise_gate"]>) => dsp.edit({ noise_gate: patch });
+  // it reads rms, after the effects above it. off it measures nothing, then the mic's own level will do
+  const meter = g.enabled ? { "data-mic": strip + ":gateLevel" } : { "data-meter": source };
   return (
     <div className="sm-gate">
-      <div className="sm-gate-level" data-meter={source} style={{ "--at": ((g.open_threshold_db + 60) / 60) * 100 + "%" } as CSSProperties}>
+      <div key={String(g.enabled)} className="sm-gate-level" {...meter} style={{ "--at": ((g.open_threshold_db + 60) / 60) * 100 + "%" } as CSSProperties}>
         <i />
         <input
           type="range"
           min={-60}
           max={0}
+          step={0.1}
           value={g.open_threshold_db}
           aria-label="Opens at"
           onChange={(e) => set({ open_threshold_db: e.currentTarget.valueAsNumber })}
@@ -290,7 +293,7 @@ function GateBody({ dsp, source }: { dsp: Dsp; source: string }) {
       <div className="sm-knobs">
         <Knob label="Stays open" value={g.hold_ms} min={0} max={800} step={10} show={ms} onChange={(hold_ms) => set({ hold_ms })} />
         <Knob label="Fades out in" value={g.release_ms} min={10} max={1000} step={10} show={ms} onChange={(release_ms) => set({ release_ms })} />
-        <Knob label="How quiet" value={g.range_db} min={-80} max={0} show={db} onChange={(range_db) => set({ range_db })} />
+        <Knob label="How quiet" value={g.range_db} min={-80} max={0} show={(v) => (v <= -80 ? "Silent" : db(v))} onChange={(range_db) => set({ range_db })} />
       </div>
     </div>
   );

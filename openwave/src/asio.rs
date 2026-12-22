@@ -35,6 +35,7 @@ static BUILTIN_METERS: [AtomicBuiltinMeters; CHANNELS.len()] =
 struct AtomicBuiltinMeters {
     gate_open: AtomicBool,
     gate_attenuation_bits: AtomicU32,
+    gate_level_bits: AtomicU32,
     compressor_gr_bits: AtomicU32,
 }
 
@@ -43,6 +44,7 @@ impl AtomicBuiltinMeters {
         Self {
             gate_open: AtomicBool::new(true),
             gate_attenuation_bits: AtomicU32::new(0),
+            gate_level_bits: AtomicU32::new(0),
             compressor_gr_bits: AtomicU32::new(0),
         }
     }
@@ -50,6 +52,7 @@ impl AtomicBuiltinMeters {
     fn store(&self, meters: BuiltinEffectMeters) {
         self.gate_open.store(meters.gate_open, Ordering::Relaxed);
         self.gate_attenuation_bits.store(meters.gate_attenuation_db.to_bits(), Ordering::Relaxed);
+        self.gate_level_bits.store(meters.gate_level_db.to_bits(), Ordering::Relaxed);
         self.compressor_gr_bits
             .store(meters.compressor_gain_reduction_db.to_bits(), Ordering::Relaxed);
     }
@@ -58,6 +61,7 @@ impl AtomicBuiltinMeters {
         BuiltinEffectMeters {
             gate_open: self.gate_open.load(Ordering::Relaxed),
             gate_attenuation_db: f32::from_bits(self.gate_attenuation_bits.load(Ordering::Relaxed)),
+            gate_level_db: f32::from_bits(self.gate_level_bits.load(Ordering::Relaxed)),
             compressor_gain_reduction_db: f32::from_bits(
                 self.compressor_gr_bits.load(Ordering::Relaxed),
             ),
@@ -80,6 +84,7 @@ pub fn builtin_dsp_meters(channel: usize) -> BuiltinEffectMeters {
     BUILTIN_METERS.get(channel).map(AtomicBuiltinMeters::load).unwrap_or(BuiltinEffectMeters {
         gate_open: true,
         gate_attenuation_db: 0.0,
+        gate_level_db: 0.0,
         compressor_gain_reduction_db: 0.0,
     })
 }
@@ -1075,6 +1080,7 @@ mod tests {
         let sample = BuiltinEffectMeters {
             gate_open: false,
             gate_attenuation_db: 42.5,
+            gate_level_db: -51.0,
             compressor_gain_reduction_db: 6.25,
         };
         storage.store(sample);

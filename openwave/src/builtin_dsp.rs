@@ -533,13 +533,6 @@ impl BuiltinEq {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum DetectorMode {
-    Peak,
-    #[default]
-    Rms,
-}
-
 fn default_comp_threshold() -> f32 {
     -18.0
 }
@@ -572,8 +565,6 @@ pub struct CompressorConfig {
     pub knee_db: f32,
     #[serde(default)]
     pub makeup_gain_db: f32,
-    #[serde(default)]
-    pub detector: DetectorMode,
 }
 
 impl Default for CompressorConfig {
@@ -586,7 +577,6 @@ impl Default for CompressorConfig {
             release_ms: default_comp_release(),
             knee_db: default_comp_knee(),
             makeup_gain_db: 0.0,
-            detector: DetectorMode::default(),
         }
     }
 }
@@ -601,46 +591,49 @@ impl CompressorConfig {
             release_ms: sanitize_f32(self.release_ms, default_comp_release(), 5.0, 2_000.0),
             knee_db: sanitize_f32(self.knee_db, default_comp_knee(), 0.0, 24.0),
             makeup_gain_db: sanitize_f32(self.makeup_gain_db, 0.0, -12.0, 24.0),
-            detector: self.detector,
         }
     }
 }
 
+/// follows the peaks through a 20 hz low cut, the curve is read off the followed level, so the
+/// release is a straight line in db. measured against the user's RoughRider3 with tones, steps and
+/// two speech takes: gain within 0.07 db rms at threshold -20.8, 4:1, 10 / 250 ms, knee 0.8, +5
 pub struct BuiltinCompressor {
     sample_rate: f64,
     config: CompressorConfig,
     attack_coeff: f64,
     release_coeff: f64,
-    rms_coeff: f64,
-    knee_start: f64,
+    low_cut_coeff: f64,
+    smooth_alpha: f64,
+    low_cut: [(f64, f64); 2],
+    level: f64,
+    gr_db: f64,
+    // the settings as heard, they glide so a dragged slider does not crackle
+    threshold_db: f64,
     slope: f64,
-    makeup_smooth_alpha: f64,
-    rms_sq: f64,
-    env_gr_db: f64,
-    current_makeup_db: f64,
+    makeup_db: f64,
 }
 
 impl BuiltinCompressor {
-    const RMS_WINDOW_SEC: f64 = 0.005;
+    const LOW_CUT_HZ: f64 = 20.0;
 
     pub fn new(sample_rate: f64, config: CompressorConfig) -> Self {
-        let sample_rate = sanitize_sample_rate(sample_rate);
-        let config = config.sanitize();
-        let current_makeup_db = f64::from(config.makeup_gain_db);
         let mut comp = Self {
-            sample_rate,
-            config,
+            sample_rate: sanitize_sample_rate(sample_rate),
+            config: config.sanitize(),
             attack_coeff: 0.0,
             release_coeff: 0.0,
-            rms_coeff: 0.0,
-            knee_start: 0.0,
+            low_cut_coeff: 0.0,
+            smooth_alpha: 0.0,
+            low_cut: [(0.0, 0.0); 2],
+            level: 0.0,
+            gr_db: 0.0,
+            threshold_db: 0.0,
             slope: 0.0,
-            makeup_smooth_alpha: 0.0,
-            rms_sq: 0.0,
-            env_gr_db: 0.0,
-            current_makeup_db,
+            makeup_db: 0.0,
         };
         comp.recompute_coeffs();
+        comp.reset();
         comp
     }
 
@@ -655,7 +648,7 @@ impl BuiltinCompressor {
     pub fn set_bypass(&mut self, bypassed: bool) {
         self.config.enabled = !bypassed;
         if bypassed {
-            self.env_gr_db = 0.0;
+            self.reset();
         }
     }
 
@@ -664,11 +657,13 @@ impl BuiltinCompressor {
         if config == self.config {
             return;
         }
+        let was_on = self.config.enabled;
         self.config = config;
-        if !self.config.enabled {
-            self.env_gr_db = 0.0;
-        }
         self.recompute_coeffs();
+        // nothing to glide from while it was off
+        if !was_on || !self.config.enabled {
+            self.reset();
+        }
     }
 
     pub fn set_sample_rate(&mut self, sample_rate: f64) {
@@ -681,13 +676,16 @@ impl BuiltinCompressor {
     }
 
     pub fn reset(&mut self) {
-        self.rms_sq = 0.0;
-        self.env_gr_db = 0.0;
-        self.current_makeup_db = f64::from(self.config.makeup_gain_db);
+        self.low_cut = [(0.0, 0.0); 2];
+        self.level = 0.0;
+        self.gr_db = 0.0;
+        self.threshold_db = f64::from(self.config.threshold_db);
+        self.slope = self.target_slope();
+        self.makeup_db = f64::from(self.config.makeup_gain_db);
     }
 
     pub fn gain_reduction_db(&self) -> f32 {
-        if !self.config.enabled { 0.0 } else { self.env_gr_db.max(0.0) as f32 }
+        if !self.config.enabled { 0.0 } else { self.gr_db as f32 }
     }
 
     #[inline]
@@ -698,35 +696,25 @@ impl BuiltinCompressor {
             return (l as f32, r as f32);
         }
 
-        let detector_level = match self.config.detector {
-            DetectorMode::Peak => l.abs().max(r.abs()),
-            DetectorMode::Rms => {
-                let ms = 0.5 * (l * l + r * r);
-                self.rms_sq =
-                    flush_denormal(self.rms_coeff * self.rms_sq + (1.0 - self.rms_coeff) * ms);
-                self.rms_sq.sqrt()
-            }
-        };
-
-        let target_gr_db = if detector_level < self.knee_start {
-            0.0
-        } else {
-            self.compute_gain_reduction_db(linear_to_db(detector_level))
-        };
-
-        let coeff =
-            if target_gr_db > self.env_gr_db { self.attack_coeff } else { self.release_coeff };
-        self.env_gr_db = flush_denormal(coeff * self.env_gr_db + (1.0 - coeff) * target_gr_db);
-
-        let target_makeup_db = f64::from(self.config.makeup_gain_db);
-        self.current_makeup_db +=
-            self.makeup_smooth_alpha * (target_makeup_db - self.current_makeup_db);
-
-        let gain_db = self.current_makeup_db - self.env_gr_db;
-        if gain_db == 0.0 {
-            return (l as f32, r as f32);
+        let mut peak = 0.0_f64;
+        for ((input, output), sample) in self.low_cut.iter_mut().zip([l, r]) {
+            *output = flush_denormal(self.low_cut_coeff * (*output + sample - *input));
+            *input = sample;
+            peak = peak.max(output.abs());
         }
-        let gain = db_to_linear(gain_db);
+        self.level = if peak > self.level {
+            self.attack_coeff * self.level + (1.0 - self.attack_coeff) * peak
+        } else {
+            flush_denormal((self.release_coeff * self.level).max(peak))
+        };
+
+        let glide = self.smooth_alpha;
+        self.threshold_db += glide * (f64::from(self.config.threshold_db) - self.threshold_db);
+        self.slope += glide * (self.target_slope() - self.slope);
+        self.makeup_db += glide * (f64::from(self.config.makeup_gain_db) - self.makeup_db);
+
+        self.gr_db = self.compute_gain_reduction_db(linear_to_db(self.level));
+        let gain = db_to_linear(self.makeup_db - self.gr_db);
         ((l * gain) as f32, (r * gain) as f32)
     }
 
@@ -744,9 +732,8 @@ impl BuiltinCompressor {
 
     #[inline]
     fn compute_gain_reduction_db(&self, input_db: f64) -> f64 {
-        let threshold = f64::from(self.config.threshold_db);
         let knee = f64::from(self.config.knee_db);
-        let overshoot = input_db - threshold;
+        let overshoot = input_db - self.threshold_db;
 
         if knee > 1e-4 && 2.0 * overshoot < knee {
             let delta = (overshoot + 0.5 * knee).max(0.0);
@@ -756,17 +743,16 @@ impl BuiltinCompressor {
         }
     }
 
+    fn target_slope(&self) -> f64 {
+        1.0 - 1.0 / f64::from(self.config.ratio)
+    }
+
     fn recompute_coeffs(&mut self) {
-        self.attack_coeff =
-            time_constant_coeff(f64::from(self.config.attack_ms) * 0.001, self.sample_rate);
-        self.release_coeff =
-            time_constant_coeff(f64::from(self.config.release_ms) * 0.001, self.sample_rate);
-        self.rms_coeff = time_constant_coeff(Self::RMS_WINDOW_SEC, self.sample_rate);
-        self.knee_start = db_to_linear(
-            f64::from(self.config.threshold_db) - 0.5 * f64::from(self.config.knee_db),
-        );
-        self.slope = 1.0 - 1.0 / f64::from(self.config.ratio);
-        self.makeup_smooth_alpha = 1.0 - time_constant_coeff(COEFF_SMOOTH_SEC, self.sample_rate);
+        let coeff = |ms: f32| time_constant_coeff(f64::from(ms) * 0.001, self.sample_rate);
+        self.attack_coeff = coeff(self.config.attack_ms);
+        self.release_coeff = coeff(self.config.release_ms);
+        self.low_cut_coeff = time_constant_coeff(1.0 / (TAU * Self::LOW_CUT_HZ), self.sample_rate);
+        self.smooth_alpha = 1.0 - time_constant_coeff(COEFF_SMOOTH_SEC, self.sample_rate);
     }
 }
 
@@ -852,45 +838,48 @@ impl NoiseGateConfig {
     }
 }
 
+/// reads rms and fades in a straight line. measured against the user's DeeGate, which is this at
+/// -32.2 db with no hysteresis, no hold, 1.5 ms in and 200 ms out, down to silence
 pub struct BuiltinNoiseGate {
     sample_rate: f64,
     config: NoiseGateConfig,
-    attack_coeff: f64,
-    release_coeff: f64,
-    detector_release_coeff: f64,
+    detector_coeff: f64,
     open_level: f64,
     close_level: f64,
     closed_gain: f64,
+    attack_step: f64,
+    release_step: f64,
     hold_samples: usize,
     hold_remaining: usize,
-    detector_env: f64,
+    // mean square
+    level: f64,
     state: GateState,
-    current_gain_db: f64,
+    gain: f64,
 }
 
 impl BuiltinNoiseGate {
-    const DETECTOR_RELEASE_SEC: f64 = 0.015;
+    const DETECTOR_SEC: f64 = 0.004;
+    /// at the bottom of the slider closed means silent, not just very quiet
+    const SILENT_DB: f32 = -80.0;
 
     pub fn new(sample_rate: f64, config: NoiseGateConfig) -> Self {
-        let sample_rate = sanitize_sample_rate(sample_rate);
-        let config = config.sanitize();
-        let initial_gain_db = f64::from(config.range_db);
         let mut gate = Self {
-            sample_rate,
-            config,
-            attack_coeff: 0.0,
-            release_coeff: 0.0,
-            detector_release_coeff: 0.0,
+            sample_rate: sanitize_sample_rate(sample_rate),
+            config: config.sanitize(),
+            detector_coeff: 0.0,
             open_level: 0.0,
             close_level: 0.0,
             closed_gain: 0.0,
+            attack_step: 0.0,
+            release_step: 0.0,
             hold_samples: 0,
             hold_remaining: 0,
-            detector_env: 0.0,
+            level: 0.0,
             state: GateState::Closed,
-            current_gain_db: initial_gain_db,
+            gain: 0.0,
         };
         gate.recompute_coeffs();
+        gate.reset();
         gate
     }
 
@@ -913,7 +902,6 @@ impl BuiltinNoiseGate {
         }
         self.config = config;
         self.recompute_coeffs();
-        self.current_gain_db = self.current_gain_db.clamp(f64::from(self.config.range_db), 0.0);
     }
 
     pub fn set_sample_rate(&mut self, sample_rate: f64) {
@@ -926,10 +914,10 @@ impl BuiltinNoiseGate {
     }
 
     pub fn reset(&mut self) {
-        self.detector_env = 0.0;
+        self.level = 0.0;
         self.hold_remaining = 0;
         self.state = GateState::Closed;
-        self.current_gain_db = f64::from(self.config.range_db);
+        self.gain = self.closed_gain;
     }
 
     pub fn is_open(&self) -> bool {
@@ -945,7 +933,12 @@ impl BuiltinNoiseGate {
     }
 
     pub fn attenuation_db(&self) -> f32 {
-        if !self.config.enabled { 0.0 } else { (-self.current_gain_db).max(0.0) as f32 }
+        if !self.config.enabled { 0.0 } else { -linear_to_db(self.gain) as f32 }
+    }
+
+    /// what it compares against the threshold
+    pub fn level_db(&self) -> f32 {
+        linear_to_db(self.level.sqrt()) as f32
     }
 
     #[inline]
@@ -956,26 +949,20 @@ impl BuiltinNoiseGate {
             return (l as f32, r as f32);
         }
 
-        let peak = l.abs().max(r.abs());
-        if peak > self.detector_env {
-            self.detector_env = peak;
-        } else {
-            self.detector_env = flush_denormal(
-                self.detector_release_coeff * self.detector_env
-                    + (1.0 - self.detector_release_coeff) * peak,
-            );
-        }
+        let power = (l * l).max(r * r);
+        self.level =
+            flush_denormal(self.detector_coeff * self.level + (1.0 - self.detector_coeff) * power);
 
         match self.state {
-            GateState::Closed if self.detector_env >= self.open_level => {
+            GateState::Closed if self.level >= self.open_level => {
                 self.state = GateState::Open
             }
-            GateState::Open if self.detector_env < self.close_level => {
+            GateState::Open if self.level < self.close_level => {
                 self.hold_remaining = self.hold_samples;
                 self.state =
                     if self.hold_remaining == 0 { GateState::Closed } else { GateState::Hold };
             }
-            GateState::Hold if self.detector_env >= self.close_level => {
+            GateState::Hold if self.level >= self.close_level => {
                 self.state = GateState::Open
             }
             GateState::Hold => {
@@ -987,27 +974,11 @@ impl BuiltinNoiseGate {
             _ => {}
         }
 
-        let target_db = match self.state {
-            GateState::Open | GateState::Hold => 0.0,
-            GateState::Closed => f64::from(self.config.range_db),
+        self.gain = match self.state {
+            GateState::Open | GateState::Hold => (self.gain + self.attack_step).min(1.0),
+            GateState::Closed => (self.gain - self.release_step).max(self.closed_gain),
         };
-
-        if self.current_gain_db == target_db {
-            return if target_db == 0.0 {
-                (l as f32, r as f32)
-            } else {
-                ((l * self.closed_gain) as f32, (r * self.closed_gain) as f32)
-            };
-        }
-        let coeff =
-            if target_db > self.current_gain_db { self.attack_coeff } else { self.release_coeff };
-        self.current_gain_db = coeff * self.current_gain_db + (1.0 - coeff) * target_db;
-        if (self.current_gain_db - target_db).abs() < 1e-4 {
-            self.current_gain_db = target_db;
-        }
-
-        let gain = db_to_linear(self.current_gain_db);
-        ((l * gain) as f32, (r * gain) as f32)
+        ((l * self.gain) as f32, (r * self.gain) as f32)
     }
 
     pub fn process_stereo(&mut self, left: &mut [f32], right: &mut [f32]) {
@@ -1023,15 +994,18 @@ impl BuiltinNoiseGate {
     }
 
     fn recompute_coeffs(&mut self) {
-        self.attack_coeff =
-            time_constant_coeff(f64::from(self.config.attack_ms) * 0.001, self.sample_rate);
-        self.release_coeff =
-            time_constant_coeff(f64::from(self.config.release_ms) * 0.001, self.sample_rate);
-        self.detector_release_coeff =
-            time_constant_coeff(Self::DETECTOR_RELEASE_SEC, self.sample_rate);
-        self.open_level = db_to_linear(f64::from(self.config.open_threshold_db));
-        self.close_level = db_to_linear(f64::from(self.config.close_threshold_db()));
-        self.closed_gain = db_to_linear(f64::from(self.config.range_db));
+        let power = |db: f32| db_to_linear(f64::from(db)).powi(2);
+        let samples = |ms: f32| (f64::from(ms) * 0.001 * self.sample_rate).max(1.0);
+        self.detector_coeff = time_constant_coeff(Self::DETECTOR_SEC, self.sample_rate);
+        self.open_level = power(self.config.open_threshold_db);
+        self.close_level = power(self.config.close_threshold_db());
+        self.closed_gain = if self.config.range_db <= Self::SILENT_DB {
+            0.0
+        } else {
+            db_to_linear(f64::from(self.config.range_db))
+        };
+        self.attack_step = (1.0 - self.closed_gain) / samples(self.config.attack_ms);
+        self.release_step = (1.0 - self.closed_gain) / samples(self.config.release_ms);
         self.hold_samples =
             (f64::from(self.config.hold_ms) * 0.001 * self.sample_rate).round() as usize;
     }
@@ -1123,6 +1097,7 @@ impl BuiltinEffectConfig {
 pub struct BuiltinEffectMeters {
     pub gate_open: bool,
     pub gate_attenuation_db: f32,
+    pub gate_level_db: f32,
     pub compressor_gain_reduction_db: f32,
 }
 
@@ -1212,12 +1187,14 @@ impl BuiltinEffectChain {
             BuiltinEffectMeters {
                 gate_open: true,
                 gate_attenuation_db: 0.0,
+                gate_level_db: MIN_DB as f32,
                 compressor_gain_reduction_db: 0.0,
             }
         } else {
             BuiltinEffectMeters {
                 gate_open: self.noise_gate.is_open(),
                 gate_attenuation_db: self.noise_gate.attenuation_db(),
+                gate_level_db: self.noise_gate.level_db(),
                 compressor_gain_reduction_db: self.compressor.gain_reduction_db(),
             }
         }
@@ -1601,15 +1578,17 @@ mod tests {
                 release_ms: 50.0,
                 knee_db: 0.0,
                 makeup_gain_db: 0.0,
-                detector: DetectorMode::Peak,
             };
             let mut comp = BuiltinCompressor::new(sample_rate, config.clone());
             let input_db = -4.0;
             let input_lin = db_to_linear(input_db) as f32;
+            // dc does not get past the low cut
+            let square = |i: usize| if i / 24 % 2 == 0 { 1.0_f32 } else { -1.0 };
             let mut last_l = 0.0;
             let mut last_r = 0.0;
-            for _ in 0..(sample_rate as usize / 10) {
-                (last_l, last_r) = comp.process_frame(input_lin, input_lin * 0.25);
+            for i in 0..(sample_rate as usize / 10) {
+                let s = square(i) * input_lin;
+                (last_l, last_r) = comp.process_frame(s, s * 0.25);
             }
 
             let expected_gr = 12.0;
@@ -1638,8 +1617,9 @@ mod tests {
                 sample_rate,
                 CompressorConfig { makeup_gain_db: 6.0, ..config },
             );
-            for _ in 0..(sample_rate as usize / 10) {
-                let (l, _) = comp_makeup.process_frame(input_lin, input_lin);
+            for i in 0..(sample_rate as usize / 10) {
+                let s = square(i) * input_lin;
+                let (l, _) = comp_makeup.process_frame(s, s);
                 last_l = l;
             }
             let out_makeup_db = linear_to_db(f64::from(last_l.abs()));
@@ -1651,7 +1631,7 @@ mod tests {
     }
 
     #[test]
-    fn compressor_soft_knee_and_rms_detector() {
+    fn compressor_soft_knee() {
         let mut comp = BuiltinCompressor::new(
             48_000.0,
             CompressorConfig {
@@ -1662,13 +1642,13 @@ mod tests {
                 release_ms: 80.0,
                 knee_db: 12.0,
                 makeup_gain_db: 0.0,
-                detector: DetectorMode::Rms,
             },
         );
 
         let dc_at_thresh = db_to_linear(-20.0) as f32;
-        for _ in 0..9_600 {
-            comp.process_frame(dc_at_thresh, dc_at_thresh);
+        for i in 0..9_600 {
+            let s = if i / 24 % 2 == 0 { dc_at_thresh } else { -dc_at_thresh };
+            comp.process_frame(s, s);
         }
         assert!(
             (comp.gain_reduction_db() - 1.125).abs() < 0.15,
@@ -1678,6 +1658,67 @@ mod tests {
 
         comp.set_bypass(true);
         assert_eq!(comp.gain_reduction_db(), 0.0);
+    }
+
+    fn tone(db: f64, i: usize) -> f32 {
+        (db_to_linear(db) * (TAU * 1000.0 * i as f64 / 48_000.0).sin()) as f32
+    }
+
+    // input rms, gain the plugin settled at, 1 khz through RoughRider3 at the user's settings
+    #[test]
+    fn compressor_lands_where_rough_rider_does() {
+        let config = CompressorConfig {
+            enabled: true,
+            threshold_db: -20.8,
+            ratio: 4.0,
+            attack_ms: 10.0,
+            release_ms: 250.0,
+            knee_db: 0.8,
+            makeup_gain_db: 5.0,
+        };
+        let mut comp = BuiltinCompressor::new(48_000.0, config);
+        for (rms, want) in [(-40.94, 5.0), (-22.94, 5.0), (-16.94, 0.64), (-10.94, -3.82), (-4.94, -8.34)] {
+            comp.reset();
+            for i in 0..28_800 {
+                comp.process_frame(tone(rms + 3.01, i), 0.0);
+            }
+            let got = 5.0 - comp.gain_reduction_db();
+            assert!((got - want).abs() < 0.15, "{rms} dB: {got:.2} dB, RoughRider {want:.2} dB");
+        }
+        // from the loudest one, straight down in db
+        let start = comp.gain_reduction_db();
+        for i in 0..9_600 {
+            comp.process_frame(tone(-60.0, i), 0.0);
+        }
+        assert!((start - comp.gain_reduction_db() - 5.21).abs() < 0.1);
+    }
+
+    #[test]
+    fn gate_fades_like_deegate_down_to_silence() {
+        let mut gate = BuiltinNoiseGate::new(
+            48_000.0,
+            NoiseGateConfig {
+                enabled: true,
+                open_threshold_db: -32.2,
+                hysteresis_db: 0.0,
+                attack_ms: 1.5,
+                hold_ms: 0.0,
+                release_ms: 200.0,
+                range_db: -80.0,
+            },
+        );
+        let mut run = |db: f64, ms: usize| {
+            for i in 0..ms * 48 {
+                gate.process_frame(tone(db, i), 0.0);
+            }
+            db_to_linear(-f64::from(gate.attenuation_db()))
+        };
+        assert!(run(-30.5, 100) < 1e-5);
+        assert!(run(-12.0, 5) > 0.999);
+        // half way 100 ms after the detector let go, DeeGate reads 0.52
+        assert!((run(-90.0, 105) - 0.5).abs() < 0.06);
+        assert!(run(-90.0, 125) < 1e-5);
+        assert_eq!(gate.process_frame(0.001, 0.001), (0.0, 0.0));
     }
 
     #[test]
@@ -1693,7 +1734,9 @@ mod tests {
         assert_eq!(gate.state(), GateState::Closed);
         config.open_threshold_db = -12.0;
         gate.set_config(config);
-        gate.process_frame(0.5, -0.5);
+        for _ in 0..480 {
+            gate.process_frame(0.5, -0.5);
+        }
         assert_eq!(gate.state(), GateState::Open);
     }
 
@@ -1819,7 +1862,6 @@ mod tests {
                 release_ms: 110.0,
                 knee_db: 4.0,
                 makeup_gain_db: 3.5,
-                detector: DetectorMode::Peak,
             },
             ..Default::default()
         };
@@ -1865,7 +1907,6 @@ mod tests {
                 release_ms: -5.0,
                 knee_db: 500.0,
                 makeup_gain_db: f32::INFINITY,
-                detector: DetectorMode::Rms,
             },
             ..Default::default()
         };
@@ -1897,7 +1938,6 @@ mod tests {
                 threshold_db: -24.0,
                 ratio: 4.0,
                 attack_ms: 1.0,
-                detector: DetectorMode::Peak,
                 ..CompressorConfig::default()
             },
             ..Default::default()

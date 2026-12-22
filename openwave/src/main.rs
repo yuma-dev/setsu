@@ -293,6 +293,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::fs::write(&output, bytemuck::cast_slice(&stereo)).map_err(|e| e.to_string())?;
             return Ok(());
         }
+        Some("--render-dsp") => {
+            let mut path =
+                || args.next().map(PathBuf::from).ok_or("Expected <dsp.json> <in.f32> <out.f32>");
+            let (config, input, output) = (path()?, path()?, path()?);
+            let config = serde_json::from_slice(&std::fs::read(config)?)?;
+            let mut chain = openwave::builtin_dsp::BuiltinEffectChain::new(48_000.0, config);
+            let raw = std::fs::read(input)?;
+            let mut frames: Vec<[f32; 2]> =
+                raw.chunks_exact(8).map(bytemuck::pod_read_unaligned).collect();
+            chain.process_frames(&mut frames);
+            std::fs::write(output, bytemuck::cast_slice(&frames))?;
+            return Ok(());
+        }
         Some("--dump-wl3-params") => {
             let settings = args.next().map(PathBuf::from).ok_or("Expected WL3 settings path")?;
             let label =

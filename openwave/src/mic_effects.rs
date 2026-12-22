@@ -375,7 +375,7 @@ impl Mixer {
             let order = order(strip);
             let from = split(strip, &order);
             let hosted = |id: &str| order.iter().skip(from).any(|other| other == id);
-            let (open, gate, reduction) = host.status.meters();
+            let (open, gate, level, reduction) = host.status.meters();
             let capture = match &self.snapshot {
                 Some(Ok(levels)) => levels.builtin_meters[index],
                 _ => Default::default(),
@@ -394,6 +394,7 @@ impl Mixer {
                 json!({
                     "gateOpen": if in_host { open } else { capture.gate_open },
                     "gateDb": round(if in_host { gate } else { capture.gate_attenuation_db }),
+                    "gateLevel": round(if in_host { level } else { capture.gate_level_db }),
                     "reductionDb": round(if hosted("even") { reduction } else { capture.compressor_gain_reduction_db }),
                     "dropouts": host.status.misses(),
                     "cpu": cpu,
