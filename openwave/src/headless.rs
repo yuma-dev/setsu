@@ -1,4 +1,4 @@
-// engine without the slint ui, driven by setsu over a localhost socket.
+// the engine has no window of its own, setsu drives it over a localhost socket.
 // one json object per line. the first line from a client must be {"token": "..."},
 // the token and port are in control.json beside config.json.
 // the deck plugin uses "deck" (wl3 methods), "route", "effect" (virtual rack on/off), "wave" (the mic's own mute, gain, headphone
@@ -639,12 +639,41 @@ fn handle(mixer: &mut Mixer, body: &Value, wave: Option<&WaveHid>) -> Value {
             let Some(bus) = bus(&body["bus"]) else { return json!({ "error": "bus" }) };
             let index = body["index"].as_i64().unwrap_or(-1) as i32;
             let id = body["mix"].as_str().unwrap_or_default();
-            crate::sl_ui::edit_channel_level(mixer, index, id, bus == Bus::Stream, true, |level| {
-                edit_level(level, body)
-            });
+            edit_channel_level(mixer, index, id, bus, |level| edit_level(level, body));
             json!({ "ok": true })
         }
         other => json!({ "error": format!("unknown cmd {other:?}") }),
+    }
+}
+
+fn edit_channel_level(
+    mixer: &mut Mixer,
+    index: i32,
+    id: &str,
+    bus: Bus,
+    edit: impl FnOnce(&mut Level),
+) {
+    if !id.is_empty() {
+        crate::edit_virtual_channel(mixer, id, |mix| mix.edit_level(bus, edit));
+        return;
+    }
+    let index = index as usize;
+    let Some(strip) = mixer.config.strips.get_mut(index) else {
+        return;
+    };
+    let (level, other) = if bus == Bus::Stream {
+        (&mut strip.stream, &mut strip.monitor)
+    } else {
+        (&mut strip.monitor, &mut strip.stream)
+    };
+    let previous = *level;
+    edit(level);
+    *level = level.sanitize();
+    crate::apply_channel_level(&mixer.controls, &mixer.hardware, bus, index, *level);
+    if strip.link_faders {
+        let other_bus = if bus == Bus::Stream { Bus::Monitor } else { Bus::Stream };
+        *other = other.follow(previous, *level);
+        crate::apply_channel_level(&mixer.controls, &mixer.hardware, other_bus, index, *other);
     }
 }
 

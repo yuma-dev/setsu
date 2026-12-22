@@ -130,7 +130,7 @@ fn download(path: &Path) -> Result<std::fs::File, String> {
         .create_new(true)
         .open(path)
         .map_err(|error| error.to_string())?;
-    crate::updater::download_pinned_https(URL, &mut file, MAX_BYTES, true)?;
+    crate::download::download_pinned_https(URL, &mut file, MAX_BYTES, true)?;
     drop(file);
     let file = open_read_only(path).map_err(|error| error.to_string())?;
     verify_hash(&file)?;

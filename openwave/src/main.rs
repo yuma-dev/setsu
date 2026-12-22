@@ -1,4 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// upstream's window is gone, what only it called is still here: wave:3 firmware and dsp, sound check,
+// restoring backups
+#![allow(dead_code)]
 
 mod app_icons;
 mod app_routing;
@@ -8,11 +11,11 @@ mod audio;
 mod authenticode;
 mod config;
 mod deck_profile;
+mod download;
 mod driver_mix;
 mod effect_rack;
-#[path = "vdev/elgato_installer.rs"]
-mod elgato_installer;
 mod headless;
+mod instance;
 mod latest;
 mod legacy_effects;
 mod level;
@@ -24,12 +27,9 @@ mod plugins;
 mod preset;
 mod profiles;
 mod setup;
-mod sl_ui;
 mod sound_check;
 mod speech;
 mod stream_deck;
-mod tray;
-mod updater;
 #[path = "vdev/usbip_installer.rs"]
 mod usbip_installer;
 #[path = "vdev/controller.rs"]
@@ -59,11 +59,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
     let mode = args.next();
     let mode = mode.as_deref().and_then(std::ffi::OsStr::to_str);
-    let mut initial_import = None;
-    let mut screenshot_dir: Option<PathBuf> = None;
     match mode {
         Some("--apply-routing") => {
-            let Some(_instance) = tray::MixerInstance::open()? else {
+            let Some(_instance) = instance::MixerInstance::open()? else {
                 return Ok(());
             };
             let config = config::load_persisted();
@@ -78,7 +76,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     std::process::Command::new(installed).arg("--headless").args(args).spawn()?;
                     return Ok(());
                 }
-            } else if mode.is_some() {
+            } else {
                 return Err("Setsu Mix needs its device service. Run --setup once.".into());
             }
         }
@@ -91,14 +89,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             openwave::vdev::service::apply_update().map(|()| false),
         )),
         Some("--uninstall-service") => std::process::exit(setup::report(setup::uninstall())),
-        Some("--screenshot") => {
-            let dir = args
-                .next()
-                .map(PathBuf::from)
-                .ok_or("Usage: openwave --screenshot <output directory>")?;
-            std::fs::create_dir_all(&dir)?;
-            screenshot_dir = Some(dir);
-        }
         Some("--export-stream-deck-profile") => {
             let model = args
                 .next()
@@ -185,36 +175,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
             return Ok(());
         }
-        Some("--import-wave-link" | "--check-wave-link-import") => {
+        Some("--check-wave-link-import") => {
             let path = match args.next() {
                 Some(path) => PathBuf::from(path),
                 None => config::installed_file()?,
             };
             let (loaded, count) = config::load_wave_link(&path)?;
-            if mode == Some("--check-wave-link-import") {
-                println!("Wave Link 2 channels available to import: {count}");
-                println!("Desktop app routes in backup: {}", loaded.pending_app_routes.len());
-                let effects: usize = loaded.strips.iter().map(|strip| strip.rack.len()).sum();
-                println!("Installed VST effects with settings found: {effects}");
-                for issue in &loaded.import_effect_issues {
-                    println!("{issue}");
-                }
-                println!("Mic low cut: {}", if loaded.low_cut { "on" } else { "off" });
-                println!(
-                    "Speech enhancement after import: {} ({:.0}%)",
-                    if loaded.speech_enabled { "on" } else { "off" },
-                    loaded.speech_strength * 100.0
-                );
-                println!("Wave:3 hardware controls in backup: {}", loaded.imported_device.len());
-                println!("SFX in MicrophoneFX: {:.0}%", loaded.sfx_send.effective() * 100.0);
-                println!(
-                    "Monitor and Stream playback destinations: {}, {}",
-                    if loaded.monitor_output.is_some() { "assigned" } else { "automatic" },
-                    if loaded.stream_output.is_some() { "assigned" } else { "virtual output only" }
-                );
-                return Ok(());
+            println!("Wave Link 2 channels available to import: {count}");
+            println!("Desktop app routes in backup: {}", loaded.pending_app_routes.len());
+            let effects: usize = loaded.strips.iter().map(|strip| strip.rack.len()).sum();
+            println!("Installed VST effects with settings found: {effects}");
+            for issue in &loaded.import_effect_issues {
+                println!("{issue}");
             }
-            initial_import = Some((loaded, count));
+            println!("Mic low cut: {}", if loaded.low_cut { "on" } else { "off" });
+            println!(
+                "Speech enhancement after import: {} ({:.0}%)",
+                if loaded.speech_enabled { "on" } else { "off" },
+                loaded.speech_strength * 100.0
+            );
+            println!("Wave:3 hardware controls in backup: {}", loaded.imported_device.len());
+            println!("SFX in MicrophoneFX: {:.0}%", loaded.sfx_send.effective() * 100.0);
+            println!(
+                "Monitor and Stream playback destinations: {}, {}",
+                if loaded.monitor_output.is_some() { "assigned" } else { "automatic" },
+                if loaded.stream_output.is_some() { "assigned" } else { "virtual output only" }
+            );
+            return Ok(());
         }
         Some("--probe") => return probe(None, None),
         Some("--probe-endpoints") => return Ok(audio::probe_endpoints()?),
@@ -350,7 +337,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return audio::bench_vdev(renders as usize, captures as usize, secs);
         }
         Some("--probe-vdev") => {
-            let _instance = tray::MixerInstance::open()?
+            let _instance = instance::MixerInstance::open()?
                 .ok_or("Quit the Setsu Mix mixer before testing virtual devices")?;
             return audio::probe_vdev();
         }
@@ -403,129 +390,66 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .filter(|_| args.next().is_none())
                 .ok_or("Usage: openwave --update-firmware <installed image version>")?;
             let target = target.to_str().ok_or("Firmware version must be text")?;
-            let _instance = tray::MixerInstance::open()?
+            let _instance = instance::MixerInstance::open()?
                 .ok_or("Quit the Setsu Mix mixer before updating device firmware")?;
             return Ok(wave3::update_firmware(target, None, |message| println!("{message}"))?);
         }
-        _ => {}
+        Some(other) => return Err(format!("Unknown argument {other}").into()),
     }
 
-    let _instance = if screenshot_dir.is_some() {
-        None
-    } else {
-        match tray::MixerInstance::open()? {
-            Some(instance) => Some(instance),
-            None => {
-                if initial_import.is_some() {
-                    return Err(
-                        "Setsu Mix is already running. Import Wave Link settings from Settings > Backups."
-                            .into(),
-                    );
-                }
-                return Ok(());
-            }
-        }
-    };
-
-    let extra_args: Vec<String> = args.filter_map(|arg| arg.into_string().ok()).collect();
-    let start_hidden =
-        mode == Some("--start-hidden") || extra_args.iter().any(|arg| arg == "--start-hidden");
-    let headless = mode == Some("--headless")
-        || (mode.is_none() && openwave::vdev::service::installed_engine().is_some())
-        || extra_args.iter().any(|arg| arg == "--headless");
-    // headless is what setsu runs, the deck bridge is the reason to run it without wave link
-    let experimental_stream_deck = headless
-        || mode == Some("--experimental-stream-deck")
-        || extra_args.iter().any(|arg| arg == "--experimental-stream-deck");
-    let use_deck = experimental_stream_deck
-        && (mode == Some("--stream-deck") || extra_args.iter().any(|arg| arg == "--stream-deck"));
-    let mut deck = if use_deck { Some(stream_deck::Bridge::open()?) } else { None };
+    let Some(_instance) = instance::MixerInstance::open()? else { return Ok(()) };
+    let no_deck = args.any(|arg| arg == "--no-stream-deck");
 
     openwave::realtime::configure_process_for_audio(false);
 
     // the instance mutex is ours, so no engine has the folder open
-    if headless {
-        config::move_old_folder();
-    }
-    let (mut config, import_status) = match initial_import {
-        Some((cfg, count)) => (cfg, Some(Ok(count))),
-        None => (config::load_persisted(), None),
-    };
+    config::move_old_folder();
+    let mut config = config::load_persisted();
     config.upgrade();
 
-    let mut deck_error = None;
-    if experimental_stream_deck && screenshot_dir.is_none() {
-        if deck.is_none() && config.stream_deck_enabled {
-            match stream_deck::Bridge::open() {
-                Ok(bridge) => deck = Some(bridge),
-                Err(error) => deck_error = Some(error.to_string()),
-            }
-        } else if deck.is_some() {
-            config.stream_deck_enabled = true;
-        }
-        let no_deck = extra_args.iter().any(|arg| arg == "--no-stream-deck");
-        if headless && !no_deck && deck.is_none() && deck_error.is_none() {
-            match stream_deck::Bridge::open() {
-                Ok(bridge) => deck = Some(bridge),
-                Err(error) => deck_error = Some(error.to_string()),
-            }
-        }
-    }
-
-    if headless {
-        // setsu drives any hardware, so headless is always universal mode. env is read all over,
-        // set it before any thread starts that could read it
-        let captures: Vec<&str> =
-            config.strips.iter().filter_map(|s| s.external_input.as_deref()).collect();
-        unsafe {
-            std::env::set_var("OW_UNIVERSAL", "1");
-            if std::env::var_os("OW_CAPTURES").is_none() {
-                std::env::set_var("OW_CAPTURES", captures.join(","));
-            }
-        }
-    }
-    let devices = if headless { Some(headless::VirtualDevices::start(&config)?) } else { None };
-    plugins::set_sandbox_enabled(config.vst_sandbox);
-    let capture_hosts =
-        if screenshot_dir.is_none() && std::env::var_os("OW_UNIVERSAL").is_some() {
-            mic_effects::start_hosts(&mut config.strips)?
-        } else {
-            Default::default()
-        };
-    let (readings, controls, audio_worker, hardware) = if screenshot_dir.is_some() {
-        let (_, snap_rx) = latest::Latest::channel();
-        (snap_rx, audio::Controls::disconnected(), None, wave3::Controller::noop())
-    } else {
-        let (r, c, w) = audio::start_with_hosts(
-            audio::StreamFormat::new(config.buffers, audio::SAMPLE_RATE),
-            config.selected_device_id.clone(),
-            &capture_processors(&capture_hosts),
-        );
-        // OW_UNIVERSAL: never touch the elgato driver api, the wl3 driver is not the layout this code knows
-        let hardware = if std::env::var_os("OW_UNIVERSAL").is_some() {
-            wave3::Controller::noop()
-        } else {
-            wave3::start_with_device(config.selected_device_id.clone())
-        };
-        (r, c, Some(w), hardware)
+    let (deck, deck_error) = match (!no_deck).then(stream_deck::Bridge::open) {
+        Some(Ok(bridge)) => (Some(bridge), None),
+        Some(Err(error)) => (None, Some(error.to_string())),
+        None => (None, None),
     };
+
+    // setsu drives any hardware, so it is always universal mode. env is read all over, set it
+    // before any thread starts that could read it
+    let captures: Vec<&str> =
+        config.strips.iter().filter_map(|s| s.external_input.as_deref()).collect();
+    unsafe {
+        std::env::set_var("OW_UNIVERSAL", "1");
+        if std::env::var_os("OW_CAPTURES").is_none() {
+            std::env::set_var("OW_CAPTURES", captures.join(","));
+        }
+    }
+    let devices = headless::VirtualDevices::start(&config)?;
+    plugins::set_sandbox_enabled(config.vst_sandbox);
+    let capture_hosts = mic_effects::start_hosts(&mut config.strips)?;
+    let (readings, controls, audio_worker) = audio::start_with_hosts(
+        audio::StreamFormat::new(config.buffers, audio::SAMPLE_RATE),
+        config.selected_device_id.clone(),
+        &capture_processors(&capture_hosts),
+    );
+    // never touch the elgato driver api, the wl3 driver is not the layout this code knows
+    let hardware = wave3::Controller::noop();
     let virtual_requested = config.virtual_outputs.unwrap_or([true; Bus::ALL.len()]);
     let mixer = Mixer {
         readings,
         controls,
-        audio_worker,
+        audio_worker: Some(audio_worker),
         capture_hosts,
         virtual_hosts: Default::default(),
         virtual_graph: None,
         sample_rate: audio::SAMPLE_RATE,
         hardware,
         device: None,
-        monitor_takeover_ready: std::env::var_os("OW_UNIVERSAL").is_some(),
+        monitor_takeover_ready: true,
         snapshot: None,
         active_stream_output: None,
         autosave: None,
         config,
-        import_status,
+        import_status: None,
         profiles: Default::default(),
         backup_status: None,
         hardware_restore: None,
@@ -534,7 +458,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         sound_check_vst: true,
         sound_check_speech: false,
         removing_effects: Vec::new(),
-        rack_actions: Default::default(),
         rack_target: 0,
         rack_virtual_target: None,
         routing: None,
@@ -542,14 +465,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         routing_restore: None,
         next_route_restore: Instant::now(),
         deck,
-        experimental_stream_deck,
+        experimental_stream_deck: true,
         deck_error,
         deck_profile_status: None,
         plugin_install_status: None,
-        tray: None,
-        updater: updater::Updater::new(),
-        startup: tray::StartupMode::Off,
-        startup_error: None,
         firmware_images: Vec::new(),
         device_dialog: None,
         deck_levels: None,
@@ -566,12 +485,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         virtual_requested,
         direct_headphones_requested: None,
         pending_effects_restore: false,
-        hidden_in_tray: start_hidden,
     };
-    if let Some(devices) = devices {
-        return headless::run(mixer, devices);
-    }
-    sl_ui::run(mixer, start_hidden, screenshot_dir)
+    headless::run(mixer, devices)
 }
 
 #[derive(Clone)]
@@ -637,7 +552,6 @@ pub(crate) struct Mixer {
     pub(crate) sound_check_vst: bool,
     pub(crate) sound_check_speech: bool,
     pub(crate) removing_effects: Vec<(usize, u64)>,
-    rack_actions: sl_ui::effects::RackActions,
     pub(crate) rack_target: usize,
     pub(crate) rack_virtual_target: Option<String>,
     pub(crate) routing: Option<Result<std::rc::Rc<app_routing::State>, String>>,
@@ -649,10 +563,6 @@ pub(crate) struct Mixer {
     pub(crate) deck_error: Option<String>,
     pub(crate) deck_profile_status: Option<Result<&'static str, String>>,
     pub(crate) plugin_install_status: Option<Result<String, String>>,
-    pub(crate) tray: Option<tray::Tray>,
-    pub(crate) updater: updater::Updater,
-    pub(crate) startup: tray::StartupMode,
-    pub(crate) startup_error: Option<String>,
     pub(crate) firmware_images: Vec<std::sync::Arc<wave3_firmware::Image>>,
     pub(crate) device_dialog: Option<DeviceDialog>,
     pub(crate) deck_levels: Option<stream_deck::DeckLevels>,
@@ -669,7 +579,6 @@ pub(crate) struct Mixer {
     pub(crate) virtual_requested: [bool; Bus::ALL.len()],
     pub(crate) direct_headphones_requested: Option<Bus>,
     pub(crate) pending_effects_restore: bool,
-    pub(crate) hidden_in_tray: bool,
 }
 
 fn edit_virtual_channel(
@@ -789,9 +698,6 @@ impl Mixer {
     }
 
     pub(crate) fn take_toast_message(&mut self) -> Option<String> {
-        if let Some(message) = self.rack_actions.poll() {
-            return Some(message);
-        }
         if let Some(res) = self.import_status.take() {
             return Some(match res {
                 Ok(n) => format!("Imported {n} Wave Link channels"),
@@ -820,12 +726,8 @@ impl Mixer {
     }
 
     pub(crate) fn tick_backend(&mut self) -> bool {
-        self.updater.poll();
         if self.poll_device_change() {
             return false;
-        }
-        if self.tray.as_ref().is_some_and(tray::Tray::take_resume) {
-            self.resume_after.get_or_insert_with(|| Instant::now() + Duration::from_millis(350));
         }
         if self.resume_after.is_some_and(|deadline| Instant::now() >= deadline)
             && !self.hardware_restore_in_progress()
@@ -1215,33 +1117,6 @@ impl Mixer {
         } else {
             self.deck = None;
         }
-        if self.startup == tray::StartupMode::Tray
-            && let Err(error) = tray::set_startup_mode(
-                tray::StartupMode::Tray,
-                self.experimental_stream_deck && self.config.stream_deck_enabled,
-            )
-        {
-            self.startup_error = Some(error);
-        }
-    }
-
-    pub(crate) fn install_stream_deck_plugin(&mut self) {
-        let Some(path) = find_stream_deck_plugin() else {
-            self.plugin_install_status = Some(Err(
-                "OpenWave.streamDeckPlugin not found next to OpenWave or in streamdeck-plugin/."
-                    .into(),
-            ));
-            return;
-        };
-        match open_path_in_shell(&path) {
-            Ok(()) => {
-                self.plugin_install_status = Some(Ok(format!(
-                    "Launched {}",
-                    path.file_name().unwrap_or_default().to_string_lossy()
-                )));
-            }
-            Err(error) => self.plugin_install_status = Some(Err(error)),
-        }
     }
 
     pub(crate) fn send_deck_profile(&mut self, model: deck_profile::Model) {
@@ -1595,138 +1470,6 @@ pub(crate) fn apply_speech(hardware: &wave3::Controller, config: &config::MixerC
         auto_makeup: config.speech_auto_makeup,
     });
     let _ = hardware.send(wave3::Control::Speech(strength));
-}
-
-fn find_stream_deck_plugin() -> Option<PathBuf> {
-    let mut candidates = Vec::new();
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        candidates.push(dir.join("OpenWave.streamDeckPlugin"));
-        candidates.push(dir.join("streamdeck-plugin").join("OpenWave.streamDeckPlugin"));
-    }
-    candidates.into_iter().find(|p| p.is_file())
-}
-
-fn open_path_in_shell(path: &Path) -> Result<(), String> {
-    use std::os::windows::ffi::{OsStrExt, OsStringExt};
-    use windows::Win32::UI::Shell::{
-        ASSOCF_NONE, ASSOCSTR_EXECUTABLE, AssocQueryStringW, ShellExecuteW,
-    };
-    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    use windows::core::{PCWSTR, PWSTR, w};
-
-    let mut handler_buf = [0u16; 1024];
-    let mut handler_len = handler_buf.len() as u32;
-    let assoc = unsafe {
-        AssocQueryStringW(
-            ASSOCF_NONE,
-            ASSOCSTR_EXECUTABLE,
-            w!(".streamDeckPlugin"),
-            w!("open"),
-            Some(PWSTR(handler_buf.as_mut_ptr())),
-            &mut handler_len,
-        )
-    };
-    let is_stream_deck = assoc.is_ok()
-        && handler_len > 1
-        && Path::new(&std::ffi::OsString::from_wide(
-            &handler_buf[..(handler_len as usize).saturating_sub(1)],
-        ))
-        .file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n.eq_ignore_ascii_case("StreamDeck.exe"));
-    if !is_stream_deck {
-        return Err(
-            "Elgato Stream Deck is not installed or not associated with .streamDeckPlugin files"
-                .into(),
-        );
-    }
-
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
-    let result = unsafe {
-        ShellExecuteW(
-            None,
-            w!("open"),
-            PCWSTR(wide.as_ptr()),
-            PCWSTR::null(),
-            PCWSTR::null(),
-            SW_SHOWNORMAL,
-        )
-    };
-    if (result.0 as isize) <= 32 {
-        Err(format!("Windows could not open {} (code {})", path.display(), result.0 as isize))
-    } else {
-        Ok(())
-    }
-}
-
-pub(crate) fn write_rgba_png(
-    path: &Path,
-    width: u32,
-    height: u32,
-    rgba: &[u8],
-) -> std::io::Result<()> {
-    let row_bytes = 1 + (width as usize) * 4;
-    let mut raw = Vec::with_capacity(row_bytes * height as usize);
-    for y in 0..height as usize {
-        raw.push(0u8);
-        let row_start = y * (width as usize) * 4;
-        raw.extend_from_slice(&rgba[row_start..row_start + (width as usize) * 4]);
-    }
-
-    let mut zlib = Vec::with_capacity(raw.len() + (raw.len() / 65535 + 1) * 5 + 6);
-    zlib.push(0x78);
-    zlib.push(0x01);
-    let mut offset = 0usize;
-    while offset < raw.len() {
-        let remaining = raw.len() - offset;
-        let chunk_len = remaining.min(65_535);
-        let is_final = offset + chunk_len == raw.len();
-        zlib.push(u8::from(is_final));
-        let len_u16 = chunk_len as u16;
-        zlib.extend_from_slice(&len_u16.to_le_bytes());
-        zlib.extend_from_slice(&(!len_u16).to_le_bytes());
-        zlib.extend_from_slice(&raw[offset..offset + chunk_len]);
-        offset += chunk_len;
-    }
-    let adler = adler32(&raw);
-    zlib.extend_from_slice(&adler.to_be_bytes());
-
-    let mut png = Vec::with_capacity(zlib.len() + 64);
-    png.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
-
-    let mut ihdr = [0u8; 13];
-    ihdr[0..4].copy_from_slice(&width.to_be_bytes());
-    ihdr[4..8].copy_from_slice(&height.to_be_bytes());
-    ihdr[8] = 8;
-    ihdr[9] = 6;
-    write_png_chunk(&mut png, b"IHDR", &ihdr);
-    write_png_chunk(&mut png, b"IDAT", &zlib);
-    write_png_chunk(&mut png, b"IEND", &[]);
-
-    std::fs::write(path, png)
-}
-
-fn write_png_chunk(out: &mut Vec<u8>, chunk_type: &[u8; 4], data: &[u8]) {
-    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
-    out.extend_from_slice(chunk_type);
-    out.extend_from_slice(data);
-    let mut hasher = crc32fast::Hasher::new();
-    hasher.update(chunk_type);
-    hasher.update(data);
-    out.extend_from_slice(&hasher.finalize().to_be_bytes());
-}
-
-fn adler32(data: &[u8]) -> u32 {
-    const MOD: u32 = 65_521;
-    let mut a: u32 = 1;
-    let mut b: u32 = 0;
-    for &byte in data {
-        a = (a + u32::from(byte)) % MOD;
-        b = (b + a) % MOD;
-    }
-    (b << 16) | a
 }
 
 fn probe_stream_playback(output: &str) -> Result<(), Box<dyn std::error::Error>> {

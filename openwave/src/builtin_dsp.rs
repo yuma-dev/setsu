@@ -1059,7 +1059,7 @@ pub struct BuiltinEffectConfig {
     pub bypass: bool,
     #[serde(default = "default_builtin_order")]
     pub order: [BuiltinKind; 3],
-    /// setsu's eq, free bands. runs right after the fixed four band `eq` the slint ui edits
+    /// setsu's eq, free bands. runs right after the fixed four band `eq` from wave link imports
     #[serde(default)]
     pub shape: ParametricEqConfig,
     #[serde(default)]

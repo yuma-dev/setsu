@@ -7,13 +7,6 @@ fn main() {
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-changed=assets/openwave.ico");
 
-    let slint_cfg = slint_build::CompilerConfiguration::new()
-        .with_style("fluent".into())
-        .with_bundled_translations("ui/lang");
-    println!("cargo::rerun-if-changed=ui/lang");
-    slint_build::compile_with_config("ui/app.slint", slint_cfg)
-        .expect("failed to compile ui/app.slint");
-
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }

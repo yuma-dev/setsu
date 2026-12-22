@@ -32,8 +32,8 @@ fn find<'a>(strip: &'a Strip, id: &str) -> Option<&'a SavedEffect> {
     strip.rack.iter().find(|effect| effect.id.to_string() == id)
 }
 
-// the saved order minus what is gone, plus what got in some other way: a builtin the slint ui
-// turned on goes first like it always ran, imported plugins go last
+// the saved order minus what is gone, plus what got in some other way: a builtin some
+// other way turned on goes first like it always ran, imported plugins go last
 fn order(strip: &Strip) -> Vec<String> {
     let mut order: Vec<String> = Vec::new();
     for id in &strip.mic.order {
@@ -139,7 +139,7 @@ fn set_enabled(strip: &mut Strip, id: &str, on: bool) -> Result<(), String> {
         "gate" => dsp.noise_gate.enabled = on,
         "shape" => {
             dsp.shape.enabled = on;
-            // the slint ui's four band eq sits in the same row, off means both
+            // the old four band eq sits in the same row, off means both
             dsp.eq.enabled &= on;
         }
         "even" => dsp.compressor.enabled = on,
@@ -231,7 +231,7 @@ fn edit(strip: &mut Strip, body: &Value) -> Result<Option<String>, String> {
         "remove" | "enable" | "move" | "rename" => return Err(gone()),
         other => return Err(format!("unknown op {other:?}")),
     }
-    // the rack keeps the same order, wave link exports and the slint ui read it from there
+    // the rack keeps the same order, wave link exports read it from there
     strip.rack.sort_by_key(|effect| order.iter().position(|id| *id == effect.id.to_string()));
     strip.mic.order = order;
     Ok(None)

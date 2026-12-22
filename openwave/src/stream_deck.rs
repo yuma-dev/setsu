@@ -574,7 +574,6 @@ fn dispatch(
     {
         return error(request.id, -32000, "Setsu Mix is busy");
     }
-    let _ = slint::invoke_from_event_loop(crate::sl_ui::process_deck_input);
     match result.recv_timeout(Duration::from_secs(2)) {
         Ok(Ok(value)) => json!({"jsonrpc": "2.0", "id": request.id, "result": value}),
         Ok(Err((code, message))) => error(request.id, code, message),
