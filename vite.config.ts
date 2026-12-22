@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -17,7 +18,7 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     // allow importing assets from the project root (root is src/renderer)
-    fs: { allow: [path.resolve(__dirname)] },
+    fs: { allow: [path.resolve(__dirname), realpathSync(path.join(__dirname, "node_modules/@fontsource-variable/inter"))] },
     // transform the app's import graph at server start instead of on the first page load
     // (npm run dev, and the design studio booting several frames at once)
     warmup: { clientFiles: ["./main.tsx"] },

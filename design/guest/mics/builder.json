@@ -1,0 +1,15 @@
+{
+  "body": ["Slim USB", "Compact", "Broadcast", "Pencil", "Studio"],
+  "head": ["Mesh", "Dome", "Foam", "RGB", "Ribbed", "Windscreen"],
+  "mount": ["Desk", "Yoke", "Tripod", "Hanging", "Upright", "Shock", "Bare"],
+  "finish": ["Graphite","Pearl","Lilac","Ocean","Cherry","Titanium","Ink","Gold","Copper","Blush","Mint","Cobalt","Plum","Sage","Coral","Ice"],
+  "swatches": ["#383943","#eeeaf6","#b095ee","#399caa","#db4458","#9497a4","#171820","#d5a555","#b76b41","#f2acc7","#7bdaba","#365ce3","#812e86","#849570","#fd734e","#97caff"],
+  "presets": {
+    "Slim USB": "0000",
+    "Boom mic": "2230",
+    "RGB tripod": "0321",
+    "Mini dome": "1102",
+    "Desk dynamic": "4543",
+    "Studio USB": "3457"
+  }
+}

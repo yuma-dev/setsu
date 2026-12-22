@@ -1,4 +1,5 @@
 // the studio's own ui (canvas, rails, panels). the frames inside it load setsu from the app's vite on 5173
+import { realpathSync } from "node:fs";
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'node:path';
@@ -15,6 +16,6 @@ export default defineConfig({
     host: '127.0.0.1',
     port: 5174,
     strictPort: true,
-    fs: { allow: [path.resolve(here, '..')] },
+    fs: { allow: [path.resolve(here, '..'), realpathSync(path.join(here, '..', "node_modules/@fontsource-variable/inter"))] },
   },
 });
