@@ -22,6 +22,7 @@ mod level;
 mod low_cut;
 mod mic_chain;
 mod mic_effects;
+mod mic_file;
 mod plugin_library;
 mod plugins;
 mod preset;

@@ -87,7 +87,7 @@ export default function MixPage() {
   else if (!(status?.installed ?? window.setsuMix.installed)) body = <SetupCard status={status} reload={reloadStatus} />;
   else if (!online || !state) body = <NotRunning status={status} />;
   else if (view.page === "source") {
-    body = <SourcePage key={view.fresh ? view.id : ""} state={state} id={view.id} fresh={view.fresh} back={() => setView({ page: "mixer" })} open={openSource} add={() => setAddingMic(true)} />;
+    body = <SourcePage key={view.fresh ? view.id : ""} state={state} id={view.id} fresh={view.fresh} back={() => setView({ page: "mixer" })} open={openSource} add={() => setAddingMic(true)} notice={setNotice} />;
   } else {
     body = (
       <>

@@ -9,7 +9,7 @@ const KEEP: usize = 7;
 const BEFORE: &str = "Before restore ";
 const KEEP_BEFORE: usize = 10;
 
-fn directory() -> Result<PathBuf, String> {
+pub(crate) fn directory() -> Result<PathBuf, String> {
     let path =
         config::config_path().ok_or("Windows app data is unavailable")?.with_file_name("Profiles");
     fs::create_dir_all(&path).map_err(|e| e.to_string())?;

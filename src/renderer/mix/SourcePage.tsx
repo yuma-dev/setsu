@@ -3,6 +3,7 @@ import { ChevronLeft, Pencil, Plus, Trash2 } from "lucide-react";
 import Icon from "./Icon";
 import LookEditor from "./LookEditor";
 import { call, refresh } from "./engine";
+import { MicBackup, type Notice } from "./Backup";
 import Effects from "./Effects";
 import MicPicker from "./MicPicker";
 import RecordRow from "./RecordRow";
@@ -13,11 +14,11 @@ import { APP_DRAG, AppIcon, HSlider, Toggle, addSend, setLinked, setLook, setSen
 // one page per source, reached from its settings button. identity on the left (look, name, level), the
 // chain on the right top to bottom in processing order, then the mixes it goes to. mics have their
 // picture and hardware settings on top of that, the rest the apps that play into it
-export default function SourcePage({ state, id, fresh, back, open, add }: {
+export default function SourcePage({ state, id, fresh, back, open, add, notice }: {
   state: MixState; id: string;
   /** just made, starts with its name selected */
   fresh?: boolean;
-  back(): void; open(id: string): void; add(): void;
+  back(): void; open(id: string): void; add(): void; notice(n: Notice): void;
 }) {
   const source = state.sources.find((s) => s.id === id);
   const mic = source?.kind === "mic";
@@ -97,9 +98,12 @@ export default function SourcePage({ state, id, fresh, back, open, add }: {
           <MicPicker look={source.mic} name={source.name} color={source.color} pick={(look) => void setLook(source.id, { icon: "mic-" + look })} close={() => setPicking(false)} />
         ) : null}
         <section className="sm-identity" data-kind={source.kind}>
-          <button className="sm-chip sm-lookbtn" data-panel-anchor onClick={() => setLooking(!looking)}>
-            <Pencil /> Change look
-          </button>
+          <div className="sm-idbtns">
+            {mic && source.chain ? <MicBackup key={source.id} source={source} notice={notice} /> : null}
+            <button className="sm-chip" data-panel-anchor onClick={() => setLooking(!looking)}>
+              <Pencil /> Change look
+            </button>
+          </div>
           <button className="sm-hero" data-panel-anchor onClick={mic ? picture : () => setLooking(!looking)} aria-label={mic ? "Change picture" : "Change icon"} title={mic ? "Change picture" : "Change icon"}>
             <div className="sm-hero-glow" />
             {mic ? (

@@ -254,7 +254,7 @@ impl Mixer {
         if hosted { capture_dsp(strip) } else { strip.builtin_dsp.clone() }
     }
 
-    fn apply_mic(&self, strip: usize) {
+    pub(crate) fn apply_mic(&self, strip: usize) {
         let _ = self
             .controls
             .send(audio::Control::ChannelBuiltinDsp(strip, self.capture_dsp(strip)));

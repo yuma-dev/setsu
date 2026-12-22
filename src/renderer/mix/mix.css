@@ -255,7 +255,10 @@
 .sm-micbody { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(280px, 330px) 1fr; gap: 14px; }
 .sm-identity, .sm-chain { border-radius: 14px; border: 0.5px solid var(--b); background: rgba(255, 255, 255, 0.02); padding: 16px 18px; position: relative; min-height: 0; }
 .sm-identity { display: flex; flex-direction: column; overflow-x: hidden; overflow-y: auto; }
-.sm-lookbtn { align-self: flex-end; }
+.sm-idbtns { align-self: flex-end; display: flex; gap: 8px; position: relative; }
+/* opens against the whole row, the card clips what hangs over its left edge */
+.sm-idbtns .sm-addmenu { position: static; }
+.sm-idbtns .sm-backup { top: 36px; z-index: 25; }
 .sm-lookpanel { top: 52px; left: 14px; width: 380px; z-index: 25; }
 .sm-hero { position: relative; flex: 1; min-height: 180px; display: grid; place-items: center; }
 .sm-hero-glow { position: absolute; width: 240px; height: 240px; border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, var(--tint) 34%, transparent), transparent 68%); }

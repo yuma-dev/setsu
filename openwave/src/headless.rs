@@ -5,6 +5,7 @@
 // volume and pc mix) and "wait", which answers once the deck model differs from the rev it was given
 // a source's page uses "mic_effect" (strip for a mic, source for the rest. add, remove, enable, move, rename, set, window) and "plugins", the vst scan
 // "mic_input" adds or removes a hardware mic, "inputs" lists them, "eq_preset" saves or removes one
+// "mic_file" saves one mic to a file or loads one, on another mic only its effects (mic_file.rs)
 // "backup" saves the setup to a file or restores one, a restore and mic_input end the engine so it starts on the new config
 
 use crate::wave_hid::WaveHid;
@@ -638,6 +639,8 @@ fn handle(mixer: &mut Mixer, body: &Value, wave: Option<&WaveHid>) -> Value {
                 Err(error) => json!({ "error": error }),
             }
         }
+        "mic_file" => crate::mic_file::command(mixer, body, wave)
+            .unwrap_or_else(|error| json!({ "error": error })),
         "backup" => backup(mixer, body).unwrap_or_else(|error| json!({ "error": error })),
         "mic_effect" => mixer.mic_effect(body).unwrap_or_else(|error| json!({ "error": error })),
         "mic_take" => mixer.mic_take(body).unwrap_or_else(|error| json!({ "error": error })),
