@@ -223,9 +223,12 @@ const db = (v: number) => (v > 0 ? "+" : "") + v.toFixed(v % 1 ? 1 : 0) + " dB";
 const ms = (v: number) => Math.round(v) + " ms";
 
 type Comp = MicDsp["compressor"];
+// the engine keeps f32, -20.8 comes back as -20.799999, so compare loosely
 const COMP_PRESETS: [string, Partial<Comp>][] = [
   ["Gentle", { threshold_db: -20, ratio: 2, attack_ms: 15, release_ms: 180, knee_db: 8, makeup_gain_db: 2 }],
   ["Podcast", { threshold_db: -24, ratio: 3.5, attack_ms: 8, release_ms: 140, knee_db: 6, makeup_gain_db: 5 }],
+  // RoughRider3 the way the numbers were measured, see BuiltinCompressor
+  ["Radio voice", { threshold_db: -20.8, ratio: 4, attack_ms: 10, release_ms: 250, knee_db: 0.8, makeup_gain_db: 5 }],
   ["Always loud", { threshold_db: -30, ratio: 6, attack_ms: 4, release_ms: 90, knee_db: 6, makeup_gain_db: 9 }],
 ];
 
@@ -261,7 +264,7 @@ function EvenBody({ dsp, strip }: { dsp: Dsp; strip: number }) {
       <div className="sm-presets">
         <small>Presets</small>
         {COMP_PRESETS.map(([name, preset]) => (
-          <button key={name} aria-pressed={Object.entries(preset).every(([k, v]) => c[k as keyof Comp] === v)} onClick={() => set(preset)}>
+          <button key={name} aria-pressed={Object.entries(preset).every(([k, v]) => Math.abs(Number(c[k as keyof Comp]) - Number(v)) < 0.01)} onClick={() => set(preset)}>
             {name}
           </button>
         ))}
