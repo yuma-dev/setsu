@@ -147,6 +147,35 @@ export interface LoudnessEntry {
 }
 
 /** one audio stream's level envelope, `rate` windows per second, dBFS (-90 is silence) */
+/** what ExportView sends to main/export-view.js */
+export interface ExportClipOptions {
+  clipName: string;
+  start: number;
+  end: number;
+  volume: number;
+  speed: number;
+  audioMix: unknown[] | null;
+  destination: "clipboard" | "file";
+  view: {
+    look: "orig" | "crop" | "blur" | "stack" | "framed";
+    /** 0..100 along the axis the crop can move */
+    aim: number;
+    outW: number;
+    outH: number;
+    format: "mp4" | "gif";
+    quality: "small" | "balanced" | "high" | "max";
+    discord: boolean;
+    fps: number;
+    codec: "h264" | "av1";
+    gifFps: number;
+    split: boolean;
+    ending: boolean;
+    title: string;
+    /** framed only: the card as a png data url at output size with the slot cut out */
+    card?: { png: string; slot: { x: number; y: number; w: number; h: number } } | null;
+  };
+}
+
 export interface WaveformTrack {
   ordinal: number;
   streamIndex: number;
@@ -927,6 +956,12 @@ export interface ClipsApi {
   exportVideo(...args: any[]): Promise<any>;
   exportTrimmedVideo(...args: any[]): Promise<any>;
   exportAudio(...args: any[]): Promise<any>;
+  /** the export view's copy (destination clipboard) and export (file), see main/export-view.js */
+  exportClip(opts: ExportClipOptions): Promise<{ success: boolean; error?: string; path?: string; encoder?: string; size?: number | null }>;
+  /** the folder Export saves into: dir when set, else Videos/Setsu exports */
+  exportFolder(dir?: string | null): Promise<string>;
+  exportPickFolder(current?: string | null): Promise<string | null>;
+  exportReveal(filePath: string): Promise<void>;
   openSaveDialog(...args: any[]): Promise<any>;
   revealClip(...args: any[]): Promise<any>;
   openClipFolder(): Promise<{ success: boolean; error?: string }>;

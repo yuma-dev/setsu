@@ -1,13 +1,12 @@
 import ExportProgress from './ExportProgress';
 import { memo, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
-import { ChevronLeft, ChevronRight, Copy, Maximize, Sparkle, Trash2, Upload } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, Maximize, Sparkle, Trash2, Upload } from "lucide-react";
 import type { LocalClip } from "../library/types";
 import type { ClipWaveform, Layer } from "../../types/clips";
 import { getActionFromEvent, initKeybindings } from "./keybindings";
 import {
   exportAudio,
   exportAudioWithFileSelection,
-  exportTrimmedVideo,
   exportVideoWithFileSelection,
   type ProgressFn,
 } from "./playerExport";
@@ -37,6 +36,7 @@ import {
   type GridDirection,
 } from "../library/gridNavigation";
 import ShareModal from "./ShareModal";
+import ExportView, { isExportViewBusy, type ExportViewHandle } from "./export/ExportView";
 import SpeedDrum from "./SpeedDrum";
 import FavoriteStar from "./FavoriteStar";
 import { installChromeVisibility } from "./chromeVisibility";
@@ -103,6 +103,11 @@ function VideoPlayer({ clipLocation, clips, renameClip, removeClips, markClipsWa
   const { connected: shareConnected } = useProfile();
   const { settings } = useSettings();
   const [shareOpen, setShareOpen] = useState(false);
+  // the export view (export/ExportView.tsx); the ref is how keys and the gamepad reach it
+  const [exportOpen, setExportOpen] = useState(false);
+  const exportOpenRef = useRef(false);
+  exportOpenRef.current = exportOpen;
+  const exportViewRef = useRef<ExportViewHandle | null>(null);
   const [session, setSession] = useState<OpenSession | null>(null);
   // body.player-open mirrored into state; legacy toggles it on open and every close path
   const [isOpen, setIsOpen] = useState(false);
@@ -297,7 +302,8 @@ function VideoPlayer({ clipLocation, clips, renameClip, removeClips, markClipsWa
     // gamepad: 16ms poll, button/stick routing, quit confirm, grid nav
     initGamepad({
       navigateToVideo: (direction) => navigate(direction),
-      exportDefault: () => runExport(exportTrimmedVideo),
+      // no pointer to drive the view with, so a copy with its saved settings
+      exportDefault: () => exportViewRef.current?.quickCopy(),
       exportVideo: () => runExport(exportVideoWithFileSelection),
       confirm: (options) => confirm(options),
     });
@@ -386,7 +392,7 @@ function VideoPlayer({ clipLocation, clips, renameClip, removeClips, markClipsWa
       exportAudioWithFileSelection: () => runExport(exportAudioWithFileSelection),
       exportVideoWithFileSelection: () => runExport(exportVideoWithFileSelection),
       exportAudioToClipboard: () => runExport((p) => exportAudio(null, p)),
-      exportDefault: () => runExport(exportTrimmedVideo),
+      exportDefault: () => setExportOpen((o) => !o),
       confirmAndDeleteClip: () => void handleDelete(),
       toggleFavorite: () => toggleFavoriteRef.current(),
       // player re-enables grid nav (library/gridNavigation.ts) on close while a gamepad is
@@ -563,6 +569,7 @@ function VideoPlayer({ clipLocation, clips, renameClip, removeClips, markClipsWa
   // streamed export progress fills the toast bar between the 0%/100% set by the export helpers
   useEffect(() => {
     const unsub = window.clips.onExportProgress((progress: number) => {
+      if (isExportViewBusy()) return;
       const pct = Math.max(0, Math.min(100, Number(progress) || 0));
       if (pct < 100) showExportProgress(pct, 100, false);
     });
@@ -755,6 +762,10 @@ function VideoPlayer({ clipLocation, clips, renameClip, removeClips, markClipsWa
   }, []);
 
   const glow = settings.ambientGlow;
+  useEffect(() => {
+    if (!isOpen) setExportOpen(false);
+  }, [isOpen]);
+
   const thumbUrl = session?.thumbnailPath ? `file://${session.thumbnailPath}` : null;
   useLiveGlow(getPlayerVideo, glowCanvases, thumbUrl, glow, isOpen && glow.enabled);
   const glowStyle = {
@@ -776,10 +787,15 @@ function VideoPlayer({ clipLocation, clips, renameClip, removeClips, markClipsWa
         // drag (trim, speed, mixer) released outside the frame lands its click on the backdrop
         const t = e.target as HTMLElement;
         const onBackdrop = t.id === "player-overlay" || t.id === "player-container";
-        if (onBackdrop && backdropPressRef.current) void window.legacyPlayer?.closePlayer();
+        // with the export view up the backdrop closes the view, the player stays
+        if (onBackdrop && backdropPressRef.current) {
+          if (exportOpenRef.current) setExportOpen(false);
+          else void window.legacyPlayer?.closePlayer();
+        }
         backdropPressRef.current = false;
       }}
     >
+      {/* ExportView adds .exporting and takes it off once its exit has played */}
       <div id="player-container" style={glowStyle}>
         {/* the playing video bled out behind the frame (useLiveGlow); two layers, a wide slow hue
             drift and a tight one breathing with the frame */}
@@ -856,17 +872,18 @@ function VideoPlayer({ clipLocation, clips, renameClip, removeClips, markClipsWa
                 <button
                   id="export-button"
                   type="button"
-                  title="Export (Ctrl: video file · Shift: audio to clipboard · Ctrl+Shift: audio file)"
+                  className={exportOpen ? "on" : undefined}
+                  title="Export (Ctrl: copy with your last settings, Shift: audio to clipboard, Ctrl+Shift: audio file)"
                   onClick={(e) => {
                     e.stopPropagation();
                     if (e.ctrlKey && e.shiftKey) runExport(exportAudioWithFileSelection);
-                    else if (e.ctrlKey) runExport(exportVideoWithFileSelection);
+                    else if (e.ctrlKey) exportViewRef.current?.quickCopy();
                     else if (e.shiftKey) runExport((p) => exportAudio(null, p));
-                    else runExport(exportTrimmedVideo);
+                    else setExportOpen((o) => !o);
                   }}
                 >
-                  <Copy size={12} />
-                  Copy
+                  <Download size={12} />
+                  Export
                 </button>
                 <button
                   id="share-button"
@@ -947,6 +964,18 @@ function VideoPlayer({ clipLocation, clips, renameClip, removeClips, markClipsWa
           </div>
         </div>
         </div>
+        <ExportView
+          open={exportOpen && isOpen}
+          onClose={() => setExportOpen(false)}
+          source={aspect}
+          clipName={session?.originalName ?? null}
+          createdAt={allClips.find((c) => c.originalName === session?.originalName)?.createdAt ?? null}
+          waveform={session?.waveform ?? null}
+          tracks={tracks}
+          handle={exportViewRef}
+          thumb={thumbUrl}
+          playerOpen={isOpen}
+        />
       </div>
     </div>
 

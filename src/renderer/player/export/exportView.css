@@ -1,0 +1,790 @@
+/* the export view (ExportView.tsx). every surface is the player's .pl-pill, the view continues
+   the title and actions row. #player-container.exporting re-lays the player around it */
+
+#player-container.exporting {
+  --ex-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+/* the title, actions and bar pills stay in front of the view the whole time. under it, the
+   preview passed over them while it moved from or back to the player's rect */
+#player-container.exporting .pl-stage {
+  z-index: 4;
+}
+/* with the stage in front, the layers' own pointer-events: auto would catch clicks on the preview */
+#player-container.exporting .pl-layers {
+  visibility: hidden;
+}
+/* the player's frame stays put and keeps playing, unseen; the preview canvas shows it */
+#player-container.exporting #fullscreen-player {
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+  pointer-events: none;
+}
+/* the preview takes the picture's place in the same frame, so this one can't fade */
+#player-container.exporting #video-container,
+#player-container.exporting .pl-layers,
+#player-container.exporting .video-nav-button {
+  opacity: 0;
+  pointer-events: none;
+}
+/* the player's glow hands over to the view's, which starts on the same rect. the breathing
+   animation would win over a plain opacity */
+#player-container.exporting .pl-glow {
+  animation: none;
+  opacity: 0;
+  transition: opacity 0.35s;
+}
+#player-container.exporting #video-controls {
+  opacity: 1;
+  content-visibility: visible;
+}
+#player-container.exporting .pl-bar {
+  left: var(--ex-bar-x);
+  top: var(--ex-bar-y);
+  bottom: auto;
+  width: var(--ex-bar-w);
+  transform: none;
+}
+#export-button.on {
+  background: #ffffff24;
+  color: #fff;
+}
+#player-container.exporting .pl-add,
+#player-container.exporting #fullscreen-button {
+  display: none;
+}
+
+.ex-under,
+.ex-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.ex-under {
+  z-index: -1;
+}
+/* the frame no longer covers the middle of the library. faded by the motion loop */
+.ex-dim {
+  position: absolute;
+  inset: 0;
+  background: rgba(2, 3, 5, 0.8);
+}
+.ex-layer {
+  z-index: 3;
+  font: 500 12px var(--font-sans);
+  color: #f4f4f6;
+}
+.ex-layer button {
+  font: inherit;
+  color: inherit;
+}
+.ex-layer .pl-pill {
+  position: absolute;
+}
+
+/* placed every frame by the motion loop, a css transition here would fight it */
+.ex-glow,
+.ex-frame,
+.ex-ghost {
+  position: absolute;
+}
+.ex-glow {
+  pointer-events: none;
+}
+.ex-glow-wide {
+  filter: blur(calc(var(--glow-blur, 80px) + 10px)) saturate(var(--glow-sat, 1.5));
+  opacity: calc(var(--glow-opacity, 0.7) * 0.7);
+  border-radius: 30%;
+}
+.ex-glow-frame {
+  filter: blur(calc(var(--glow-blur, 80px) * 0.4)) saturate(var(--glow-sat, 1.5));
+  opacity: var(--glow-opacity, 0.7);
+  border-radius: 24px;
+}
+
+.ex-frame {
+  pointer-events: auto;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #000;
+  box-shadow: 0 0 0 0.5px #ffffff26, 0 30px 80px #000a;
+}
+.ex-frame canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.ex-frame.grab {
+  cursor: grab;
+}
+.ex-frame.grabbing {
+  cursor: grabbing;
+}
+/* the whole recording, faint around the crop while aiming */
+.ex-ghost {
+  pointer-events: none;
+  opacity: 0;
+  border-radius: 6px;
+  transition: opacity 0.25s;
+}
+.ex-ghost.on {
+  opacity: 0.28;
+}
+.ex-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 13px;
+  background: #0a0a0cb3;
+  backdrop-filter: blur(16px);
+  border: 0.5px solid #ffffff1a;
+  font-size: 11px;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 0.2s;
+  pointer-events: none;
+}
+.ex-frame.grab:hover .ex-hint {
+  opacity: 1;
+}
+.ex-frame.grabbing .ex-hint {
+  opacity: 0;
+}
+
+/* shapes */
+.ex-shapes {
+  position: absolute;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+  animation: ex-drop 0.34s var(--ex-ease) backwards;
+}
+@keyframes ex-drop {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -6px);
+    filter: blur(6px);
+  }
+}
+.ex-layer .ex-rbar {
+  position: relative;
+  pointer-events: auto;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  padding: 0 4px;
+}
+/* the picked shape's chip, slid there by ExportView */
+.ex-lit {
+  position: absolute;
+  left: 0;
+  top: 4px;
+  width: 0;
+  height: 22px;
+  border-radius: 9px;
+  background: #ffffff24;
+  pointer-events: none;
+}
+.ex-lit[data-ready] {
+  transition: transform 0.32s var(--ex-ease), width 0.32s var(--ex-ease);
+}
+.ex-rbar > button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 22px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--color-text-secondary) !important;
+  font-size: 11.5px !important;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.ex-rbar > button:hover {
+  color: #f4f4f6 !important;
+}
+.ex-rbar > button.on {
+  color: #fff !important;
+}
+.ex-gl {
+  display: block;
+  flex: none;
+  border: 1.3px solid currentColor;
+  border-radius: 2.5px;
+  transition: background 0.2s, border-color 0.2s;
+}
+.ex-rbar > button.on .ex-gl,
+.ex-wheel.on .ex-it.cur .ex-gl {
+  background: var(--color-accent-glyph);
+  border-color: var(--color-accent-glyph);
+}
+.ex-div {
+  width: 1px;
+  height: 14px;
+  margin: 0 5px;
+  background: #ffffff1f;
+}
+.ex-wheel {
+  position: relative;
+  width: 132px;
+  height: 30px;
+  overflow: hidden;
+  cursor: ew-resize;
+  border-radius: 9px;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 28%, #000 72%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 28%, #000 72%, transparent);
+}
+.ex-roll {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 100%;
+  display: flex;
+  transition: transform 0.26s var(--ex-ease);
+}
+.ex-it {
+  width: 56px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--color-text-secondary);
+  font-size: 11.5px;
+  transition: opacity 0.2s, color 0.2s;
+}
+.ex-wheel.on .ex-it.cur {
+  color: #fff;
+}
+.ex-cap {
+  margin-top: 7px;
+  font-size: 11px;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+.ex-cap b {
+  color: var(--color-text-secondary);
+  font-weight: 500;
+}
+
+/* cards */
+.ex-col {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.ex-layer .ex-col .pl-pill {
+  position: relative;
+}
+.ex-w {
+  padding: 14px;
+  color: #f4f4f6;
+  pointer-events: auto;
+  /* backwards only, a filled animation would pin opacity and transform after it ends */
+  animation: ex-in 0.34s var(--ex-ease) backwards;
+}
+@keyframes ex-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+    filter: blur(6px);
+  }
+}
+.ex-layer.leaving,
+.ex-layer.leaving * {
+  pointer-events: none !important;
+}
+.ex-layer.leaving .ex-w {
+  animation: ex-out 0.16s ease-in forwards;
+}
+.ex-layer.leaving .ex-shapes {
+  animation: ex-rise 0.16s ease-in forwards;
+}
+@keyframes ex-out {
+  to {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+    filter: blur(6px);
+  }
+}
+@keyframes ex-rise {
+  to {
+    opacity: 0;
+    transform: translate(-50%, -6px);
+    filter: blur(6px);
+  }
+}
+/* a part that comes and goes folds its height, so what is below slides instead of jumping */
+.ex-fold {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 0.38s var(--ex-ease), opacity 0.26s ease, filter 0.26s ease;
+}
+.ex-fold > div {
+  min-height: 0;
+  overflow: hidden;
+}
+.ex-fold.shut {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  filter: blur(4px);
+  pointer-events: none;
+}
+/* a folded card also gives back the column's gap. it fades the pill, not the fold: opacity or a
+   filter on a parent would cut the pill's backdrop blur off mid-fade */
+.ex-fold.ex-card {
+  transition: grid-template-rows 0.38s var(--ex-ease), margin 0.38s var(--ex-ease);
+}
+.ex-fold.ex-card.shut {
+  margin-bottom: -10px;
+  opacity: 1;
+  filter: none;
+}
+.ex-fold.ex-card .ex-w {
+  transition: opacity 0.26s ease, filter 0.26s ease, transform 0.38s var(--ex-ease);
+}
+.ex-fold.ex-card.shut .ex-w {
+  opacity: 0;
+  filter: blur(6px);
+  transform: translateY(-6px) scale(0.98);
+}
+.ex-w h5 {
+  display: flex;
+  align-items: center;
+  margin: 0 0 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #f4f4f6;
+}
+.ex-w h5 .r {
+  margin-left: auto;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.ex-seg {
+  display: flex;
+  padding: 2px;
+  border-radius: 10px;
+  background: #ffffff0a;
+}
+.ex-seg button {
+  flex: 1;
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--color-text-secondary) !important;
+  font-size: 11.5px !important;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.ex-seg button:hover {
+  color: #f4f4f6 !important;
+}
+.ex-seg button.on {
+  background: #ffffff24;
+  color: #fff !important;
+}
+.ex-seg.fit {
+  flex: none;
+}
+.ex-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 34px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  color: var(--color-text-secondary) !important;
+}
+.ex-row .grow {
+  flex: 1;
+}
+.ex-row.click {
+  cursor: pointer;
+}
+.ex-row.off {
+  opacity: 0.4;
+  pointer-events: none;
+}
+.ex-sw {
+  position: relative;
+  width: 26px;
+  height: 15px;
+  border-radius: 8px;
+  background: #ffffff1f;
+  flex: none;
+  transition: background 0.2s;
+}
+.ex-sw::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.2s;
+}
+.on > .ex-sw,
+.ex-sw.on {
+  background: var(--color-accent);
+}
+.on > .ex-sw::after,
+.ex-sw.on::after {
+  transform: translateX(11px);
+}
+.ex-sep {
+  height: 1px;
+  margin: 8px 0;
+  background: #ffffff12;
+}
+
+.ex-qs {
+  position: relative;
+  padding: 14px 0 0;
+}
+.ex-qs .tr {
+  position: relative;
+  height: 2px;
+  margin: 0 7px;
+  border-radius: 1px;
+  background: #ffffff1f;
+}
+.ex-qs .fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: 1px;
+  background: var(--color-accent-glyph);
+  transition: width 0.2s;
+}
+.ex-qs .st {
+  position: absolute;
+  top: 50%;
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px;
+  padding: 0;
+  border: 0;
+  background: none;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.ex-qs .st i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #ffffff4d;
+}
+.ex-qs .st.past i {
+  background: transparent;
+}
+.ex-qs .knob {
+  position: absolute;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 4px #0008;
+  transition: left 0.2s;
+  pointer-events: none;
+}
+.ex-qs .lb {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 12px;
+}
+.ex-qs .lb button {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 11px !important;
+  color: var(--color-text-muted) !important;
+  cursor: pointer;
+}
+.ex-qs .lb button.on {
+  color: #fff !important;
+}
+.ex-qs.off {
+  opacity: 0.35;
+  pointer-events: none;
+}
+.ex-warn {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(240, 160, 48, 0.08);
+  color: #f3c88a;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+/* looks: thumbs at the picked shape */
+.ex-looks {
+  overflow-y: auto;
+  scrollbar-width: none;
+  transition: width 0.4s var(--ex-ease), opacity 0.24s ease, transform 0.36s var(--ex-ease), filter 0.24s ease;
+}
+.ex-looks.gone {
+  opacity: 0;
+  transform: translateX(-10px);
+  filter: blur(6px);
+  pointer-events: none;
+}
+.ex-lks {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.ex-lk {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 11px !important;
+  color: var(--color-text-muted) !important;
+  cursor: pointer;
+  transition: color 0.15s;
+}
+.ex-thumb {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  border-radius: 7px;
+  background: #07050f;
+  box-shadow: 0 0 0 0.5px #ffffff24;
+  transition: box-shadow 0.2s, width 0.4s var(--ex-ease), height 0.4s var(--ex-ease);
+}
+.ex-thumb.framed {
+  background: radial-gradient(70% 34% at 50% 50%, rgba(120, 40, 220, 0.3), rgba(61, 3, 215, 0.08) 55%, transparent 80%), #07050f;
+}
+.ex-thumb i {
+  position: absolute;
+  display: block;
+  background-repeat: no-repeat;
+}
+.ex-lk:hover {
+  color: var(--color-text-secondary) !important;
+}
+.ex-lk:hover .ex-thumb {
+  box-shadow: 0 0 0 1px #ffffff55;
+}
+.ex-lk.on {
+  color: #fff !important;
+}
+.ex-lk.on .ex-thumb {
+  box-shadow: 0 0 0 1.5px var(--color-accent-glyph);
+}
+
+/* sound: the tracks with the player's waveform, in their colors */
+.ex-trk {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.ex-trk:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.ex-trk .nm {
+  width: 92px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+  font-size: 12px;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+  transition: color 0.2s;
+}
+.ex-trk.on .nm,
+.ex-trk:hover:not(:disabled) .nm {
+  color: #f4f4f6;
+}
+.ex-trk .mini {
+  position: relative;
+  flex: 1;
+  height: 22px;
+}
+.ex-trk .mini svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+/* the buttons that do it, the plain ending line last */
+.ex-go {
+  display: flex;
+  gap: 6px;
+}
+.ex-go button {
+  position: relative;
+  flex: 1;
+  height: 36px;
+  border: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font-size: 12.5px !important;
+  font-weight: 600;
+  cursor: pointer;
+  background: #ffffff12;
+  color: #f4f4f6 !important;
+  transition: background 0.2s;
+}
+.ex-go button:hover:not(:disabled) {
+  background: #ffffff1f;
+}
+.ex-go button.pri {
+  background: var(--color-accent);
+  color: #fff !important;
+}
+.ex-go button.pri:hover:not(:disabled) {
+  background: #a84bbd;
+}
+.ex-go button:disabled {
+  cursor: default;
+}
+.ex-go .pr {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: #ffffff26;
+  transition: width 0.1s linear;
+}
+.ex-go span,
+.ex-go svg {
+  position: relative;
+}
+.ex-sum {
+  display: flex;
+  justify-content: space-between;
+  margin: 10px 1px 0;
+  font-size: 11px;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.ex-sum b {
+  color: var(--color-text-secondary);
+  font-weight: 500;
+}
+.ex-file {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid #ffffff12;
+  font-size: 11.5px;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+.ex-file-where {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  font-size: 11.5px !important;
+  color: var(--color-text-muted) !important;
+  cursor: pointer;
+}
+.ex-file-where:hover .nm {
+  color: #f4f4f6;
+}
+.ex-file .nm {
+  color: var(--color-text-secondary);
+}
+.ex-lnk {
+  margin-left: auto;
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-accent-glyph) !important;
+  cursor: pointer;
+}
+.ex-plain {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 11px !important;
+  color: #ffffff48 !important;
+  cursor: pointer;
+}
+.ex-plain .cb {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid #ffffff38;
+  display: grid;
+  place-items: center;
+  color: #ffffff70;
+}
+
+.ex-menu-catch {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+}
+.ex-menu {
+  position: absolute;
+  z-index: 2;
+  pointer-events: auto;
+  animation: ex-menu-in 0.14s ease-out both;
+}
+@keyframes ex-menu-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}

@@ -118,6 +118,8 @@ if (!app.isPackaged && process.env.CLIPS_PERF_STARTUP === '1') {
     'import-steelseries-clips',
     'export-video',
     'export-trimmed-video',
+    'export-clip',
+    'export-pick-folder',
     'clip-drag-export',
     'export-audio',
     'storage-run',
@@ -2288,6 +2290,25 @@ ipcMain.handle("export-trimmed-video", (event, clipName, start, end, volume, spe
   const callbacks = buildExportProgressCallbacks(event);
   return ffmpegModule.exportTrimmedVideo(clipName, start, end, volume, speed, getSettings, callbacks, { audioMix });
 }));
+
+ipcMain.handle("export-clip", (event, opts) => withoutWarmer(() =>
+  ffmpegModule.exportClip(opts, getSettings, buildExportProgressCallbacks(event))
+));
+
+// the folder lives in renderer settings, a save from here would be overwritten by its next write
+ipcMain.handle("export-folder", (event, dir) => require('./main/export-view').exportFolder(dir));
+
+ipcMain.handle("export-pick-folder", async (event, current) => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    defaultPath: require('./main/export-view').exportFolder(current),
+    properties: ['openDirectory', 'createDirectory']
+  });
+  return result.canceled ? null : result.filePaths[0] || null;
+});
+
+ipcMain.handle("export-reveal", (event, filePath) => {
+  if (typeof filePath === 'string' && filePath) shell.showItemInFolder(filePath);
+});
 
 ipcMain.handle("export-audio", (event, clipName, start, end, volume, speed, savePath, audioMix) => withoutWarmer(() =>
   ffmpegModule.exportAudio(clipName, start, end, volume, speed, savePath, getSettings, { audioMix })

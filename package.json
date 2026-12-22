@@ -98,6 +98,10 @@
           "ffprobe.exe",
           "ATTRIBUTION.txt"
         ]
+      },
+      {
+        "from": "assets/endings/",
+        "to": "endings/"
       }
     ],
     "win": {

@@ -1,6 +1,7 @@
 // reimplements the legacy export-manager's arg-gathering against window.clips.*; the fragile
 // encoder-fallback/benchmark/clipboard logic lives in the main process. savePath === null means clipboard
 import { baseRate } from "./layers/speed";
+import type { ExportClipOptions } from "../../types/clips";
 
 /** (current, total, isClipboard); mirrors the legacy showExportProgress */
 export type ProgressFn = (current: number, total: number, clipboard: boolean) => void;
@@ -110,6 +111,39 @@ export async function exportAudio(savePath: string | null, onProgress?: Progress
   );
   if (res?.success) onProgress?.(100, 100, clipboard);
   else throw new Error(res?.error || "Audio export failed");
+}
+
+/** the export view's copy (clipboard) or export (file) of the current trim. off holds the
+ * ordinals switched off in its sound card, for a single-track clip ordinal 0 means no sound */
+export async function exportClipView(
+  destination: "clipboard" | "file",
+  view: ExportClipOptions["view"],
+  off: number[],
+): Promise<{ path?: string; size?: number | null }> {
+  const c = ctx();
+  if (!c) throw new Error("No clip open");
+  window.clips.getFfmpegVersion().catch(() => {});
+  let mix = audioMix() as Array<{ ordinal: number }> | null;
+  if (Array.isArray(mix)) mix = mix.filter((t) => !off.includes(t.ordinal));
+  else if (off.includes(0)) mix = [];
+  const res = await window.clips.exportClip({
+    clipName: c.name,
+    start: c.start,
+    end: c.end,
+    volume: await loadVolume(c.name),
+    speed: speed(),
+    audioMix: mix,
+    destination,
+    view,
+  });
+  if (!res?.success) throw new Error(res?.error || "Export failed");
+  return res;
+}
+
+/** seconds the current trim plays for, at the clip's speed */
+export function trimSeconds(): number {
+  const c = ctx();
+  return c ? Math.max(0, c.end - c.start) / speed() : 0;
 }
 
 /** prompts for a path, then exports video there */

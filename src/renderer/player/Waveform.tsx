@@ -36,7 +36,7 @@ const smoothstep = (t: number) => {
 };
 
 /** max of the per-window peaks that fall into each bin, as 0..1.1 levels */
-function binLevels(peak: number[]): number[] {
+export function binLevels(peak: number[]): number[] {
   const out = new Array<number>(BINS).fill(0);
   const n = peak.length;
   if (n === 0) return out;
@@ -61,7 +61,7 @@ function binLevels(peak: number[]): number[] {
   });
 }
 
-function bandPath(levels: number[], amp: number, ts: number, te: number): string {
+export function bandPath(levels: number[], amp: number, ts: number, te: number): string {
   const top: string[] = [];
   const bottom: string[] = [];
   for (let i = 0; i < BINS; i++) {
@@ -76,7 +76,7 @@ function bandPath(levels: number[], amp: number, ts: number, te: number): string
 }
 
 /** the ahead-of-playhead tint: same hue, most of the saturation gone, lifted to a mid grey */
-function desaturate(hex: string): string {
+export function desaturate(hex: string): string {
   const m = /^#([0-9a-f]{6})$/i.exec(hex);
   if (!m) return "#9aa3b4";
   const v = parseInt(m[1], 16);

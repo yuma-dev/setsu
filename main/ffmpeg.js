@@ -27,6 +27,7 @@ const mp4 = require('../player-legacy/mp4');
 const logger = require('../utils/logger');
 const telemetry = require('./telemetry');
 const { logActivity } = require('../utils/activity-tracker');
+const exportView = require('./export-view');
 const NVENC_STATUS_TTL_MS = 5 * 60 * 1000;
 const DECODER_LIST_TTL_MS = 5 * 60 * 1000;
 const HWACCEL_LIST_TTL_MS = 5 * 60 * 1000;
@@ -992,6 +993,18 @@ function buildAudioMixFilterComplex({
   return parts.join(';');
 }
 
+/** keep tracks separate: one stream a track, each with the master volume and its own layers.
+ * only without sounds and speed layers, those mix into one bed */
+function buildSplitAudio(opts) {
+  const out = [];
+  opts.audioMix.forEach((track, i) => {
+    const g = buildAudioMixFilterComplex({ ...opts, audioMix: [track] });
+    if (!g) return;
+    out.push({ graph: g.replace(/\[(mt0|apost|aout)\]/g, (_, l) => `[s${i}${l}]`), label: `s${i}aout` });
+  });
+  return out;
+}
+
 async function exportVideoWithFallback(options) {
   const {
     inputPath,
@@ -1008,7 +1021,9 @@ async function exportVideoWithFallback(options) {
     onFallback,
     onDecodeFallback,
     allowAudioCopy = true,
-    emitGlobalProgress = true
+    emitGlobalProgress = true,
+    // the export view's shape, look, ending and format, see main/export-view.js
+    view = null
   } = options;
   const duration = Math.max(0.01, Number(end) - Number(start));
   // setpts and the audio retime squeeze or stretch the trim, the file runs duration / speed, speed
@@ -1022,7 +1037,11 @@ async function exportVideoWithFallback(options) {
     exportSettings?.speedPitch
   );
   const outputDuration = timeMap.outDur;
-  const resolvedTuning = resolveExportTuning(exportSettings, quality, outputDuration);
+  const ending = view && view.ending ? exportView.endingFiles(view.outW, view.outH) : null;
+  if (view && view.ending && !ending) logger.warn('[ffmpeg] ending files missing, exporting without the ending');
+  // the size goal covers the ending too
+  const totalDuration = outputDuration + (ending ? exportView.ENDING_S : 0);
+  const resolvedTuning = resolveExportTuning(exportSettings, quality, totalDuration);
   const effectiveQuality = resolvedTuning.quality;
 
   const reportProgress = (percent) => {
@@ -1099,6 +1118,7 @@ async function exportVideoWithFallback(options) {
       const sourceHeight = Number(videoStream?.height) || null;
       const sourceFps = Number(sourceRate.toFixed(2));
       const needsScaleDown = (
+        !view &&
         effectiveQuality === 'discord' &&
         Number.isFinite(sourceHeight) &&
         sourceHeight > 1080
@@ -1112,15 +1132,20 @@ async function exportVideoWithFallback(options) {
       // target from 0.017). half the frames or fewer buys the bits back
       const sizeBound = Number.isFinite(resolvedTuning.sizeCapVideoBitrateKbps)
         && resolvedTuning.targetVideoBitrateKbps <= resolvedTuning.sizeCapVideoBitrateKbps;
-      const bitsPerPixel = (resolvedTuning.targetVideoBitrateKbps * 1000) / (outW * outH * sourceRate);
-      const fpsCapped = sizeBound && sourceRate > SIZE_GOAL_CAP_FPS && bitsPerPixel < SIZE_GOAL_MIN_BPP;
-      const fps = fpsCapped ? SIZE_GOAL_CAP_FPS : sourceRate;
+      // the view picks its own frame rate and size, never above the source's rate
+      const baseRate = view ? Math.min(view.fps, sourceRate) : sourceRate;
+      const encW = view ? view.outW : outW;
+      const encH = view ? view.outH : outH;
+      const bitsPerPixel = (resolvedTuning.targetVideoBitrateKbps * 1000) / (encW * encH * baseRate);
+      const fpsCapped = sizeBound && baseRate > SIZE_GOAL_CAP_FPS && bitsPerPixel < SIZE_GOAL_MIN_BPP;
+      const fps = fpsCapped ? SIZE_GOAL_CAP_FPS : baseRate;
       // without -r the encoder takes a recorder clip's 1.2M r_frame_rate as its rate, nvenc then
       // budgets about a bit a frame and lands ~3x over the size goal. the average rate as cfr keeps
       // the frame count
       const bogusRate = parseFrameRate(videoStream?.r_frame_rate) > MAX_REAL_FPS;
-      const outputRate = fpsCapped || bogusRate ? Number(fps.toFixed(3)) : null;
-      totalFrames = Math.ceil(outputDuration * fps);
+      // the view graph ends on its own fps filter
+      const outputRate = !view && (fpsCapped || bogusRate) ? Number(fps.toFixed(3)) : null;
+      totalFrames = Math.ceil(totalDuration * fps);
       const sourceCodec = typeof videoStream?.codec_name === 'string'
         ? videoStream.codec_name.toLowerCase()
         : null;
@@ -1184,18 +1209,19 @@ async function exportVideoWithFallback(options) {
 
       const audioFilters = buildAudioFilter();
       // overlays count too, they also rule out hw decode: overlay can't take cuda frames
-      const needsVideoFilter = videoFilters.length > 0 || overlayGraph !== null || fxGraph !== null;
+      const needsVideoFilter = videoFilters.length > 0 || overlayGraph !== null || fxGraph !== null || view !== null;
       // speed layers and sounds need the graph; a single-track clip gets a mix of its one stream
       const needsAudioGraph = timeMap.segmented || sounds.length > 0;
       const firstAudio = Array.isArray(metadata.streams) ? metadata.streams.find((s) => s.codec_type === 'audio') : null;
       // a clip without audio still carries its sounds, on an empty mix
-      const mix = !Array.isArray(audioMix) && needsAudioGraph
-        ? (firstAudio ? [{ streamIndex: firstAudio.index, ordinal: 0, volume: 1 }] : sounds.length > 0 ? [] : audioMix)
+      // the view always builds a graph, the ending and split tracks hang off the mix
+      const mix = !Array.isArray(audioMix) && (needsAudioGraph || view)
+        ? (firstAudio ? [{ streamIndex: firstAudio.index, ordinal: 0, volume: 1 }] : sounds.length > 0 || view ? [] : audioMix)
         : audioMix;
       // an explicit mix from the renderer replaces the single-stream filter chain
       // with filter_complex; an *empty* mix means every track muted/hidden, so -an unless sounds play
       const audioMixProvided = Array.isArray(mix);
-      const audioMixSilent = audioMixProvided && mix.length === 0 && sounds.length === 0;
+      const audioMixSilent = Boolean(view?.gif) || (audioMixProvided && mix.length === 0 && sounds.length === 0);
       const audioFilterComplex = audioMixProvided && !audioMixSilent
         ? buildAudioMixFilterComplex({
             audioMix: mix,
@@ -1213,6 +1239,57 @@ async function exportVideoWithFallback(options) {
           })
         : null;
       const usingAudioMix = audioFilterComplex !== null || audioMixSilent;
+
+      // inputs after the sounds: the framed card and its mask, then the ending's picture and sound
+      const cardFiles = view?.cardFiles || null;
+      const cardInput = soundInput + (audioFilterComplex ? sounds.length : 0);
+      const endingInput = ending ? cardInput + (cardFiles ? 1 : 0) : null;
+      const endingSoundInput = ending && !view.gif ? endingInput + 1 : null;
+
+      // the audio graph and what gets mapped. a plain export maps [aout] when there is a graph
+      let audioGraph = audioFilterComplex;
+      let audioMaps = audioFilterComplex ? ['[aout]'] : [];
+      if (view && !view.gif) {
+        const split = view.split && mix.length > 1 && sounds.length === 0 && !timeMap.segmented
+          ? buildSplitAudio({
+              audioMix: mix,
+              effectiveVolume,
+              hasBaseVolumeChange,
+              effectiveSpeed,
+              hasSpeedChange,
+              layers,
+              start: exportStart,
+              duration,
+              tmap: timeMap
+            })
+          : [];
+        if (split.length > 1) {
+          const parts = split.map((t) => t.graph);
+          audioMaps = split.map((t) => `[${t.label}]`);
+          if (ending) {
+            // the ending's sound rides on the first track only
+            audioMaps = split.map((t, i) => {
+              parts.push(exportView.endingAudio({
+                inLabel: t.label,
+                outLabel: `ae${i}`,
+                outDur: outputDuration,
+                soundInput: endingSoundInput,
+                withSound: i === 0,
+                tag: `e${i}`
+              }));
+              return `[ae${i}]`;
+            });
+          }
+          audioGraph = parts.join(';');
+        } else if (ending) {
+          const pre = audioFilterComplex
+            ? audioFilterComplex.replace(/\[aout\]$/, '[apre]')
+            : exportView.silentBed('apre', outputDuration);
+          audioGraph = `${pre};${exportView.endingAudio({ inLabel: 'apre', outLabel: 'aout', outDur: outputDuration, soundInput: endingSoundInput })}`;
+          audioMaps = ['[aout]'];
+        }
+      }
+      const noAudioOut = audioMaps.length === 0 && audioMixSilent;
       const needsAudioFilter = !usingAudioMix && audioFilters.length > 0;
       const canAttemptHwDecode = !needsVideoFilter;
 
@@ -1229,7 +1306,7 @@ async function exportVideoWithFallback(options) {
       let audioEncoder = await getAudioEncoder();
       const shouldCopyAudio = !usingAudioMix && !needsAudioFilter && allowAudioCopy && effectiveQuality !== 'discord';
       const audioOptions = () => {
-        if (audioMixSilent) return [];
+        if (noAudioOut) return [];
         if (shouldCopyAudio) return ['-c:a copy'];
         return [`-c:a ${audioEncoder}`, `-b:a ${targetAudioBitrateKbps}k`];
       };
@@ -1272,7 +1349,7 @@ async function exportVideoWithFallback(options) {
         const command = ffmpeg(inputPath)
           .inputOptions(['-threads 0'])
           .seekInput(start)
-          .setDuration(outputDuration);
+          .setDuration(totalDuration);
 
         if (decodeMode === 'cuda_cuvid') {
           const cudaInputOptions = [
@@ -1306,8 +1383,14 @@ async function exportVideoWithFallback(options) {
         if (audioFilterComplex) {
           for (const sound of sounds) command.input(sound.path);
         }
+        // cardInput and endingInput count on this order too
+        if (cardFiles) command.input(cardFiles.card);
+        if (ending) {
+          command.input(ending.video);
+          if (endingSoundInput !== null) command.input(ending.sound);
+        }
 
-        if (audioFilterComplex || overlayGraph || fxGraph) {
+        if (audioGraph || overlayGraph || fxGraph || view) {
           // ffmpeg rejects -vf next to -filter_complex on the same stream, so video filters go
           // into the graph as [vout]; -filter_complex disables automatic mapping, maps are explicit
           const graph = [];
@@ -1321,11 +1404,31 @@ async function exportVideoWithFallback(options) {
           } else if (needsVideoFilter) {
             graph.push(`${src}${videoFilters.length ? videoFilters.join(',') : 'null'}[vout]`);
           }
-          if (audioFilterComplex) graph.push(audioFilterComplex);
+          if (view) {
+            // the clip with its layers comes out as [vpre], the view takes it from there to [vout]
+            const joined = graph.join(';');
+            const at = joined.lastIndexOf('[vout]');
+            graph.length = 0;
+            graph.push(
+              `${joined.slice(0, at)}[vpre]${joined.slice(at + 6)}`,
+              exportView.buildViewVideo({
+                inLabel: 'vpre',
+                outLabel: 'vout',
+                view: { ...view, fps },
+                srcW: sourceWidth || 1920,
+                srcH: sourceHeight || 1080,
+                outDur: outputDuration,
+                cardInput,
+                cardFiles,
+                endingInput
+              })
+            );
+          }
+          if (audioGraph) graph.push(audioGraph);
           command.outputOptions(['-filter_complex', graph.join(';'), '-map', needsVideoFilter ? '[vout]' : '0:v:0']);
-          if (audioFilterComplex) {
-            command.outputOptions(['-map', '[aout]']);
-          } else if (audioMixSilent) {
+          if (audioMaps.length > 0) {
+            for (const m of audioMaps) command.outputOptions(['-map', m]);
+          } else if (noAudioOut) {
             command.outputOptions(['-an']);
           } else {
             // a stream straight from the input can still take -af next to the graph
@@ -1385,18 +1488,26 @@ async function exportVideoWithFallback(options) {
           ? 0
           : clampNumber(baseSoftwareCrf + resolvedTuning.cqDelta, 14, 36);
 
-        const softwareOptions = [
-          '-c:v libx264',
-          `-preset ${softwarePreset}`,
-          effectiveQuality === 'lossless' ? '-crf 0' : `-crf ${softwareCrf}`,
-          '-pix_fmt yuv420p',
-          '-progress pipe:1',
-          '-stats_period 0.1'
-        ];
+        const softwareEncoder = view?.gif ? 'gif' : view?.codec === 'av1' ? 'libsvtav1' : 'libx264';
+        let softwareOptions;
+        if (softwareEncoder === 'gif') {
+          softwareOptions = ['-c:v gif', '-loop 0', '-f gif'];
+        } else if (softwareEncoder === 'libsvtav1') {
+          // preset 8 keeps a minute of 1080p60 near real time on a mid cpu
+          softwareOptions = ['-c:v libsvtav1', '-preset 8', `-crf ${exportView.av1Crf(view)}`, '-pix_fmt yuv420p'];
+        } else {
+          softwareOptions = [
+            '-c:v libx264',
+            `-preset ${softwarePreset}`,
+            effectiveQuality === 'lossless' ? '-crf 0' : `-crf ${softwareCrf}`,
+            '-pix_fmt yuv420p'
+          ];
+        }
+        softwareOptions.push('-progress pipe:1', '-stats_period 0.1');
 
         softwareOptions.push(...audioOptions());
 
-        if (effectiveQuality !== 'lossless' && Number.isFinite(targetVideoBitrateKbps)) {
+        if (softwareEncoder !== 'gif' && effectiveQuality !== 'lossless' && Number.isFinite(targetVideoBitrateKbps)) {
           softwareOptions.push(`-maxrate ${targetVideoBitrateKbps}k`);
           softwareOptions.push(`-bufsize ${Math.max(targetVideoBitrateKbps * 2, 1200)}k`);
         }
@@ -1419,7 +1530,7 @@ async function exportVideoWithFallback(options) {
             });
           })
           .on('error', (ffmpegError, stdout, stderr) => {
-            if (audioEncoder === 'aac_mf' && !audioMixSilent && !shouldCopyAudio) {
+            if (audioEncoder === 'aac_mf' && !noAudioOut && !shouldCopyAudio) {
               // the probe passed but mediafoundation can still refuse an odd rate or layout
               logger.warn(`[ffmpeg] software export failed with aac_mf, retrying with the native aac: ${ffmpegError.message}`);
               audioEncoder = 'aac';
@@ -1436,7 +1547,7 @@ async function exportVideoWithFallback(options) {
               severity: telemetry.SEVERITY.ERROR,
               context: {
                 stage: 'encode',
-                encoder: 'libx264',
+                encoder: softwareEncoder,
                 exit_code: parseFfmpegExitCode(ffmpegError),
                 ms: Date.now() - softwareStartedAtMs,
                 duration_s: Math.round(duration),
@@ -1450,6 +1561,13 @@ async function exportVideoWithFallback(options) {
           })
           .save(outputPath);
       };
+
+      // gif is software only
+      if (view?.gif) {
+        reportProgress(0);
+        runSoftwareEncode();
+        return;
+      }
 
       const nvencStatus = await getNvencStatus();
       if (!nvencStatus.available) {
@@ -1612,7 +1730,10 @@ async function exportVideoWithFallback(options) {
         if (!isCudaDecodeMode) {
           nvencQualityOptions.push('-pix_fmt yuv420p');
         }
-        command.outputOptions(nvencQualityOptions);
+        // same rate control on av1_nvenc, only ada and newer cards have it
+        command.outputOptions(view?.codec === 'av1'
+          ? nvencQualityOptions.map((o) => o === '-c:v h264_nvenc' ? '-c:v av1_nvenc' : o === '-profile:v high' ? '-profile:v main' : o)
+          : nvencQualityOptions);
 
         command.outputOptions([
           '-progress pipe:1',
@@ -1654,12 +1775,15 @@ async function exportVideoWithFallback(options) {
             logger.error('stdout:', stdout);
             logger.error('stderr:', stderr);
 
-            nvencStatusCache = {
-              available: false,
-              mode: 'software',
-              reason: err.message || 'Hardware encoding failed during export.',
-              checkedAt: Date.now()
-            };
+            // a card without av1_nvenc still has working h264 nvenc
+            if (view?.codec !== 'av1') {
+              nvencStatusCache = {
+                available: false,
+                mode: 'software',
+                reason: err.message || 'Hardware encoding failed during export.',
+                checkedAt: Date.now()
+              };
+            }
 
             usingFallback = true;
             notifyFallback();
@@ -1895,6 +2019,107 @@ async function exportTrimmedVideo(clipName, start, end, volume, speed, getSettin
     };
   } catch (error) {
     logger.error('Error exporting trimmed video:', error);
+    return { success: false, error: error.message };
+  }
+}
+
+/** the export view's copy and export. opts.view carries the shape, look, quality and ending
+ * (main/export-view.js), destination 'clipboard' or 'file'. a file goes into the export folder
+ * under the clip's title, never over an existing one */
+async function exportClip(opts, getSettings, progressCallbacks = null) {
+  const view = exportView.normalizeView(opts?.view);
+  if (!view || typeof opts.clipName !== 'string' || !opts.clipName) {
+    return { success: false, error: 'Nothing to export.' };
+  }
+  const settings = await getSettings();
+  const clipName = opts.clipName;
+  const inputPath = path.join(settings.clipLocation, clipName);
+  const toFile = opts.destination === 'file';
+  const ext = view.gif ? 'gif' : 'mp4';
+  const name = view.title || path.parse(clipName).name;
+  const { start, end, volume, speed } = opts;
+  const startedAt = Date.now();
+
+  try {
+    // the clipboard copy keeps the title as its file name, that is what discord shows
+    const work = await fs.mkdtemp(path.join(os.tmpdir(), 'setsu-export-'));
+    const outputPath = toFile
+      ? await exportView.freePath(exportView.exportFolder(settings.exportView?.folder), name, ext)
+      : path.join(work, `${exportView.safeName(name)}.${ext}`);
+    const cardFiles = await exportView.writeCard(view, work);
+    const layers = await loadExportLayers(clipName, getSettings);
+
+    const result = await exportVideoWithFallback({
+      inputPath,
+      outputPath,
+      start,
+      end,
+      volume,
+      speed,
+      quality: view.discord ? 'discord' : 'high',
+      exportSettings: { ...settings, exportPreset: exportView.presetFor(view) },
+      layers,
+      audioMix: Array.isArray(opts.audioMix) ? opts.audioMix : null,
+      view: { ...view, cardFiles },
+      onProgress: typeof progressCallbacks?.onProgress === 'function' ? progressCallbacks.onProgress : null,
+      onFallback: typeof progressCallbacks?.onFallback === 'function' ? progressCallbacks.onFallback : null,
+      onDecodeFallback: typeof progressCallbacks?.onDecodeFallback === 'function' ? progressCallbacks.onDecodeFallback : null,
+      allowAudioCopy: false,
+      emitGlobalProgress: typeof progressCallbacks?.onProgress !== 'function'
+    });
+    const usingFallback = Boolean(result?.usingFallback);
+    const pipeline = result?.pipeline || {};
+    const encoder = view.gif
+      ? 'gif'
+      : view.codec === 'av1'
+        ? (usingFallback ? 'libsvtav1' : 'av1_nvenc')
+        : (usingFallback ? 'libx264' : 'h264_nvenc');
+    logger.info(`[ffmpeg] view export (${view.look} ${view.outW}x${view.outH} ${ext}${view.ending ? ' +ending' : ''}) finished in ${((Date.now() - startedAt) / 1000).toFixed(2)}s using ${encoder}`);
+
+    if (!toFile) await copyFileToClipboard(outputPath);
+
+    const destination = toFile ? 'file' : 'clipboard';
+    logActivity('export', { clipName, format: view.gif ? 'gif' : 'video', destination, start, end, volume, speed });
+
+    const benchmark = await buildExportBenchmark({
+      mode: 'video',
+      destination,
+      outputPath,
+      startedAtMs: startedAt,
+      start,
+      end,
+      speed,
+      volume,
+      quality: pipeline.resolvedQuality,
+      requestedQuality: pipeline.requestedQuality,
+      exportPreset: pipeline.exportPreset,
+      exportSizeGoal: pipeline.exportSizeGoal,
+      exportQualityBias: pipeline.exportQualityBias,
+      exportSpeedBias: pipeline.exportSpeedBias,
+      encoder,
+      sourceWidth: pipeline.sourceWidth,
+      sourceHeight: pipeline.sourceHeight,
+      sourceFps: pipeline.sourceFps,
+      outputFps: pipeline.outputFps,
+      sourceCodec: pipeline.sourceCodec,
+      sourcePixelFormat: pipeline.sourcePixelFormat,
+      targetSizeBytes: pipeline.targetSizeBytes,
+      nominalVideoBitrateKbps: pipeline.nominalVideoBitrateKbps,
+      sizeCapVideoBitrateKbps: pipeline.sizeCapVideoBitrateKbps,
+      targetVideoBitrateKbps: pipeline.targetVideoBitrateKbps,
+      targetAudioBitrateKbps: pipeline.targetAudioBitrateKbps,
+      videoFilters: pipeline.videoFilters,
+      audioFilters: pipeline.audioFilters
+    });
+    reportExportBenchmark(benchmark);
+
+    let size = null;
+    try {
+      size = (await fs.stat(outputPath)).size;
+    } catch {}
+    return { success: true, path: outputPath, encoder, size, benchmark };
+  } catch (error) {
+    logger.error('Error in view export:', error);
     return { success: false, error: error.message };
   }
 }
@@ -2546,6 +2771,7 @@ module.exports = {
   exportVideo,
   exportTrimmedVideo,
   exportTrimmedVideoForShare,
+  exportClip,
   exportAudio,
   exportVideoWithFallback,
   generateScreenshot,
