@@ -1,0 +1,68 @@
+# wasapi 0.28.0 from crates.io with one addition, AudioClient::set_extra_streamflags. examples and
+# tests and the readme left out
+[package]
+edition = "2024"
+rust-version = "1.85"
+name = "wasapi"
+version = "0.28.0"
+authors = ["HEnquist <henrik.enquist@gmail.com>"]
+build = false
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+description = "Bindings for the Wasapi API on Windows"
+keywords = [
+    "audio",
+    "sound",
+    "windows",
+    "wasapi",
+]
+categories = [
+    "multimedia::audio",
+    "os::windows-apis",
+]
+license = "MIT"
+repository = "https://github.com/HEnquist/wasapi-rs"
+
+[package.metadata.docs.rs]
+default-target = "x86_64-pc-windows-msvc"
+targets = ["x86_64-pc-windows-msvc"]
+
+[lib]
+name = "wasapi"
+path = "src/lib.rs"
+
+[dependencies.log]
+version = "0.4"
+
+[dependencies.num-integer]
+version = "0.1"
+
+[dependencies.thiserror]
+version = "2.0"
+
+[dependencies.windows]
+version = "0.62.2"
+features = [
+    "Foundation",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_Foundation",
+    "Win32_Devices_FunctionDiscovery",
+    "Win32_Devices_Properties",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_Media_KernelStreaming",
+    "Win32_Media_Multimedia",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+]
+
+[dependencies.windows-core]
+version = "0.62.2"

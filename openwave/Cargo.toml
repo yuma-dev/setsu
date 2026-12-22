@@ -30,6 +30,7 @@ zip = { version = "9.9", default-features = false }
 
 [patch.crates-io]
 vst-audio-worker-sys = { path = "vendor/vst-audio-worker-sys" }
+wasapi = { path = "vendor/wasapi" }
 
 [profile.dev.package.dfn3_rs]
 opt-level = 3

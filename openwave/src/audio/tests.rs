@@ -1938,3 +1938,56 @@ fn adaptive_buffer_grows_after_a_late_source_and_not_after_a_stop() {
     plain.queue_playback(&packet[..ms], true);
     assert_eq!(plain.prime_frames, plain_base);
 }
+
+// plays a quiet tone on the device named in OW_TEST_RENDER and records this process the way discord
+// and parsec record a pc. pick an output nobody listens to
+#[test]
+#[ignore]
+fn what_the_engine_plays_is_hidden_from_a_screen_share() -> Result<(), Box<dyn std::error::Error>> {
+    wasapi::initialize_mta().ok()?;
+    let name = std::env::var("OW_TEST_RENDER")?;
+    let devices = DeviceEnumerator::new()?.get_device_collection(Direction::Render)?;
+    let device = devices
+        .into_iter()
+        .flatten()
+        .find(|d| d.get_friendlyname().is_ok_and(|label| label.contains(&name)))
+        .ok_or("no such output")?;
+    let heard = |flags: u32| -> Result<f32, Box<dyn std::error::Error>> {
+        let (client, _) = audio_client_with(&device, Direction::Render, SAMPLE_RATE, 20, flags)?;
+        let render = client.get_audiorenderclient()?;
+        client.start_stream()?;
+        let mut recorder =
+            wasapi::AudioClient::new_application_loopback_client(std::process::id(), true)?;
+        recorder.initialize_client(
+            &WaveFormat::new(32, 32, SampleType::Float, SAMPLE_RATE, 2, None),
+            Direction::Capture,
+            StreamMode::EventsShared { autoconvert: true, buffer_duration_hns: 0 },
+            None,
+        )?;
+        let _event = recorder.set_get_eventhandle()?;
+        let capture = recorder.get_audiocaptureclient()?;
+        recorder.start_stream()?;
+        let (mut at, mut peak) = (0usize, 0.0_f32);
+        let mut buffer = vec![[0.0_f32; 2]; SAMPLE_RATE];
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_millis(700) {
+            let free = client.get_available_space_in_frames()? as usize;
+            let tone: Vec<[f32; 2]> = (at..at + free)
+                .map(|i| [(i as f32 * 0.13).sin() * 0.004; 2])
+                .collect();
+            at += free;
+            render.write_to_device(bytemuck::cast_slice(&tone), None)?;
+            while let Ok((packet, _)) = read_packet(&capture, &mut buffer)
+                && !packet.is_empty()
+            {
+                peak = packet.iter().fold(peak, |peak, frame| peak.max(frame[0].abs()));
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        Ok(peak)
+    };
+    let (open, hidden) = (heard(0)?, heard(HIDE_FROM_CAPTURE)?);
+    assert!(open > 0.003, "the recording hears a normal stream: {open}");
+    assert!(hidden < 0.00001, "and not the engine: {hidden}");
+    Ok(())
+}

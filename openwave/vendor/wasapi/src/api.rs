@@ -1,0 +1,2910 @@
+use num_integer::Integer;
+use std::cmp;
+use std::collections::VecDeque;
+use std::iter::FusedIterator;
+use std::mem::{ManuallyDrop, size_of};
+use std::ops::Deref;
+use std::pin::Pin;
+use std::sync::{Arc, Condvar, Mutex};
+use std::{fmt, ptr, slice};
+use windows::Win32::Foundation::{CloseHandle, E_INVALIDARG, E_NOINTERFACE, FALSE, PROPERTYKEY};
+use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
+use windows::Win32::Media::Audio::{
+    AUDCLNT_STREAMOPTIONS, AUDCLNT_STREAMOPTIONS_AMBISONICS, AUDCLNT_STREAMOPTIONS_MATCH_FORMAT,
+    AUDCLNT_STREAMOPTIONS_NONE, AUDCLNT_STREAMOPTIONS_RAW, AUDIO_EFFECT, AUDIO_STREAM_CATEGORY,
+    AUDIOCLIENT_ACTIVATION_PARAMS, AUDIOCLIENT_ACTIVATION_PARAMS_0,
+    AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK, AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS,
+    ActivateAudioInterfaceAsync, AudioCategory_Alerts, AudioCategory_Communications,
+    AudioCategory_FarFieldSpeech, AudioCategory_ForegroundOnlyMedia, AudioCategory_GameChat,
+    AudioCategory_GameEffects, AudioCategory_GameMedia, AudioCategory_Media, AudioCategory_Movie,
+    AudioCategory_Other, AudioCategory_SoundEffects, AudioCategory_Speech,
+    AudioCategory_UniformSpeech, AudioCategory_VoiceTyping, DEVINTERFACE_AUDIO_CAPTURE,
+    DEVINTERFACE_AUDIO_RENDER, EDataFlow, ENDPOINT_HARDWARE_SUPPORT_METER,
+    ENDPOINT_HARDWARE_SUPPORT_MUTE, ENDPOINT_HARDWARE_SUPPORT_VOLUME, ERole,
+    IAcousticEchoCancellationControl, IActivateAudioInterfaceAsyncOperation,
+    IActivateAudioInterfaceCompletionHandler, IActivateAudioInterfaceCompletionHandler_Impl,
+    IAudioClient2, IAudioClient3, IAudioEffectsManager, IAudioSessionControl2,
+    IAudioSessionEnumerator, IAudioSessionManager, IAudioSessionManager2, IMMEndpoint,
+    PKEY_AudioEngine_DeviceFormat, PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
+    PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
+};
+use windows::Win32::Media::KernelStreaming::AUDIO_EFFECT_TYPE_ACOUSTIC_ECHO_CANCELLATION;
+use windows::Win32::System::Com::StructuredStorage::PropVariantClear;
+use windows::Win32::System::Com::{CoTaskMemFree, StringFromIID};
+use windows::Win32::System::Variant::VT_BLOB;
+use windows::{
+    Win32::Devices::FunctionDiscovery::{
+        PKEY_Device_DeviceDesc, PKEY_Device_FriendlyName, PKEY_DeviceInterface_FriendlyName,
+    },
+    Win32::Foundation::{HANDLE, WAIT_OBJECT_0},
+    Win32::Media::Audio::{
+        AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY, AUDCLNT_BUFFERFLAGS_SILENT,
+        AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR, AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_SHAREMODE_SHARED,
+        AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+        AUDCLNT_STREAMFLAGS_LOOPBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+        AudioSessionStateActive, AudioSessionStateExpired, AudioSessionStateInactive, DEVICE_STATE,
+        DEVICE_STATE_ACTIVE, DEVICE_STATE_DISABLED, DEVICE_STATE_NOTPRESENT,
+        DEVICE_STATE_UNPLUGGED, IAudioCaptureClient, IAudioClient, IAudioClock, IAudioRenderClient,
+        IAudioSessionControl, IAudioSessionEvents, IMMDevice, IMMDeviceCollection,
+        IMMDeviceEnumerator, IMMNotificationClient, MMDeviceEnumerator, WAVEFORMATEX,
+        WAVEFORMATEXTENSIBLE, eCapture, eCommunications, eConsole, eMultimedia, eRender,
+    },
+    Win32::Media::KernelStreaming::WAVE_FORMAT_EXTENSIBLE,
+    Win32::System::Com::StructuredStorage::{
+        PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0, PropVariantToStringAlloc,
+    },
+    Win32::System::Com::{BLOB, STGM_READ},
+    Win32::System::Com::{
+        CLSCTX_ALL, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, CoCreateInstance,
+        CoInitializeEx, CoUninitialize,
+    },
+    Win32::System::Threading::{CreateEventA, WaitForSingleObject},
+    core::{HRESULT, PCSTR},
+};
+use windows_core::{GUID, HSTRING, IUnknown, Interface, PCWSTR, PWSTR, Ref, implement};
+
+use crate::{
+    AudioSessionEvents, DeviceEventCallbacks, EventCallbacks, NotificationClient, WasapiError,
+    WaveFormat, make_channelmasks,
+};
+
+pub(crate) type WasapiRes<T> = Result<T, WasapiError>;
+
+/// Initializes COM on the calling thread in the multithreaded apartment (MTA).
+///
+/// This is a plain call to [`CoInitializeEx`] with `COINIT_MULTITHREADED`,
+/// and the `HRESULT` is returned as is.
+/// It is only a convenience, so that a small program doesn't need the `windows` crate
+/// just for this call.
+///
+/// This crate never initializes COM by itself.
+/// Initializing COM, choosing the apartment type, and keeping COM alive for as long as
+/// any object from this crate is in use are all up to the application.
+/// See [Initializing the COM Library] and [Processes, Threads, and Apartments].
+///
+/// [`CoInitializeEx`]: https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-coinitializeex
+/// [Initializing the COM Library]: https://learn.microsoft.com/en-us/windows/win32/learnwin32/initializing-the-com-library
+/// [Processes, Threads, and Apartments]: https://learn.microsoft.com/en-us/windows/win32/com/processes--threads--and-apartments
+pub fn initialize_mta() -> HRESULT {
+    unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }
+}
+
+/// Initializes COM on the calling thread in a single-threaded apartment (STA).
+///
+/// This is a plain call to [`CoInitializeEx`] with `COINIT_APARTMENTTHREADED`,
+/// and the `HRESULT` is returned as is.
+/// It is only a convenience, so that a small program doesn't need the `windows` crate
+/// just for this call.
+///
+/// This crate never initializes COM by itself.
+/// Initializing COM, choosing the apartment type, and keeping COM alive for as long as
+/// any object from this crate is in use are all up to the application.
+/// See [Initializing the COM Library] and [Processes, Threads, and Apartments].
+///
+/// [`CoInitializeEx`]: https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-coinitializeex
+/// [Initializing the COM Library]: https://learn.microsoft.com/en-us/windows/win32/learnwin32/initializing-the-com-library
+/// [Processes, Threads, and Apartments]: https://learn.microsoft.com/en-us/windows/win32/com/processes--threads--and-apartments
+pub fn initialize_sta() -> HRESULT {
+    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }
+}
+
+/// Closes COM on the calling thread.
+///
+/// This is a plain call to [`CoUninitialize`].
+/// Most programs don't need it.
+/// COM is cleaned up when the process exits,
+/// and an initialization that is never closed only keeps the COM library loaded.
+///
+/// This crate never initializes or closes COM by itself, managing COM is up to the application.
+/// See [Initializing the COM Library] and [Processes, Threads, and Apartments].
+///
+/// # Safety
+///
+/// - The call must balance an earlier successful [`initialize_mta`], [`initialize_sta`]
+///   or `CoInitializeEx` call on the same thread.
+///   A call that returned `S_FALSE` counts as successful and needs balancing too.
+/// - Every object from this crate created in the apartment must be dropped before the call,
+///   unless something else keeps the apartment alive.
+///   When the last initialization of an apartment is closed, COM tears the apartment down and
+///   may unload the libraries behind its objects.
+///   Using or dropping such an object afterwards is undefined behaviour.
+///
+/// [`CoUninitialize`]: https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-couninitialize
+/// [Initializing the COM Library]: https://learn.microsoft.com/en-us/windows/win32/learnwin32/initializing-the-com-library
+/// [Processes, Threads, and Apartments]: https://learn.microsoft.com/en-us/windows/win32/com/processes--threads--and-apartments
+pub unsafe fn deinitialize() {
+    unsafe { CoUninitialize() }
+}
+
+/// Audio direction, playback or capture.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum Direction {
+    Render,
+    Capture,
+}
+
+impl fmt::Display for Direction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Direction::Render => write!(f, "Render"),
+            Direction::Capture => write!(f, "Capture"),
+        }
+    }
+}
+
+impl TryFrom<&EDataFlow> for Direction {
+    type Error = WasapiError;
+
+    fn try_from(value: &EDataFlow) -> Result<Self, Self::Error> {
+        match value {
+            EDataFlow(0) => Ok(Self::Render),
+            EDataFlow(1) => Ok(Self::Capture),
+            // EDataFlow(2) => All/Both,
+            x => Err(WasapiError::IllegalDeviceDirection(x.0)),
+        }
+    }
+}
+impl TryFrom<EDataFlow> for Direction {
+    type Error = WasapiError;
+
+    fn try_from(value: EDataFlow) -> Result<Self, Self::Error> {
+        Self::try_from(&value)
+    }
+}
+
+impl From<&Direction> for EDataFlow {
+    fn from(value: &Direction) -> Self {
+        match value {
+            Direction::Capture => eCapture,
+            Direction::Render => eRender,
+        }
+    }
+}
+impl From<Direction> for EDataFlow {
+    fn from(value: Direction) -> Self {
+        Self::from(&value)
+    }
+}
+
+/// Wrapper for [ERole](https://learn.microsoft.com/en-us/windows/win32/api/mmdeviceapi/ne-mmdeviceapi-erole).
+/// Console is the role used by most applications
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum Role {
+    Console,
+    Multimedia,
+    Communications,
+}
+
+impl fmt::Display for Role {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Role::Console => write!(f, "Console"),
+            Role::Multimedia => write!(f, "Multimedia"),
+            Role::Communications => write!(f, "Communications"),
+        }
+    }
+}
+
+impl TryFrom<&ERole> for Role {
+    type Error = WasapiError;
+
+    fn try_from(value: &ERole) -> Result<Self, Self::Error> {
+        match value {
+            ERole(0) => Ok(Self::Console),
+            ERole(1) => Ok(Self::Multimedia),
+            ERole(2) => Ok(Self::Communications),
+            x => Err(WasapiError::IllegalDeviceRole(x.0)),
+        }
+    }
+}
+impl TryFrom<ERole> for Role {
+    type Error = WasapiError;
+
+    fn try_from(value: ERole) -> Result<Self, Self::Error> {
+        Self::try_from(&value)
+    }
+}
+
+impl From<&Role> for ERole {
+    fn from(value: &Role) -> Self {
+        match value {
+            Role::Communications => eCommunications,
+            Role::Multimedia => eMultimedia,
+            Role::Console => eConsole,
+        }
+    }
+}
+impl From<Role> for ERole {
+    fn from(value: Role) -> Self {
+        Self::from(&value)
+    }
+}
+
+/// Helper enum for initializing an [AudioClient].
+/// There are four main modes that can be specified,
+/// corresponding to the four possible combinations of sharing mode and timing.
+/// The enum variants only expose the parameters that can be set in each mode.
+///
+/// See the documentation of [AudioClient::initialize_client()]
+/// for a description of the sharing and timing modes,
+/// and how to choose between them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum StreamMode {
+    /// Shared mode using polling for timing.
+    /// The parameters that can be set are the device buffer duration (in units on 100 ns)
+    /// and whether automatic format conversion should be enabled.
+    /// The audio engine decides the period, and this cannot be changed.
+    PollingShared {
+        autoconvert: bool,
+        buffer_duration_hns: i64,
+    },
+    /// Exclusive mode using polling for timing.
+    /// Both device period and buffer duration are given, in units of 100 ns.
+    PollingExclusive {
+        buffer_duration_hns: i64,
+        period_hns: i64,
+    },
+    /// Shared mode using event driven timing.
+    /// The parameters that can be set are the device buffer duration (in units on 100 ns)
+    /// and whether automatic format conversion should be enabled.
+    /// The audio engine decides the period, and this cannot be changed.
+    EventsShared {
+        autoconvert: bool,
+        buffer_duration_hns: i64,
+    },
+    /// Exclusive mode using event driven timing.
+    /// The period and buffer duration must be set to the same value.
+    /// Only device period is given here, in units of 100 ns.
+    EventsExclusive { period_hns: i64 },
+}
+
+/// Sharemode for device.
+/// See the documentation of [AudioClient::initialize_client()]
+/// for a description of the two sharing modes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum ShareMode {
+    Shared,
+    Exclusive,
+}
+
+/// Timing mode for device.
+/// See the documentation of [AudioClient::initialize_client()]
+/// for a description of the two timing modes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum TimingMode {
+    Polling,
+    Events,
+}
+
+impl fmt::Display for ShareMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            ShareMode::Shared => write!(f, "Shared"),
+            ShareMode::Exclusive => write!(f, "Exclusive"),
+        }
+    }
+}
+
+impl fmt::Display for TimingMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            TimingMode::Polling => write!(f, "Polling"),
+            TimingMode::Events => write!(f, "Events"),
+        }
+    }
+}
+
+/// Sample type, float or integer
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum SampleType {
+    Float,
+    Int,
+}
+
+impl fmt::Display for SampleType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            SampleType::Float => write!(f, "Float"),
+            SampleType::Int => write!(f, "Int"),
+        }
+    }
+}
+
+/// Possible states for an [AudioSessionControl], an enum representing the
+/// [AudioSessionStateXxx constants](https://learn.microsoft.com/en-us/windows/win32/api/audiosessiontypes/ne-audiosessiontypes-audiosessionstate)
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum SessionState {
+    /// The audio session is active. (At least one of the streams in the session is running.)
+    Active,
+    /// The audio session is inactive. (It contains at least one stream, but none of the streams in the session is currently running.)
+    Inactive,
+    /// The audio session has expired. (It contains no streams.)
+    Expired,
+}
+
+impl fmt::Display for SessionState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            SessionState::Active => write!(f, "Active"),
+            SessionState::Inactive => write!(f, "Inactive"),
+            SessionState::Expired => write!(f, "Expired"),
+        }
+    }
+}
+
+/// Possible states for an [IMMDevice], an enum representing the
+/// [DEVICE_STATE_XXX constants](https://learn.microsoft.com/en-us/windows/win32/coreaudio/device-state-xxx-constants)
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum DeviceState {
+    /// The audio endpoint device is active. That is, the audio adapter that connects to the
+    /// endpoint device is present and enabled. In addition, if the endpoint device plugs int
+    /// a jack on the adapter, then the endpoint device is plugged in.
+    Active,
+    /// The audio endpoint device is disabled. The user has disabled the device in the Windows
+    /// multimedia control panel, Mmsys.cpl
+    Disabled,
+    /// The audio endpoint device is not present because the audio adapter that connects to the
+    /// endpoint device has been removed from the system, or the user has disabled the adapter
+    /// device in Device Manager.
+    NotPresent,
+    /// The audio endpoint device is unplugged. The audio adapter that contains the jack for the
+    /// endpoint device is present and enabled, but the endpoint device is not plugged into the
+    /// jack. Only a device with jack-presence detection can be in this state.
+    Unplugged,
+}
+
+impl fmt::Display for DeviceState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            DeviceState::Active => write!(f, "Active"),
+            DeviceState::Disabled => write!(f, "Disabled"),
+            DeviceState::NotPresent => write!(f, "NotPresent"),
+            DeviceState::Unplugged => write!(f, "Unplugged"),
+        }
+    }
+}
+
+impl TryFrom<&DEVICE_STATE> for DeviceState {
+    type Error = WasapiError;
+
+    fn try_from(value: &DEVICE_STATE) -> Result<Self, Self::Error> {
+        match *value {
+            x if x == DEVICE_STATE_ACTIVE => Ok(Self::Active),
+            x if x == DEVICE_STATE_DISABLED => Ok(Self::Disabled),
+            x if x == DEVICE_STATE_NOTPRESENT => Ok(Self::NotPresent),
+            x if x == DEVICE_STATE_UNPLUGGED => Ok(Self::Unplugged),
+            x => Err(WasapiError::IllegalDeviceState(x.0)),
+        }
+    }
+}
+impl TryFrom<DEVICE_STATE> for DeviceState {
+    type Error = WasapiError;
+
+    fn try_from(value: DEVICE_STATE) -> Result<Self, Self::Error> {
+        Self::try_from(&value)
+    }
+}
+
+/// Convert a [PWSTR] that was allocated by a Windows API to a String,
+/// and free the memory that the pointer refers to.
+fn take_pwstr(pwstr: PWSTR) -> WasapiRes<String> {
+    let value = unsafe { pwstr.to_string() };
+    unsafe { CoTaskMemFree(Some(pwstr.0.cast())) };
+    Ok(value?)
+}
+
+/// Calculate a period in units of 100ns that corresponds to the given number of buffer frames at the given sample rate.
+/// See the [IAudioClient documentation](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-initialize#remarks).
+pub fn calculate_period_100ns(frames: i64, samplerate: i64) -> i64 {
+    ((10000.0 * 1000.0 / samplerate as f64 * frames as f64) + 0.5) as i64
+}
+
+/// Struct wrapping an [IMMDeviceEnumerator](https://learn.microsoft.com/en-us/windows/win32/api/mmdeviceapi/nn-mmdeviceapi-immdeviceenumerator)
+#[derive(Debug)]
+pub struct DeviceEnumerator {
+    enumerator: IMMDeviceEnumerator,
+}
+
+impl DeviceEnumerator {
+    /// Create a new [DeviceEnumerator]
+    pub fn new() -> WasapiRes<DeviceEnumerator> {
+        let enumerator: IMMDeviceEnumerator =
+            unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)? };
+        Ok(DeviceEnumerator { enumerator })
+    }
+
+    /// Get an [IMMDeviceCollection] of all active playback or capture devices
+    pub fn get_device_collection(&self, direction: Direction) -> WasapiRes<DeviceCollection> {
+        let dir: EDataFlow = direction.into();
+        let devs = unsafe {
+            self.enumerator
+                .EnumAudioEndpoints(dir, DEVICE_STATE_ACTIVE)?
+        };
+        Ok(DeviceCollection {
+            collection: devs,
+            direction,
+        })
+    }
+
+    /// Get the current default playback or capture device for the console role.
+    ///
+    /// A stream opened on this device does __not__ move to another device
+    /// if the default is changed.
+    /// For a stream that follows the default device,
+    /// see [AudioClient::new_default_device_client].
+    pub fn get_default_device(&self, direction: Direction) -> WasapiRes<Device> {
+        self.get_default_device_for_role(direction, Role::Console)
+    }
+
+    /// Get the current default playback or capture device for a specific role.
+    ///
+    /// As for [DeviceEnumerator::get_default_device], a stream opened on this device
+    /// does __not__ move to another device if the default is changed.
+    pub fn get_default_device_for_role(
+        &self,
+        direction: Direction,
+        role: Role,
+    ) -> WasapiRes<Device> {
+        let dir = direction.into();
+        let e_role = role.into();
+
+        let device = unsafe { self.enumerator.GetDefaultAudioEndpoint(dir, e_role)? };
+
+        let dev = Device { device, direction };
+        debug!("default device {:?}", dev.get_friendlyname());
+        Ok(dev)
+    }
+
+    /// Get the device of a given Id. The Id can be obtained by calling [Device::get_id()]
+    pub fn get_device(&self, device_id: &str) -> WasapiRes<Device> {
+        // Keep the HSTRING in a variable, to make sure it outlives the call to GetDevice.
+        let w_id = HSTRING::from(device_id);
+        let immdevice = unsafe { self.enumerator.GetDevice(&w_id)? };
+        let device = Device::from_immdevice(immdevice)?;
+        Ok(device)
+    }
+
+    /// Register to receive notifications when audio endpoint devices are
+    /// added or removed, when the state or properties of a device change,
+    /// or when a different device becomes the default.
+    /// Returns a [DeviceEventRegistration] struct.
+    /// The notifications are unregistered when this struct is dropped.
+    /// Make sure to store the [DeviceEventRegistration] in a variable that remains
+    /// in scope for as long as the event notifications are needed.
+    ///
+    /// The function takes ownership of the provided [DeviceEventCallbacks].
+    ///
+    /// The callbacks are called from a thread owned by the Windows audio system.
+    /// They should return quickly, and must not call back into the
+    /// [DeviceEnumerator] that they were registered on.
+    pub fn register_notification_callback(
+        &self,
+        callbacks: DeviceEventCallbacks,
+    ) -> WasapiRes<DeviceEventRegistration> {
+        let client: IMMNotificationClient = NotificationClient::new(callbacks).into();
+
+        match unsafe {
+            self.enumerator
+                .RegisterEndpointNotificationCallback(&client)
+        } {
+            Ok(()) => Ok(DeviceEventRegistration {
+                client,
+                enumerator: self.enumerator.clone(),
+            }),
+            Err(err) => Err(WasapiError::RegisterNotifications(err)),
+        }
+    }
+}
+
+/// Struct for keeping track of the registered device notifications.
+#[derive(Debug)]
+pub struct DeviceEventRegistration {
+    client: IMMNotificationClient,
+    enumerator: IMMDeviceEnumerator,
+}
+
+impl Drop for DeviceEventRegistration {
+    fn drop(&mut self) {
+        let _ = unsafe {
+            self.enumerator
+                .UnregisterEndpointNotificationCallback(&self.client)
+        };
+    }
+}
+
+/// Struct wrapping an [IMMDeviceCollection](https://docs.microsoft.com/en-us/windows/win32/api/mmdeviceapi/nn-mmdeviceapi-immdevicecollection).
+#[derive(Debug)]
+pub struct DeviceCollection {
+    collection: IMMDeviceCollection,
+    direction: Direction,
+}
+
+impl DeviceCollection {
+    /// Get the number of devices in an [IMMDeviceCollection]
+    pub fn get_nbr_devices(&self) -> WasapiRes<u32> {
+        let count = unsafe { self.collection.GetCount()? };
+        Ok(count)
+    }
+
+    /// Get a device from an [IMMDeviceCollection] using index
+    pub fn get_device_at_index(&self, idx: u32) -> WasapiRes<Device> {
+        let device = unsafe { self.collection.Item(idx)? };
+        Ok(Device {
+            device,
+            direction: self.direction,
+        })
+    }
+
+    /// Get a device from an [IMMDeviceCollection] using name
+    pub fn get_device_with_name(&self, name: &str) -> WasapiRes<Device> {
+        let count = unsafe { self.collection.GetCount()? };
+        trace!("nbr devices {count}");
+        for n in 0..count {
+            let device = self.get_device_at_index(n)?;
+            let devname = device.get_friendlyname()?;
+            if name == devname {
+                return Ok(device);
+            }
+        }
+        Err(WasapiError::DeviceNotFound(name.to_owned()))
+    }
+
+    /// Get the direction for this [DeviceCollection]
+    pub fn get_direction(&self) -> Direction {
+        self.direction
+    }
+}
+
+/// Iterator for [DeviceCollection]
+///
+/// The number of devices is read once, when the iterator is created.
+/// If reading it fails, the iterator yields that error as its only item.
+#[derive(Debug)]
+pub struct DeviceCollectionIter<'a> {
+    collection: &'a DeviceCollection,
+    index: u32,
+    count: u32,
+    error: Option<WasapiError>,
+}
+
+impl Iterator for DeviceCollectionIter<'_> {
+    type Item = WasapiRes<Device>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if let Some(err) = self.error.take() {
+            return Some(Err(err));
+        }
+        if self.index < self.count {
+            let device = self.collection.get_device_at_index(self.index);
+            self.index += 1;
+            Some(device)
+        } else {
+            None
+        }
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let remaining = (self.count - self.index) as usize + usize::from(self.error.is_some());
+        (remaining, Some(remaining))
+    }
+}
+
+impl ExactSizeIterator for DeviceCollectionIter<'_> {}
+
+impl FusedIterator for DeviceCollectionIter<'_> {}
+
+/// Implement iterator for [DeviceCollection]
+impl<'a> IntoIterator for &'a DeviceCollection {
+    type Item = WasapiRes<Device>;
+    type IntoIter = DeviceCollectionIter<'a>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        let (count, error) = match self.get_nbr_devices() {
+            Ok(count) => (count, None),
+            Err(err) => (0, Some(err)),
+        };
+        DeviceCollectionIter {
+            collection: self,
+            index: 0,
+            count,
+            error,
+        }
+    }
+}
+
+/// Struct wrapping an [IMMDevice](https://docs.microsoft.com/en-us/windows/win32/api/mmdeviceapi/nn-mmdeviceapi-immdevice).
+///
+/// Cloning is cheap, it adds a reference to the same COM object.
+#[derive(Clone, Debug)]
+pub struct Device {
+    device: IMMDevice,
+    direction: Direction,
+}
+
+impl Device {
+    /// Build a [Device] from a supplied [IMMDevice] and [Direction]
+    ///
+    /// # Safety
+    ///
+    /// The caller must ensure that the [IMMDevice]'s data flow direction
+    /// is the same as the [Direction] supplied to the function.
+    ///
+    /// Use [Device::from_immdevice], which queries the endpoint, for safe construction.
+    pub unsafe fn from_raw(device: IMMDevice, direction: Direction) -> Device {
+        Device { device, direction }
+    }
+
+    /// Attempts to build a [Device] from a supplied [IMMDevice],
+    /// querying the endpoint for its data flow direction.
+    pub fn from_immdevice(device: IMMDevice) -> WasapiRes<Device> {
+        let endpoint: IMMEndpoint = device.cast()?;
+        let direction: Direction = unsafe { endpoint.GetDataFlow()? }.try_into()?;
+
+        Ok(Device { device, direction })
+    }
+
+    /// Get an [IAudioClient] from an [IMMDevice].
+    ///
+    /// The client is tied to this endpoint.
+    /// This matters when the [Device] is the default device from
+    /// [DeviceEnumerator::get_default_device].
+    /// A stream opened this way does __not__ follow the default device.
+    /// When the user picks another default device, the stream stays on the old one,
+    /// or fails if that endpoint goes away.
+    /// This is usually not what an application that plays to or records from
+    /// "the default device" wants.
+    /// Use [AudioClient::new_default_device_client] for that,
+    /// and use this method when the stream should stay on one specific endpoint.
+    pub fn get_iaudioclient(&self) -> WasapiRes<AudioClient> {
+        let audio_client = unsafe { self.device.Activate::<IAudioClient>(CLSCTX_ALL, None)? };
+        Ok(AudioClient {
+            client: audio_client,
+            direction: self.direction,
+            sharemode: None,
+            timingmode: None,
+            bytes_per_frame: None,
+            extra_streamflags: 0,
+        })
+    }
+
+    /// Get the [DataRange](crate::DataRange)s that the driver declares for this device.
+    ///
+    /// The ranges are an upper bound on what the device supports,
+    /// see [DataRange](crate::DataRange) for the details and the limitations.
+    /// They can be used to narrow down the search of a [CapabilityProbe](crate::CapabilityProbe).
+    ///
+    /// This needs a device that is backed by a driver with a kernel streaming filter.
+    /// Being virtual is no obstacle, a virtual cable with a normal driver
+    /// declares its ranges like any sound card does.
+    /// A device without such a filter, a remote desktop endpoint for instance,
+    /// has nothing to ask, and then this returns an error or an empty list.
+    ///
+    /// This works even for a device that cannot be opened for streaming,
+    /// an unplugged headset for example, since it asks the driver and not the endpoint.
+    pub fn get_data_ranges(&self) -> WasapiRes<Vec<crate::DataRange>> {
+        crate::dataranges::read_data_ranges(&self.device, self.direction)
+    }
+
+    /// Gets an [IAudioSessionManager] from an [IMMDevice]
+    pub fn get_iaudiosessionmanager(&self) -> WasapiRes<AudioSessionManager> {
+        let session_manager = unsafe {
+            self.device
+                .Activate::<IAudioSessionManager>(CLSCTX_ALL, None)?
+        };
+        Ok(AudioSessionManager { session_manager })
+    }
+
+    /// Get the [AudioMeterInformation] for reading the peak values of this device.
+    /// This measures the combined streams of all sessions on the device.
+    pub fn get_audiometerinformation(&self) -> WasapiRes<AudioMeterInformation> {
+        let meter = unsafe {
+            self.device
+                .Activate::<IAudioMeterInformation>(CLSCTX_ALL, None)?
+        };
+        Ok(AudioMeterInformation { meter })
+    }
+
+    /// Read state from an [IMMDevice]
+    pub fn get_state(&self) -> WasapiRes<DeviceState> {
+        let state = unsafe { self.device.GetState()? };
+        trace!("state: {state:?}");
+        DeviceState::try_from(state)
+    }
+
+    /// Read the friendly name of the endpoint device (for example, "Speakers (XYZ Audio Adapter)")
+    pub fn get_friendlyname(&self) -> WasapiRes<String> {
+        self.get_string_property(&PKEY_Device_FriendlyName)
+    }
+
+    /// Read the friendly name of the audio adapter to which the endpoint device is attached (for example, "XYZ Audio Adapter")
+    pub fn get_interface_friendlyname(&self) -> WasapiRes<String> {
+        self.get_string_property(&PKEY_DeviceInterface_FriendlyName)
+    }
+
+    /// Read the device description of the endpoint device (for example, "Speakers")
+    pub fn get_description(&self) -> WasapiRes<String> {
+        self.get_string_property(&PKEY_Device_DeviceDesc)
+    }
+
+    /// Read the device format of the endpoint device, which is the format that the user has selected for the stream
+    /// that flows between the audio engine and the audio endpoint device when the device operates in shared mode.
+    pub fn get_device_format(&self) -> WasapiRes<WaveFormat> {
+        let data = self.get_blob_property(&PKEY_AudioEngine_DeviceFormat)?;
+        // PKEY_AudioEngine_DeviceFormat contains a WAVEFORMATEX/WAVEFORMATEXTENSIBLE blob:
+        // https://learn.microsoft.com/en-us/windows/win32/coreaudio/pkey-audioengine-deviceformat
+        // The blob can be byte-aligned only, so parse without creating aligned references.
+        WaveFormat::parse_from_blob_bytes(&data)
+    }
+
+    /// Read a string property from an [IMMDevice]
+    fn get_string_property(&self, key: &PROPERTYKEY) -> WasapiRes<String> {
+        self.get_property(key, Self::parse_string_property)
+    }
+
+    /// Read a BLOB property from an [IMMDevice]
+    fn get_blob_property(&self, key: &PROPERTYKEY) -> WasapiRes<Vec<u8>> {
+        self.get_property(key, Self::parse_blob_property)
+    }
+
+    /// Read a property from an [IMMDevice] and parse it
+    fn get_property<T>(
+        &self,
+        key: &PROPERTYKEY,
+        parse: impl FnOnce(&PROPVARIANT) -> WasapiRes<T>,
+    ) -> WasapiRes<T> {
+        let store = unsafe { self.device.OpenPropertyStore(STGM_READ)? };
+        let mut prop = unsafe { store.GetValue(key)? };
+        let ret = parse(&prop);
+        unsafe { PropVariantClear(&mut prop) }?;
+        ret
+    }
+
+    /// Parse a device string property to String
+    fn parse_string_property(prop: &PROPVARIANT) -> WasapiRes<String> {
+        let propstr = unsafe { PropVariantToStringAlloc(prop)? };
+        let name = take_pwstr(propstr)?;
+        trace!("name: {name}");
+        Ok(name)
+    }
+
+    /// Parse a device blob property to Vec<u8>
+    fn parse_blob_property(prop: &PROPVARIANT) -> WasapiRes<Vec<u8>> {
+        if prop.vt() != VT_BLOB {
+            return Err(windows::core::Error::from(E_INVALIDARG).into());
+        }
+        let blob = unsafe { prop.Anonymous.Anonymous.Anonymous.blob };
+        let blob_slice = unsafe { slice::from_raw_parts(blob.pBlobData, blob.cbSize as usize) };
+        let data = blob_slice.to_vec();
+        Ok(data)
+    }
+
+    /// Get the Id of an [IMMDevice]
+    pub fn get_id(&self) -> WasapiRes<String> {
+        let idstr = unsafe { self.device.GetId()? };
+        let id = take_pwstr(idstr)?;
+        trace!("id: {id}");
+        Ok(id)
+    }
+
+    /// Get the direction for this Device
+    pub fn get_direction(&self) -> Direction {
+        self.direction
+    }
+
+    /// Returns the wrapped [IMMDevice], for reaching the endpoint services that this
+    /// crate does not wrap.
+    /// `Activate` reaches any service of the endpoint, `IAudioEndpointVolume` and
+    /// `IDeviceTopology` for instance, and `OpenPropertyStore` reads any property.
+    /// It is a reference counted COM pointer, so cloning it is cheap.
+    ///
+    /// Every method of the interface is itself `unsafe`, which is where the COM rules
+    /// land.
+    /// An `IMMDevice` is neither agile nor marshalable, so it has to be used on the
+    /// apartment it was created on, and the interfaces activated from it inherit that
+    /// restriction.
+    /// A [Device] caches nothing that the interface can change, so unlike
+    /// [AudioClient::as_iaudioclient] this one needs no care beyond that.
+    pub fn as_immdevice(&self) -> &IMMDevice {
+        &self.device
+    }
+}
+
+#[implement(IActivateAudioInterfaceCompletionHandler)]
+struct Handler(Arc<(Mutex<bool>, Condvar)>);
+
+impl Handler {
+    pub fn new(object: Arc<(Mutex<bool>, Condvar)>) -> Handler {
+        Handler(object)
+    }
+}
+
+impl IActivateAudioInterfaceCompletionHandler_Impl for Handler_Impl {
+    fn ActivateCompleted(
+        &self,
+        _activateoperation: Ref<IActivateAudioInterfaceAsyncOperation>,
+    ) -> windows::core::Result<()> {
+        let (lock, cvar) = &*self.0;
+        let mut completed = lock.lock().unwrap();
+        *completed = true;
+        drop(completed);
+        cvar.notify_one();
+        Ok(())
+    }
+}
+
+/// Activate an [IAudioClient] with `ActivateAudioInterfaceAsync`, and block until done.
+///
+/// # Safety
+///
+/// `params` must be `None`, or point to a valid `PROPVARIANT`
+/// that, together with whatever it points to, stays alive until this returns.
+unsafe fn activate_iaudioclient(
+    path: PCWSTR,
+    params: Option<*const PROPVARIANT>,
+) -> WasapiRes<IAudioClient> {
+    let setup = Arc::new((Mutex::new(false), Condvar::new()));
+    let callback: IActivateAudioInterfaceCompletionHandler = Handler::new(setup.clone()).into();
+
+    let operation =
+        unsafe { ActivateAudioInterfaceAsync(path, &IAudioClient::IID, params, &callback)? };
+
+    let (lock, cvar) = &*setup;
+    let mut completed = lock.lock().unwrap();
+    while !*completed {
+        completed = cvar.wait(completed).unwrap();
+    }
+    drop(completed);
+
+    let mut audio_client: Option<IUnknown> = Default::default();
+    let mut result: HRESULT = Default::default();
+    unsafe { operation.GetActivateResult(&mut result, &mut audio_client)? };
+    result.ok()?;
+    // Always safe to unwrap once the result above is checked.
+    Ok(audio_client.unwrap().cast()?)
+}
+
+/// Struct wrapping an [IAudioClient](https://docs.microsoft.com/en-us/windows/win32/api/audioclient/nn-audioclient-iaudioclient).
+#[derive(Debug)]
+pub struct AudioClient {
+    client: IAudioClient,
+    direction: Direction,
+    sharemode: Option<ShareMode>,
+    timingmode: Option<TimingMode>,
+    bytes_per_frame: Option<usize>,
+    extra_streamflags: u32,
+}
+
+impl AudioClient {
+    /// added for setsu: flags initialize_client passes on top of its own
+    pub fn set_extra_streamflags(&mut self, flags: u32) {
+        self.extra_streamflags = flags;
+    }
+
+    /// Creates a loopback capture [AudioClient] for a specific process.
+    ///
+    /// `include_tree` is equivalent to [PROCESS_LOOPBACK_MODE](https://learn.microsoft.com/en-us/windows/win32/api/audioclientactivationparams/ne-audioclientactivationparams-process_loopback_mode).
+    /// If true, the loopback capture client will capture audio from the target process and all its child processes,
+    /// if false only audio from the target process is captured.
+    ///
+    /// On versions of Windows prior to Windows 10, the thread calling this function
+    /// must called in a COM Single-Threaded Apartment (STA).
+    ///
+    /// Additionally when calling [AudioClient::initialize_client] on the client returned by this method,
+    /// the caller must use [Direction::Capture], and [ShareMode::Shared].
+    /// Finally calls to [AudioClient::get_device_period] do not work,
+    /// however the period passed by the caller to [AudioClient::initialize_client] is irrelevant.
+    ///
+    /// # Non-functional methods
+    /// In process loopback mode, the functionality of the AudioClient is limited.
+    /// The following methods either do not work, or return incorrect results:
+    /// * `get_mixformat` just returns `Not implemented`.
+    /// * `is_supported` just returns `Not implemented` even if the format and mode work.
+    /// * `is_supported_exclusive_with_quirks` just returns `Unable to find a supported format`.
+    /// * `get_device_period` just returns `Not implemented`.
+    /// * `calculate_aligned_period_near` just returns `Not implemented` even for values that would later work.
+    /// * `get_buffer_size` returns huge values like 3131961357 but no error.
+    /// * `get_current_padding` just returns `Not implemented`.
+    /// * `get_available_space_in_frames` just returns `Client has not been initialised` even if it has.
+    /// * `get_audiorenderclient` just returns `No such interface supported`.
+    /// * `get_audiosessioncontrol` just returns `No such interface supported`.
+    /// * `get_audioclock` just returns `No such interface supported`.
+    ///
+    /// Note that [AudioClient::is_aec_supported] also needs an initialised client,
+    /// in this mode as well as in the normal one.
+    ///
+    /// # Example
+    /// Marked `no_run` because it needs a running audio service, which a build
+    /// machine may not have. The behaviour is covered by the device backed tests.
+    /// ```no_run
+    /// use wasapi::{WaveFormat, SampleType, AudioClient, Direction, StreamMode, initialize_mta};
+    /// let desired_format = WaveFormat::new(32, 32, SampleType::Float, 44100, 2, None);
+    /// let buffer_duration_hns = 200_000; // 20ms in hundreds of nanoseconds
+    /// let autoconvert = true;
+    /// let include_tree = false;
+    /// let process_id = std::process::id();
+    ///
+    /// initialize_mta().ok().unwrap(); // Don't do this on a UI thread
+    /// let mut audio_client = AudioClient::new_application_loopback_client(process_id, include_tree).unwrap();
+    /// let mode = StreamMode::EventsShared { autoconvert, buffer_duration_hns };
+    /// audio_client.initialize_client(
+    ///     &desired_format,
+    ///     Direction::Capture,
+    ///     mode,
+    ///     None,
+    /// ).unwrap();
+    /// ```
+    pub fn new_application_loopback_client(process_id: u32, include_tree: bool) -> WasapiRes<Self> {
+        unsafe {
+            // Create audio client
+            let mut audio_client_activation_params = AUDIOCLIENT_ACTIVATION_PARAMS {
+                ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
+                Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
+                    ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
+                        TargetProcessId: process_id,
+                        ProcessLoopbackMode: if include_tree {
+                            PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE
+                        } else {
+                            PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE
+                        },
+                    },
+                },
+            };
+            let pinned_params = Pin::new(&mut audio_client_activation_params);
+
+            let raw_prop = PROPVARIANT {
+                Anonymous: PROPVARIANT_0 {
+                    Anonymous: ManuallyDrop::new(PROPVARIANT_0_0 {
+                        vt: VT_BLOB,
+                        wReserved1: 0,
+                        wReserved2: 0,
+                        wReserved3: 0,
+                        Anonymous: PROPVARIANT_0_0_0 {
+                            blob: BLOB {
+                                cbSize: size_of::<AUDIOCLIENT_ACTIVATION_PARAMS>() as u32,
+                                pBlobData: std::ptr::from_mut(pinned_params.get_mut()).cast(),
+                            },
+                        },
+                    }),
+                },
+            };
+
+            let activation_prop = ManuallyDrop::new(raw_prop);
+            let pinned_prop = Pin::new(activation_prop.deref());
+            let activation_params = Some(std::ptr::from_ref(pinned_prop.get_ref()));
+
+            let audio_client =
+                activate_iaudioclient(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, activation_params)?;
+
+            Ok(AudioClient {
+                client: audio_client,
+                direction: Direction::Render,
+                sharemode: Some(ShareMode::Shared),
+                timingmode: None,
+                bytes_per_frame: None,
+                extra_streamflags: 0,
+            })
+        }
+    }
+
+    /// Creates an [AudioClient] on the default device of a direction,
+    /// with [automatic stream routing](https://learn.microsoft.com/en-us/windows/win32/coreaudio/automatic-stream-routing).
+    /// This needs Windows 10 version 1607 or later.
+    ///
+    /// A client made this way is not tied to one endpoint.
+    /// When the default device changes, Windows moves the stream over to the new one.
+    /// This differs from a client from [DeviceEnumerator::get_default_device]
+    /// (that one is opened on the current default device,
+    /// and its stream does __not__ move to another device if the default is changed).
+    ///
+    /// The client is activated with
+    /// [ActivateAudioInterfaceAsync](https://learn.microsoft.com/en-us/windows/win32/api/mmdeviceapi/nf-mmdeviceapi-activateaudiointerfaceasync),
+    /// using the `DEVINTERFACE_AUDIO_RENDER` or `DEVINTERFACE_AUDIO_CAPTURE` interface class as the device path.
+    /// The calling thread must have COM initialised,
+    /// see [initialize_mta](crate::initialize_mta) and [initialize_sta](crate::initialize_sta).
+    ///
+    /// The `direction` selects the default render or capture device,
+    /// and is what [AudioClient::get_direction] reports until the client is initialised.
+    /// A loopback capture of the default render device is set up by passing [Direction::Render] here,
+    /// and then [Direction::Capture] to [AudioClient::initialize_client],
+    /// as for a render device from the [DeviceCollection].
+    ///
+    /// The Microsoft documentation does not say which device role the stream follows,
+    /// or what a running stream sees when it is moved to a device with a different mix format.
+    ///
+    /// # Exclusive mode
+    /// Exclusive mode does not work on a client made this way.
+    /// [AudioClient::is_supported] and [AudioClient::is_supported_exclusive_with_quirks]
+    /// accept an exclusive mode format exactly as they would on the device itself,
+    /// but [AudioClient::initialize_client] then fails with `E_INVALIDARG`,
+    /// for both event driven and polled exclusive mode.
+    /// This is not documented by Microsoft, and the error is passed through as it is.
+    /// Use a [Device] from the [DeviceEnumerator] for exclusive mode.
+    ///
+    /// # Non-functional methods
+    /// There is no [Device] behind a client made this way,
+    /// so everything that needs one is unavailable.
+    /// This includes the [CapabilityProbe](crate::CapabilityProbe),
+    /// the [DataRange](crate::DataRange)s, the device state, and the endpoint properties.
+    ///
+    /// # Example
+    /// Marked `no_run` because it needs a running audio service, which a build
+    /// machine may not have. The behaviour is covered by the device backed tests.
+    /// ```no_run
+    /// use wasapi::{AudioClient, Direction, StreamMode, initialize_mta};
+    ///
+    /// initialize_mta().ok().unwrap(); // Don't do this on a UI thread
+    /// let mut audio_client = AudioClient::new_default_device_client(Direction::Render).unwrap();
+    /// let format = audio_client.get_mixformat().unwrap();
+    /// let (default_period, _min_period) = audio_client.get_device_period().unwrap();
+    /// let mode = StreamMode::EventsShared {
+    ///     autoconvert: true,
+    ///     buffer_duration_hns: default_period,
+    /// };
+    /// audio_client.initialize_client(&format, Direction::Render, mode, None).unwrap();
+    /// ```
+    pub fn new_default_device_client(direction: Direction) -> WasapiRes<Self> {
+        let class = match direction {
+            Direction::Render => DEVINTERFACE_AUDIO_RENDER,
+            Direction::Capture => DEVINTERFACE_AUDIO_CAPTURE,
+        };
+        let path = HSTRING::from(take_pwstr(unsafe { StringFromIID(&class)? })?);
+        let client = unsafe { activate_iaudioclient(PCWSTR(path.as_ptr()), None)? };
+        Ok(AudioClient::from_iaudioclient(client, direction))
+    }
+
+    /// Creates an [AudioClient] from an [IAudioClient] that has already been activated.
+    ///
+    /// This is for the cases where the device is found by some other means than the
+    /// [DeviceCollection] of this crate.
+    /// The WinRT `MediaDevice` and `DeviceInformation` classes give a device path
+    /// that can be passed to
+    /// [ActivateAudioInterfaceAsync](https://learn.microsoft.com/en-us/windows/win32/api/mmdeviceapi/nf-mmdeviceapi-activateaudiointerfaceasync),
+    /// and the resulting interface can then be wrapped here.
+    /// The streaming code of this crate works the same as for a client from
+    /// [Device::get_iaudioclient].
+    ///
+    /// The `direction` is the direction of the endpoint the client was activated from,
+    /// not the direction of the stream.
+    /// A loopback capture stream is set up by passing [Direction::Render] here,
+    /// and then [Direction::Capture] to [AudioClient::initialize_client],
+    /// exactly as for a render device from the [DeviceCollection].
+    /// Getting this wrong makes [AudioClient::initialize_client] either
+    /// return an error or silently set up the wrong kind of stream.
+    ///
+    /// The caller is responsible for COM being initialised on the thread,
+    /// see [initialize_mta](crate::initialize_mta) and [initialize_sta](crate::initialize_sta),
+    /// and for the interface having been activated on a compatible apartment.
+    ///
+    /// # Non-functional methods
+    /// There is no [Device] behind a client made this way,
+    /// so everything that needs one is unavailable.
+    /// This includes the [CapabilityProbe](crate::CapabilityProbe),
+    /// the [DataRange](crate::DataRange)s, the device state, and the endpoint properties.
+    /// Use the WinRT APIs, or whatever provided the interface, for those.
+    ///
+    /// # Example
+    /// Marked `no_run` because it needs a running audio service, which a build
+    /// machine may not have.
+    /// ```no_run
+    /// use wasapi::{AudioClient, Direction, IAudioClient, StreamMode, initialize_mta};
+    ///
+    /// # fn activate_somehow() -> IAudioClient { unimplemented!() }
+    /// initialize_mta().ok().unwrap(); // Don't do this on a UI thread
+    /// // Activate the interface in some other way, for example through
+    /// // ActivateAudioInterfaceAsync with a device path from WinRT.
+    /// let interface: IAudioClient = activate_somehow();
+    ///
+    /// let mut audio_client = AudioClient::from_iaudioclient(interface, Direction::Render);
+    /// let format = audio_client.get_mixformat().unwrap();
+    /// let (default_period, _min_period) = audio_client.get_device_period().unwrap();
+    /// let mode = StreamMode::EventsShared {
+    ///     autoconvert: true,
+    ///     buffer_duration_hns: default_period,
+    /// };
+    /// audio_client.initialize_client(&format, Direction::Render, mode, None).unwrap();
+    /// ```
+    pub fn from_iaudioclient(client: IAudioClient, direction: Direction) -> Self {
+        AudioClient {
+            client,
+            direction,
+            sharemode: None,
+            timingmode: None,
+            bytes_per_frame: None,
+            extra_streamflags: 0,
+        }
+    }
+
+    /// Returns the wrapped [IAudioClient], for reaching the parts of the interface
+    /// that this crate does not wrap.
+    /// Every method of the interface is itself `unsafe`.
+    /// It is a reference counted COM pointer, so cloning it is cheap.
+    ///
+    /// An [AudioClient] caches the direction, the sharing mode, the timing mode and
+    /// the frame size that [AudioClient::initialize_client] was called with,
+    /// and the rest of the crate trusts that cache.
+    /// Calling the interface directly goes behind it,
+    /// and nothing detects or reports the divergence.
+    ///
+    /// __Never__ call `Initialize` on this interface.
+    /// Always set the stream up with [AudioClient::initialize_client],
+    /// and use this interface only for what the crate does not cover.
+    /// Initialising it directly leaves the frame size unset,
+    /// which makes [AudioCaptureClient::read_from_device] panic and
+    /// [AudioRenderClient::write_to_device] play noise without reporting an error.
+    pub fn as_iaudioclient(&self) -> &IAudioClient {
+        &self.client
+    }
+
+    /// Get MixFormat of the device. This is the format the device uses in shared mode and should always be accepted.
+    pub fn get_mixformat(&self) -> WasapiRes<WaveFormat> {
+        let temp_fmt_ptr = unsafe { self.client.GetMixFormat()? };
+        let temp_fmt = unsafe { *temp_fmt_ptr };
+
+        let mix_format =
+            if temp_fmt.cbSize == 22 && temp_fmt.wFormatTag as u32 == WAVE_FORMAT_EXTENSIBLE {
+                let format = unsafe {
+                    WaveFormat {
+                        wave_fmt: temp_fmt_ptr.cast::<WAVEFORMATEXTENSIBLE>().read(),
+                    }
+                };
+
+                unsafe { CoTaskMemFree(Some(temp_fmt_ptr.cast())) };
+
+                format
+            } else {
+                unsafe { CoTaskMemFree(Some(temp_fmt_ptr.cast())) };
+
+                WaveFormat::from_waveformatex(temp_fmt)?
+            };
+        Ok(mix_format)
+    }
+
+    /// Check if a format is supported.
+    /// If it's directly supported, this returns Ok(None). If not, but a similar format is, then the nearest matching supported format is returned as Ok(Some(WaveFormat)).
+    ///
+    /// NOTE: For exclusive mode, this function may not always give the right result for 1- and 2-channel formats.
+    /// From the [Microsoft documentation](https://docs.microsoft.com/en-us/windows/win32/coreaudio/device-formats#specifying-the-device-format):
+    /// > For exclusive-mode formats, the method queries the device driver.
+    /// > Some device drivers will report that they support a 1-channel or 2-channel PCM format if the format is specified by a stand-alone WAVEFORMATEX structure,
+    /// > but will reject the same format if it is specified by a WAVEFORMATEXTENSIBLE structure.
+    /// > To obtain reliable results from these drivers, exclusive-mode applications should call IsFormatSupported twice for each 1-channel or 2-channel PCM format.
+    /// > One call should use a stand-alone WAVEFORMATEX structure to specify the format, and the other call should use a WAVEFORMATEXTENSIBLE structure to specify the same format.
+    ///
+    /// If the first call fails, use [WaveFormat::to_waveformatex] to get a copy of the WaveFormat in the simpler WAVEFORMATEX representation.
+    /// Then call this function again with the new WafeFormat structure.
+    /// If the driver then reports that the format is supported, use the original WaveFormat structure when calling [AudioClient::initialize_client].
+    ///
+    /// Note that [WaveFormat::to_waveformatex] returns an error for formats that a WAVEFORMATEX cannot describe without ambiguity.
+    /// A 24 bit format must never be queried as WAVEFORMATEX, since a driver may then accept it and treat it as 24 bit padded in 32 bit containers.
+    ///
+    /// See also the helper function [is_supported_exclusive_with_quirks](AudioClient::is_supported_exclusive_with_quirks).
+    pub fn is_supported(
+        &self,
+        wave_fmt: &WaveFormat,
+        sharemode: ShareMode,
+    ) -> WasapiRes<Option<WaveFormat>> {
+        let supported = match sharemode {
+            ShareMode::Exclusive => {
+                unsafe {
+                    self.client
+                        .IsFormatSupported(
+                            AUDCLNT_SHAREMODE_EXCLUSIVE,
+                            wave_fmt.as_waveformatex_ref(),
+                            None,
+                        )
+                        .ok()?
+                };
+                None
+            }
+            ShareMode::Shared => {
+                let mut supported_format: *mut WAVEFORMATEX = std::ptr::null_mut();
+                unsafe {
+                    self.client
+                        .IsFormatSupported(
+                            AUDCLNT_SHAREMODE_SHARED,
+                            wave_fmt.as_waveformatex_ref(),
+                            Some(&mut supported_format),
+                        )
+                        .ok()?
+                };
+                // Check if we got a pointer to a WAVEFORMATEX structure.
+                if supported_format.is_null() {
+                    // The pointer is still null, thus the format is supported as is.
+                    debug!("The requested format is supported");
+                    None
+                } else {
+                    // Read the structure
+                    let temp_fmt: WAVEFORMATEX = unsafe { supported_format.read() };
+                    debug!("The requested format is not supported but a simular one is");
+                    let new_fmt = if temp_fmt.cbSize == 22
+                        && temp_fmt.wFormatTag as u32 == WAVE_FORMAT_EXTENSIBLE
+                    {
+                        debug!("got the nearest matching format as a WAVEFORMATEXTENSIBLE");
+                        let temp_fmt_ext: WAVEFORMATEXTENSIBLE =
+                            unsafe { supported_format.cast::<WAVEFORMATEXTENSIBLE>().read() };
+
+                        unsafe { CoTaskMemFree(Some(supported_format.cast())) };
+
+                        WaveFormat {
+                            wave_fmt: temp_fmt_ext,
+                        }
+                    } else {
+                        unsafe { CoTaskMemFree(Some(supported_format.cast())) };
+
+                        debug!("got the nearest matching format as a WAVEFORMATEX, converting..");
+                        WaveFormat::from_waveformatex(temp_fmt)?
+                    };
+                    Some(new_fmt)
+                }
+            }
+        };
+        Ok(supported)
+    }
+
+    /// A helper function for checking if a format is supported.
+    /// It calls `is_supported` several times with different options
+    /// in order to find a format that the device accepts.
+    ///
+    /// The alternatives it tries are:
+    /// - The format as given.
+    /// - If one or two channels, try with the format as WAVEFORMATEX.
+    ///   This is skipped for formats that a WAVEFORMATEX cannot describe without ambiguity,
+    ///   such as 24 bit samples, see [WaveFormat::to_waveformatex].
+    /// - Try with different channel masks, see [make_channelmasks]:
+    ///   - If channels <= 8: Recommended mask(s) from ksmedia.h.
+    ///   - If channels <= 18: Simple mask.
+    ///   - Zero mask, which assigns no speaker positions.
+    ///     Few devices accept it, but for some it is the only one that works.
+    ///
+    /// If an accepted format is found, this is returned.
+    /// The returned format carries the mask that was accepted, which may differ
+    /// from the one that was asked for.
+    /// An error means no accepted format was found.
+    pub fn is_supported_exclusive_with_quirks(
+        &self,
+        wave_fmt: &WaveFormat,
+    ) -> WasapiRes<WaveFormat> {
+        let mut wave_fmt = wave_fmt.clone();
+        let supported_direct = self.is_supported(&wave_fmt, ShareMode::Exclusive);
+        if supported_direct.is_ok() {
+            debug!("The requested format is supported as provided");
+            return Ok(wave_fmt);
+        }
+        if wave_fmt.get_nchannels() <= 2 {
+            // The WAVEFORMATEX representation is only tried for formats where it is unambiguous,
+            // see the note on WaveFormat::to_waveformatex.
+            match wave_fmt.to_waveformatex() {
+                Ok(wave_formatex) => {
+                    debug!("Repeating query with format as WAVEFORMATEX");
+                    if self
+                        .is_supported(&wave_formatex, ShareMode::Exclusive)
+                        .is_ok()
+                    {
+                        debug!("The requested format is supported as WAVEFORMATEX");
+                        return Ok(wave_formatex);
+                    }
+                }
+                Err(err) => {
+                    debug!("Skipping query with format as WAVEFORMATEX, {err}");
+                }
+            }
+        }
+        let masks = make_channelmasks(wave_fmt.get_nchannels() as usize);
+        for mask in masks {
+            debug!("Repeating query with channel mask: {mask:#010b}");
+            wave_fmt.wave_fmt.dwChannelMask = mask;
+            if self.is_supported(&wave_fmt, ShareMode::Exclusive).is_ok() {
+                debug!("The requested format is supported with a modified mask: {mask:#010b}");
+                return Ok(wave_fmt);
+            }
+        }
+        Err(WasapiError::UnsupportedFormat)
+    }
+
+    /// Get default and minimum periods in 100-nanosecond units
+    pub fn get_device_period(&self) -> WasapiRes<(i64, i64)> {
+        let mut def_time = 0;
+        let mut min_time = 0;
+        unsafe {
+            self.client
+                .GetDevicePeriod(Some(&mut def_time), Some(&mut min_time))?
+        };
+        trace!("default period {def_time}, min period {min_time}");
+        Ok((def_time, min_time))
+    }
+
+    /// Helper function for calculating a period size in 100-nanosecond units that is near a desired value,
+    /// and always larger than the minimum value supported by the device.
+    /// The returned value leads to a device buffer size that is aligned both to the frame size of the format,
+    /// and the optional align_bytes value.
+    /// This parameter is used for devices that require the buffer size to be a multiple of a certain number of bytes.
+    /// Give None, Some(0) or Some(1) if the device has no special requirements for the alignment.
+    /// For example, all devices following the Intel High Definition Audio specification require buffer sizes in multiples of 128 bytes.
+    ///
+    /// See also the `playnoise_exclusive` example.
+    pub fn calculate_aligned_period_near(
+        &self,
+        desired_period: i64,
+        align_bytes: Option<u32>,
+        wave_fmt: &WaveFormat,
+    ) -> WasapiRes<i64> {
+        let (_default_period, min_period) = self.get_device_period()?;
+        let adjusted_desired_period = cmp::max(desired_period, min_period);
+        let frame_bytes = wave_fmt.get_blockalign();
+        let period_alignment_bytes = match align_bytes {
+            Some(0) => frame_bytes,
+            Some(bytes) => frame_bytes.lcm(&bytes),
+            None => frame_bytes,
+        };
+        let period_alignment_frames = period_alignment_bytes as i64 / frame_bytes as i64;
+        let desired_period_frames =
+            (adjusted_desired_period as f64 * wave_fmt.get_samplespersec() as f64 / 10000000.0)
+                .round() as i64;
+        let min_period_frames =
+            (min_period as f64 * wave_fmt.get_samplespersec() as f64 / 10000000.0).ceil() as i64;
+        let mut nbr_segments = desired_period_frames / period_alignment_frames;
+        if nbr_segments * period_alignment_frames < min_period_frames {
+            // Add one segment if the value got rounded down below the minimum
+            nbr_segments += 1;
+        }
+        let aligned_period = calculate_period_100ns(
+            period_alignment_frames * nbr_segments,
+            wave_fmt.get_samplespersec() as i64,
+        );
+        Ok(aligned_period)
+    }
+
+    /// Initialize an [AudioClient] for the given direction, sharemode, timing mode and format.
+    /// This method wraps [IAudioClient::Initialize()](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-initialize).
+    ///
+    /// ### Sharing mode
+    /// In WASAPI, sharing mode determines how multiple audio applications interact with the same audio endpoint.
+    /// There are two primary sharing modes: Shared and Exclusive.
+    /// #### Shared Mode ([ShareMode::Shared])
+    /// - Multiple applications can simultaneously access the audio device.
+    /// - The system's audio engine mixes the audio streams from all applications.
+    /// - The application has no control over the sample rate and format used by the device.
+    /// - The audio engine can perform automatic sample rate and format conversion,
+    ///   meaning that almost any format can be accepted.
+    ///
+    /// #### Exclusive Mode ([ShareMode::Exclusive])
+    /// - Only one application can access the audio device at a time.
+    /// - This mode provides lower latency but requires the device to support the exact audio format requested.
+    /// - The application can control the sample rate and format used by the device.
+    ///
+    /// ### Timing mode
+    /// Event-driven mode and polling mode are two different ways of handling audio buffer updates.
+    ///
+    /// #### Event-Driven Mode ([TimingMode::Events])
+    ///   - In this mode, the application registers an event handle using [AudioClient::set_get_eventhandle()].
+    ///   - The system signals this event whenever a new buffer of audio data is ready to be processed (either for rendering or capture).
+    ///   - The application's audio processing thread waits on this event ([Handle::wait_for_event()]).
+    ///   - When the event is signaled, the thread wakes up to processes the available data, and then goes back to waiting.
+    ///   - This mode is generally more efficient because the application only wakes up when there's work to do.
+    ///   - It's suitable for real-time audio applications where low latency is important.
+    ///   - This mode is not supported by all devices in exclusive mode (but all devices are supported in shared mode).
+    ///   - In exclusive mode, devices using the standard Windows USB audio driver can have issues
+    ///     with stuttering sound on playback.
+    ///
+    /// #### Polling Mode ([TimingMode::Polling])
+    ///   - In this mode, the application periodically calls [AudioClient::get_current_padding()] (for capture)
+    ///     or [AudioClient::get_available_space_in_frames()] (for playback)
+    ///     to check how much data is available or required.
+    ///   - The thread processes the data, and then goes to sleep, for example by calling [std::thread::sleep()].
+    ///   - This mode is less efficient and is more prone to glitches when running at low latency.
+    ///   - In exclusive mode, it supports more devices, and does not have the stuttering issue with USB audio devices.
+    ///
+    /// ### Audio session
+    /// `session_guid` is the `AudioSessionGuid` parameter of
+    /// [IAudioClient::Initialize()](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-initialize).
+    /// `None` puts the stream in the default session of the process, which is what most callers want.
+    /// Streams of one process that are initialized with the same GUID on the same endpoint
+    /// share one session, and the volume mixer shows one entry per session.
+    /// Giving each stream its own GUID gives each stream its own entry,
+    /// for instance to name them separately with [AudioSessionControl::set_display_name].
+    /// `Some(GUID::zeroed())` is the same as `None`.
+    /// See [Audio Sessions](https://learn.microsoft.com/en-us/windows/win32/coreaudio/audio-sessions).
+    ///
+    /// # Example
+    /// Marked `no_run` because it needs a running audio service, which a build
+    /// machine may not have. The behaviour is covered by the device backed tests.
+    /// ```no_run
+    /// use wasapi::{DeviceEnumerator, Direction, GUID, StreamMode, initialize_mta};
+    ///
+    /// initialize_mta().ok().unwrap();
+    /// let device = DeviceEnumerator::new()?.get_default_device(Direction::Render)?;
+    /// let mut client = device.get_iaudioclient()?;
+    /// let format = client.get_mixformat()?;
+    /// let (default_period, _) = client.get_device_period()?;
+    /// let mode = StreamMode::EventsShared {
+    ///     autoconvert: false,
+    ///     buffer_duration_hns: default_period,
+    /// };
+    /// // Any GUID that is stable for this stream, for example a fixed one per stream role.
+    /// let session = GUID::from_u128(0x6d3f_2a71_0c4e_4b8a_9f15_83e2_7a0b_c4d1);
+    /// client.initialize_client(&format, Direction::Render, mode, Some(session))?;
+    /// client
+    ///     .get_audiosessioncontrol()?
+    ///     .set_display_name("Notifications")?;
+    /// # Ok::<(), wasapi::WasapiError>(())
+    /// ```
+    pub fn initialize_client(
+        &mut self,
+        wavefmt: &WaveFormat,
+        direction: Direction,
+        stream_mode: StreamMode,
+        session_guid: Option<GUID>,
+    ) -> WasapiRes<()> {
+        let sharemode = match stream_mode {
+            StreamMode::PollingShared { .. } | StreamMode::EventsShared { .. } => ShareMode::Shared,
+            StreamMode::PollingExclusive { .. } | StreamMode::EventsExclusive { .. } => {
+                ShareMode::Exclusive
+            }
+        };
+        let timing = match stream_mode {
+            StreamMode::PollingShared { .. } | StreamMode::PollingExclusive { .. } => {
+                TimingMode::Polling
+            }
+            StreamMode::EventsShared { .. } | StreamMode::EventsExclusive { .. } => {
+                TimingMode::Events
+            }
+        };
+        let mut streamflags = match (self.direction, direction, sharemode) {
+            (Direction::Render, Direction::Capture, ShareMode::Shared) => {
+                AUDCLNT_STREAMFLAGS_LOOPBACK
+            }
+            (Direction::Render, Direction::Capture, ShareMode::Exclusive) => {
+                return Err(WasapiError::LoopbackWithExclusiveMode);
+            }
+            (Direction::Capture, Direction::Render, _) => {
+                return Err(WasapiError::RenderToCaptureDevice);
+            }
+            _ => 0,
+        };
+        if matches!(
+            stream_mode,
+            StreamMode::PollingShared {
+                autoconvert: true,
+                ..
+            } | StreamMode::EventsShared {
+                autoconvert: true,
+                ..
+            }
+        ) {
+            streamflags |=
+                AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+        }
+        if timing == TimingMode::Events {
+            streamflags |= AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
+        }
+        streamflags |= self.extra_streamflags;
+        let mode = match sharemode {
+            ShareMode::Exclusive => AUDCLNT_SHAREMODE_EXCLUSIVE,
+            ShareMode::Shared => AUDCLNT_SHAREMODE_SHARED,
+        };
+        let (period, buffer_duration) = match stream_mode {
+            StreamMode::PollingShared {
+                buffer_duration_hns,
+                ..
+            } => (0, buffer_duration_hns),
+            StreamMode::EventsShared {
+                buffer_duration_hns,
+                ..
+            } => (0, buffer_duration_hns),
+            StreamMode::PollingExclusive {
+                period_hns,
+                buffer_duration_hns,
+            } => (period_hns, buffer_duration_hns),
+            StreamMode::EventsExclusive { period_hns, .. } => (period_hns, period_hns),
+        };
+        unsafe {
+            self.client.Initialize(
+                mode,
+                streamflags,
+                buffer_duration,
+                period,
+                wavefmt.as_waveformatex_ref(),
+                session_guid.as_ref().map(|guid| guid as *const GUID),
+            )?;
+        }
+        self.direction = direction;
+        self.sharemode = Some(sharemode);
+        self.timingmode = Some(timing);
+        self.bytes_per_frame = Some(wavefmt.get_blockalign() as usize);
+        Ok(())
+    }
+
+    /// Create and return an event handle for an [AudioClient].
+    /// This is required when using an [AudioClient] initialized for event driven mode, [TimingMode::Events].
+    pub fn set_get_eventhandle(&self) -> WasapiRes<Handle> {
+        let h_event = unsafe { CreateEventA(None, false, false, PCSTR::null())? };
+        unsafe { self.client.SetEventHandle(h_event)? };
+        Ok(Handle { handle: h_event })
+    }
+
+    /// Get buffer size in frames,
+    /// see [IAudioClient::GetBufferSize](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-getbuffersize).
+    pub fn get_buffer_size(&self) -> WasapiRes<u32> {
+        let buffer_frame_count = unsafe { self.client.GetBufferSize()? };
+        trace!("buffer_frame_count {buffer_frame_count}");
+        Ok(buffer_frame_count)
+    }
+
+    /// Get current padding in frames.
+    /// This represents the number of frames currently in the buffer, for both capture and render devices.
+    /// The exact meaning depends on how the AudioClient was initialized, see
+    /// [IAudioClient::GetCurrentPadding](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-getcurrentpadding).
+    pub fn get_current_padding(&self) -> WasapiRes<u32> {
+        let padding_count = unsafe { self.client.GetCurrentPadding()? };
+        trace!("padding_count {padding_count}");
+        Ok(padding_count)
+    }
+
+    /// Get buffer size minus padding in frames.
+    /// Use this to find out how much free space is available in the buffer.
+    pub fn get_available_space_in_frames(&self) -> WasapiRes<u32> {
+        let frames = match (self.sharemode, self.timingmode) {
+            (Some(ShareMode::Exclusive), Some(TimingMode::Events)) => {
+                let buffer_frame_count = unsafe { self.client.GetBufferSize()? };
+                trace!("buffer_frame_count {buffer_frame_count}");
+                buffer_frame_count
+            }
+            (Some(_), Some(_)) => {
+                let padding_count = unsafe { self.client.GetCurrentPadding()? };
+                let buffer_frame_count = unsafe { self.client.GetBufferSize()? };
+
+                buffer_frame_count - padding_count
+            }
+            _ => return Err(WasapiError::ClientNotInit),
+        };
+        Ok(frames)
+    }
+
+    /// Start the stream on an [IAudioClient]
+    ///
+    /// For playback, fill the buffer with data before starting the stream,
+    /// see [Rendering a Stream](https://learn.microsoft.com/en-us/windows/win32/coreaudio/rendering-a-stream).
+    /// Use [AudioClient::get_available_space_in_frames()] to get the number of frames to write.
+    /// When using [TimingMode::Events], the event should then be waited for
+    /// at the start of the playback loop, before writing more data.
+    pub fn start_stream(&self) -> WasapiRes<()> {
+        unsafe { self.client.Start()? };
+        Ok(())
+    }
+
+    /// Stop the stream on an [IAudioClient]
+    pub fn stop_stream(&self) -> WasapiRes<()> {
+        unsafe { self.client.Stop()? };
+        Ok(())
+    }
+
+    /// Reset the stream on an [IAudioClient]
+    pub fn reset_stream(&self) -> WasapiRes<()> {
+        unsafe { self.client.Reset()? };
+        Ok(())
+    }
+
+    /// Get a rendering (playback) client
+    pub fn get_audiorenderclient(&self) -> WasapiRes<AudioRenderClient> {
+        let client = unsafe { self.client.GetService::<IAudioRenderClient>()? };
+        Ok(AudioRenderClient {
+            client,
+            bytes_per_frame: self.bytes_per_frame.unwrap_or_default(),
+        })
+    }
+
+    /// Get a capture client
+    pub fn get_audiocaptureclient(&self) -> WasapiRes<AudioCaptureClient> {
+        let client = unsafe { self.client.GetService::<IAudioCaptureClient>()? };
+        Ok(AudioCaptureClient {
+            client,
+            sharemode: self.sharemode,
+            bytes_per_frame: self.bytes_per_frame.unwrap_or_default(),
+        })
+    }
+
+    /// Get the [AudioSessionControl]
+    pub fn get_audiosessioncontrol(&self) -> WasapiRes<AudioSessionControl> {
+        let control = unsafe { self.client.GetService::<IAudioSessionControl>()? };
+        Ok(AudioSessionControl { control })
+    }
+
+    /// Get the [AudioClock]
+    pub fn get_audioclock(&self) -> WasapiRes<AudioClock> {
+        let clock = unsafe { self.client.GetService::<IAudioClock>()? };
+        Ok(AudioClock { clock })
+    }
+
+    /// Get the direction for this [AudioClient]
+    pub fn get_direction(&self) -> Direction {
+        self.direction
+    }
+
+    /// Get the sharemode for this [AudioClient].
+    /// The sharemode is decided when the client is initialized.
+    pub fn get_sharemode(&self) -> Option<ShareMode> {
+        self.sharemode
+    }
+
+    /// Get the timing mode for this [AudioClient].
+    /// The mode is decided when the client is initialized.
+    pub fn get_timing_mode(&self) -> Option<TimingMode> {
+        self.timingmode
+    }
+
+    /// Get the Acoustic Echo Cancellation Control.
+    /// If it succeeds, the capture endpoint supports control of the loopback reference endpoint for AEC.
+    pub fn get_aec_control(&self) -> WasapiRes<AcousticEchoCancellationControl> {
+        let control = unsafe {
+            self.client
+                .GetService::<IAcousticEchoCancellationControl>()?
+        };
+        Ok(AcousticEchoCancellationControl { control })
+    }
+
+    /// Get the Audio Effects Manager.
+    pub fn get_audio_effects_manager(&self) -> WasapiRes<AudioEffectsManager> {
+        let manager = unsafe { self.client.GetService::<IAudioEffectsManager>()? };
+        Ok(AudioEffectsManager { manager })
+    }
+
+    /// Set properties of the client's audio stream.
+    pub fn set_properties(&self, properties: AudioClientProperties) -> WasapiRes<()> {
+        let audio_client_2 = self.client.cast::<IAudioClient2>()?;
+        unsafe { audio_client_2.SetClientProperties(&properties.0)? };
+        Ok(())
+    }
+
+    /// Check if the Acoustic Echo Cancellation (AEC) is supported.
+    pub fn is_aec_supported(&self) -> WasapiRes<bool> {
+        if !self.is_aec_effect_present()? {
+            return Ok(false);
+        }
+
+        match unsafe { self.client.GetService::<IAcousticEchoCancellationControl>() } {
+            Ok(_) => Ok(true),
+            Err(err) if err == E_NOINTERFACE.into() => Ok(false),
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    /// Check if the Acoustic Echo Cancellation (AEC) effect is currently present.
+    fn is_aec_effect_present(&self) -> WasapiRes<bool> {
+        // IAudioEffectsManager requires Windows 11 (build 22000 or higher).
+        let audio_effects_manager = match self.get_audio_effects_manager() {
+            Ok(manager) => manager,
+            Err(WasapiError::Windows(win_err)) if win_err == E_NOINTERFACE.into() => {
+                // Audio effects manager is not supported, so clearly not present.
+                return Ok(false);
+            }
+            Err(err) => return Err(err),
+        };
+
+        if let Some(audio_effects) = audio_effects_manager.get_audio_effects()? {
+            // Check if the AEC effect is present in the list of audio effects.
+            let is_present = audio_effects
+                .iter()
+                .any(|effect| effect.id == AUDIO_EFFECT_TYPE_ACOUSTIC_ECHO_CANCELLATION);
+            return Ok(is_present);
+        }
+
+        Ok(false)
+    }
+
+    /// The buffer size limits of the hardware audio engine, in 100-nanosecond units. Only available on endpoints
+    /// that support hardware offloaded streams. Other endpoints will fail with `AUDCLNT_E_OFFLOAD_MODE_ONLY`.
+    /// Use [AudioClient::is_offload_capable] to check beforehand.
+    ///
+    /// This function does not require the [AudioClient] to be initialized.
+    ///
+    /// WASAPI docs: [IAudioClient2::GetBufferSizeLimits](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient2-getbuffersizelimits)
+    pub fn get_buffer_size_limits(
+        &self,
+        wavefmt: &WaveFormat,
+        timing_mode: TimingMode,
+    ) -> WasapiRes<(i64, i64)> {
+        let audio_client_2 = self.client.cast::<IAudioClient2>()?;
+
+        let mut min = 0;
+        let mut max = 0;
+        unsafe {
+            audio_client_2.GetBufferSizeLimits(
+                wavefmt.as_waveformatex_ref(),
+                timing_mode == TimingMode::Events,
+                &mut min,
+                &mut max,
+            )?;
+        }
+
+        Ok((min, max))
+    }
+
+    /// Whether or not this endpoint supports hardware offloaded audio stream.
+    ///
+    /// WASAPI docs: [IAudioClient2::IsOffloadCapable](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient2-isoffloadcapable)
+    pub fn is_offload_capable(&self, category: StreamCategory) -> WasapiRes<bool> {
+        let audio_client_2 = self.client.cast::<IAudioClient2>()?;
+
+        let res = unsafe { audio_client_2.IsOffloadCapable(category.into())? };
+        Ok(res.as_bool())
+    }
+
+    /// The shared mode engine's current format and period in frames.
+    ///
+    /// WASAPI docs: [IAudioClient3::GetCurrentSharedModeEnginePeriod](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient3-getcurrentsharedmodeengineperiod)
+    pub fn get_current_shared_mode_engine_period(&self) -> WasapiRes<(WaveFormat, u32)> {
+        let audio_client_3 = self.client.cast::<IAudioClient3>()?;
+
+        let mut format_ptr = ptr::null_mut();
+        let mut period = 0;
+        unsafe {
+            audio_client_3.GetCurrentSharedModeEnginePeriod(&mut format_ptr, &mut period)?;
+        }
+        let parse_result = unsafe { WaveFormat::parse(format_ptr) };
+        unsafe {
+            CoTaskMemFree(Some(format_ptr.cast()));
+        }
+        Ok((parse_result?, period))
+    }
+
+    /// The range of periods (in frames) which the shared mode engine supports for the given format.
+    ///
+    /// WASAPI docs: [IAudioClient3::GetSharedModeEnginePeriod](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient3-getsharedmodeengineperiod)
+    pub fn get_shared_mode_engine_period(
+        &self,
+        wavefmt: &WaveFormat,
+    ) -> WasapiRes<SharedModeEnginePeriod> {
+        let audio_client_3 = self.client.cast::<IAudioClient3>()?;
+
+        let mut values = SharedModeEnginePeriod {
+            default: 0,
+            fundamental: 0,
+            min: 0,
+            max: 0,
+        };
+
+        unsafe {
+            audio_client_3.GetSharedModeEnginePeriod(
+                wavefmt.as_waveformatex_ref(),
+                &mut values.default,
+                &mut values.fundamental,
+                &mut values.min,
+                &mut values.max,
+            )?;
+        }
+
+        Ok(values)
+    }
+
+    /// Initialize an [AudioClient] for a shared mode stream with the given periodicity.
+    ///
+    /// Take `period_in_frames` from [AudioClient::get_shared_mode_engine_period].
+    /// Unlike [AudioClient::initialize_client], loopback capture and automatic format conversion
+    /// are not available here.
+    ///
+    /// WASAPI docs: [IAudioClient3::InitializeSharedAudioStream](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient3-initializesharedaudiostream)
+    pub fn initialize_shared_audio_stream(
+        &mut self,
+        wavefmt: &WaveFormat,
+        timing_mode: TimingMode,
+        period_in_frames: u32,
+    ) -> WasapiRes<()> {
+        let audio_client_3 = self.client.cast::<IAudioClient3>()?;
+
+        let flags = match timing_mode {
+            TimingMode::Events => AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+            TimingMode::Polling => 0,
+        };
+
+        unsafe {
+            audio_client_3.InitializeSharedAudioStream(
+                flags,
+                period_in_frames,
+                wavefmt.as_waveformatex_ref(),
+                None,
+            )?;
+        }
+
+        self.sharemode = Some(ShareMode::Shared);
+        self.timingmode = Some(timing_mode);
+        self.bytes_per_frame = Some(wavefmt.get_blockalign() as usize);
+
+        Ok(())
+    }
+
+    /// The maximum latency of the current stream, in 100-nanosecond units.
+    /// Requires this [AudioClient] to be initialized.
+    ///
+    /// WASAPI docs: [IAudioClient::GetStreamLatency](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-getstreamlatency)
+    pub fn get_stream_latency(&self) -> WasapiRes<i64> {
+        unsafe { self.client.GetStreamLatency() }.map_err(WasapiError::from)
+    }
+}
+
+/// The values reported by [AudioClient::get_shared_mode_engine_period].
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SharedModeEnginePeriod {
+    /// The default period, in frames.
+    pub default: u32,
+    /// The fundamental period, in frames.<br>
+    /// The engine periodicity must always be an integral multiple of this value.
+    pub fundamental: u32,
+    /// The minimum period, in frames.
+    pub min: u32,
+    /// The maximum period, in frames.
+    pub max: u32,
+}
+
+/// A builder for constructing parameters that describe the properties of the client's audio stream.
+///
+/// Wrapper for
+/// [AudioClientProperties](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/ns-audioclient-audioclientproperties-r1).
+#[derive(Copy, Clone, Debug)]
+pub struct AudioClientProperties(windows::Win32::Media::Audio::AudioClientProperties);
+
+impl AudioClientProperties {
+    /// Create a new [AudioClientProperties] struct with default values.
+    pub fn new() -> Self {
+        Self(windows::Win32::Media::Audio::AudioClientProperties {
+            cbSize: size_of::<windows::Win32::Media::Audio::AudioClientProperties>() as u32,
+            bIsOffload: FALSE,
+            eCategory: AudioCategory_Other,
+            Options: AUDCLNT_STREAMOPTIONS_NONE,
+        })
+    }
+
+    /// Set whether or not the audio stream is hardware-offloaded.
+    pub fn set_offload(mut self, is_offload: bool) -> Self {
+        self.0.bIsOffload = is_offload.into();
+        self
+    }
+
+    /// Specify the category of the audio stream.
+    ///
+    /// See [StreamCategory] for possible categories or use the
+    /// [AUDIO_STREAM_CATEGORY](https://learn.microsoft.com/en-us/windows/win32/api/audiosessiontypes/ne-audiosessiontypes-audio_stream_category)
+    /// constants directly.
+    pub fn set_category<T>(mut self, category: T) -> Self
+    where
+        T: Into<AUDIO_STREAM_CATEGORY>,
+    {
+        self.0.eCategory = category.into();
+        self
+    }
+
+    /// Set an option for the audio stream.
+    ///
+    /// See [StreamOption] for possible options or use the
+    /// [AUDCLNT_STREAMOPTIONS](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/ne-audioclient-audclnt_streamoptions)
+    /// constants directly.
+    pub fn set_option<T>(mut self, option: T) -> Self
+    where
+        T: Into<AUDCLNT_STREAMOPTIONS>,
+    {
+        self.0.Options |= option.into();
+        self
+    }
+}
+
+impl Default for AudioClientProperties {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Struct wrapping an [IAudioSessionManager](https://learn.microsoft.com/en-us/windows/win32/api/audiopolicy/nn-audiopolicy-iaudiosessionmanager)
+#[derive(Debug)]
+pub struct AudioSessionManager {
+    session_manager: IAudioSessionManager,
+}
+
+impl AudioSessionManager {
+    /// Get the [IAudioSessionEnumerator]
+    pub fn get_audiosessionenumerator(&self) -> WasapiRes<AudioSessionEnumerator> {
+        let session_manager2: IAudioSessionManager2 = self.session_manager.cast()?;
+        let session_enumerator = unsafe { session_manager2.GetSessionEnumerator()? };
+
+        Ok(AudioSessionEnumerator { session_enumerator })
+    }
+}
+
+/// Struct wrapping an [IAudioSessionEnumerator](https://learn.microsoft.com/en-us/windows/win32/api/audiopolicy/nn-audiopolicy-iaudiosessionenumerator)
+#[derive(Debug)]
+pub struct AudioSessionEnumerator {
+    session_enumerator: IAudioSessionEnumerator,
+}
+
+impl AudioSessionEnumerator {
+    /// Get the count of sessions.
+    pub fn get_count(&self) -> WasapiRes<i32> {
+        Ok(unsafe { self.session_enumerator.GetCount()? })
+    }
+
+    /// Get the [IAudioSessionControl] at the specified index.
+    pub fn get_session(&self, index: i32) -> WasapiRes<AudioSessionControl> {
+        let session = unsafe { self.session_enumerator.GetSession(index)? };
+
+        Ok(AudioSessionControl { control: session })
+    }
+}
+
+/// Iterator for [AudioSessionEnumerator]
+///
+/// The number of sessions is read once, when the iterator is created.
+/// If reading it fails, the iterator yields that error as its only item.
+#[derive(Debug)]
+pub struct AudioSessionEnumeratorIter<'a> {
+    enumerator: &'a AudioSessionEnumerator,
+    index: i32,
+    count: i32,
+    error: Option<WasapiError>,
+}
+
+impl Iterator for AudioSessionEnumeratorIter<'_> {
+    type Item = WasapiRes<AudioSessionControl>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if let Some(err) = self.error.take() {
+            return Some(Err(err));
+        }
+        if self.index < self.count {
+            let session = self.enumerator.get_session(self.index);
+            self.index += 1;
+            Some(session)
+        } else {
+            None
+        }
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let remaining = (self.count - self.index) as usize + usize::from(self.error.is_some());
+        (remaining, Some(remaining))
+    }
+}
+
+impl ExactSizeIterator for AudioSessionEnumeratorIter<'_> {}
+
+impl FusedIterator for AudioSessionEnumeratorIter<'_> {}
+
+/// Implement iterator for [AudioSessionEnumerator]
+impl<'a> IntoIterator for &'a AudioSessionEnumerator {
+    type Item = WasapiRes<AudioSessionControl>;
+    type IntoIter = AudioSessionEnumeratorIter<'a>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        let (count, error) = match self.get_count() {
+            Ok(count) => (count.max(0), None),
+            Err(err) => (0, Some(err)),
+        };
+        AudioSessionEnumeratorIter {
+            enumerator: self,
+            index: 0,
+            count,
+            error,
+        }
+    }
+}
+
+/// Specifies the category of an audio stream.
+///
+/// Wrapper for
+/// [AUDIO_STREAM_CATEGORY](https://learn.microsoft.com/en-us/windows/win32/api/audiosessiontypes/ne-audiosessiontypes-audio_stream_category).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum StreamCategory {
+    /// Other audio stream.
+    Other,
+    /// Media that will only stream when the app is in the foreground. This enumeration value has been deprecated. For
+    /// more information, see the Remarks section.
+    #[deprecated = "See `Remarks` in the Microsoft documentation."]
+    ForegroundOnlyMedia,
+    /// Real-time communications, such as VOIP or chat.
+    Communications,
+    /// Alert sounds.
+    Alerts,
+    /// Sound effects.
+    SoundEffects,
+    /// Game sound effects.
+    GameEffects,
+    /// Background audio for games.
+    GameMedia,
+    /// Game chat audio. Similar to [StreamCategory::Communications] except that GameChat will not attenuate other
+    /// streams.
+    GameChat,
+    /// Speech.
+    Speech,
+    /// Stream that includes audio with dialog.
+    Movie,
+    /// Stream that includes audio without dialog.
+    Media,
+    /// Media is audio captured with the intent of capturing voice sources located in the ‘far field’. (Far away from
+    /// the microphone.)
+    FarFieldSpeech,
+    /// Media is captured audio that requires consistent speech processing for the captured audio stream across all
+    /// Windows devices. Used by applications that process speech data using machine learning algorithms.
+    UniformSpeech,
+    /// Media is audio captured with the intent of enabling dictation or typing by voice.
+    VoiceTyping,
+}
+
+impl From<StreamCategory> for AUDIO_STREAM_CATEGORY {
+    fn from(category: StreamCategory) -> Self {
+        #[allow(deprecated)]
+        match category {
+            StreamCategory::Other => AudioCategory_Other,
+            StreamCategory::ForegroundOnlyMedia => AudioCategory_ForegroundOnlyMedia,
+            StreamCategory::Communications => AudioCategory_Communications,
+            StreamCategory::Alerts => AudioCategory_Alerts,
+            StreamCategory::SoundEffects => AudioCategory_SoundEffects,
+            StreamCategory::GameEffects => AudioCategory_GameEffects,
+            StreamCategory::GameMedia => AudioCategory_GameMedia,
+            StreamCategory::GameChat => AudioCategory_GameChat,
+            StreamCategory::Speech => AudioCategory_Speech,
+            StreamCategory::Movie => AudioCategory_Movie,
+            StreamCategory::Media => AudioCategory_Media,
+            StreamCategory::FarFieldSpeech => AudioCategory_FarFieldSpeech,
+            StreamCategory::UniformSpeech => AudioCategory_UniformSpeech,
+            StreamCategory::VoiceTyping => AudioCategory_VoiceTyping,
+        }
+    }
+}
+
+impl fmt::Display for StreamCategory {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        #[allow(deprecated)]
+        let name = match *self {
+            StreamCategory::Other => "Other",
+            StreamCategory::ForegroundOnlyMedia => "ForegroundOnlyMedia",
+            StreamCategory::Communications => "Communications",
+            StreamCategory::Alerts => "Alerts",
+            StreamCategory::SoundEffects => "SoundEffects",
+            StreamCategory::GameEffects => "GameEffects",
+            StreamCategory::GameMedia => "GameMedia",
+            StreamCategory::GameChat => "GameChat",
+            StreamCategory::Speech => "Speech",
+            StreamCategory::Movie => "Movie",
+            StreamCategory::Media => "Media",
+            StreamCategory::FarFieldSpeech => "FarFieldSpeech",
+            StreamCategory::UniformSpeech => "UniformSpeech",
+            StreamCategory::VoiceTyping => "VoiceTyping",
+        };
+        write!(f, "{name}")
+    }
+}
+
+/// Defines values that describe the characteristics of an audio stream.
+///
+/// Wrapper for
+/// [AUDCLNT_STREAMOPTIONS](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/ne-audioclient-audclnt_streamoptions).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum StreamOption {
+    /// The audio stream is a 'raw' stream that bypasses all signal processing except for endpoint specific, always-on
+    /// processing in the Audio Processing Object (APO), driver, and hardware.
+    Raw,
+    /// The audio client is requesting that the audio engine match the format proposed by the client. The audio engine
+    /// will match this format only if the format is supported by the audio driver and associated APOs.
+    MatchFormat,
+    /// The audio stream is an ambisonics stream.
+    Ambisonics,
+}
+
+impl From<StreamOption> for AUDCLNT_STREAMOPTIONS {
+    fn from(option: StreamOption) -> Self {
+        match option {
+            StreamOption::Raw => AUDCLNT_STREAMOPTIONS_RAW,
+            StreamOption::MatchFormat => AUDCLNT_STREAMOPTIONS_MATCH_FORMAT,
+            StreamOption::Ambisonics => AUDCLNT_STREAMOPTIONS_AMBISONICS,
+        }
+    }
+}
+
+impl fmt::Display for StreamOption {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            StreamOption::Raw => write!(f, "Raw"),
+            StreamOption::MatchFormat => write!(f, "MatchFormat"),
+            StreamOption::Ambisonics => write!(f, "Ambisonics"),
+        }
+    }
+}
+
+/// Struct wrapping an [IAudioSessionControl](https://docs.microsoft.com/en-us/windows/win32/api/audiopolicy/nn-audiopolicy-iaudiosessioncontrol).
+#[derive(Debug)]
+pub struct AudioSessionControl {
+    control: IAudioSessionControl,
+}
+
+impl AudioSessionControl {
+    /// Get the current session state
+    pub fn get_state(&self) -> WasapiRes<SessionState> {
+        let state = unsafe { self.control.GetState()? };
+        #[allow(non_upper_case_globals)]
+        let sessionstate = match state {
+            _ if state == AudioSessionStateActive => SessionState::Active,
+            _ if state == AudioSessionStateInactive => SessionState::Inactive,
+            _ if state == AudioSessionStateExpired => SessionState::Expired,
+            x => return Err(WasapiError::IllegalSessionState(x.0)),
+        };
+        Ok(sessionstate)
+    }
+
+    /// Register to receive notifications.
+    /// Returns a [EventRegistration] struct.
+    /// The notifications are unregistered when this struct is dropped.
+    /// Make sure to store the [EventRegistration] in a variable that remains
+    /// in scope for as long as the event notifications are needed.
+    ///
+    /// The function takes ownership of the provided [EventCallbacks].
+    pub fn register_session_notification(
+        &self,
+        callbacks: EventCallbacks,
+    ) -> WasapiRes<EventRegistration> {
+        let events: IAudioSessionEvents = AudioSessionEvents::new(callbacks).into();
+
+        match unsafe { self.control.RegisterAudioSessionNotification(&events) } {
+            Ok(()) => Ok(EventRegistration {
+                events,
+                control: self.control.clone(),
+            }),
+            Err(err) => Err(WasapiError::RegisterNotifications(err)),
+        }
+    }
+
+    /// Get the id of the process that owns this session.
+    pub fn get_process_id(&self) -> WasapiRes<u32> {
+        let control2: IAudioSessionControl2 = self.control.cast()?;
+
+        Ok(unsafe { control2.GetProcessId()? })
+    }
+
+    /// Sets the default stream attenuation experience (auto-ducking) provided by the system.
+    pub fn set_ducking_preference(&self, preference: bool) -> WasapiRes<()> {
+        let control2: IAudioSessionControl2 = self.control.cast()?;
+
+        unsafe { control2.SetDuckingPreference(preference)? };
+
+        Ok(())
+    }
+
+    /// Get the display name of this session.
+    /// This is empty unless the client that owns the session has set a name.
+    /// When it is empty, the volume mixer shows the name of the executable instead.
+    pub fn get_display_name(&self) -> WasapiRes<String> {
+        let name = unsafe { self.control.GetDisplayName()? };
+
+        take_pwstr(name)
+    }
+
+    /// Get the path of the icon of this session.
+    /// This is empty unless the client that owns the session has set an icon.
+    pub fn get_icon_path(&self) -> WasapiRes<String> {
+        let path = unsafe { self.control.GetIconPath()? };
+
+        take_pwstr(path)
+    }
+
+    /// Set the display name of this session, the name the volume mixer shows for it.
+    ///
+    /// The name lasts as long as the session, and a session lives beyond the stream that
+    /// created it, so a name set once is still there when the same session is used again.
+    /// Pass a session GUID to [AudioClient::initialize_client] to give separate streams of one
+    /// process separate sessions, and so separate names.
+    /// The name can also be an indirect string like `@%SystemRoot%\System32\shell32.dll,-1`.
+    ///
+    /// Registered session callbacks (see [EventCallbacks::set_displayname_callback])
+    /// receive a null GUID as the event context.
+    ///
+    /// WASAPI docs: [IAudioSessionControl::SetDisplayName](https://learn.microsoft.com/en-us/windows/win32/api/audiopolicy/nf-audiopolicy-iaudiosessioncontrol-setdisplayname)
+    pub fn set_display_name(&self, name: &str) -> WasapiRes<()> {
+        // Keep the HSTRING in a variable, to make sure it outlives the call.
+        let w_name = HSTRING::from(name);
+        unsafe { self.control.SetDisplayName(&w_name, ptr::null())? };
+        Ok(())
+    }
+
+    /// Set the path of the icon the volume mixer shows for this session.
+    ///
+    /// The path names an icon resource, for example `C:\app.exe,0` or
+    /// `%windir%\system32\shell32.dll,-16`.
+    /// Like the display name, it lasts as long as the session.
+    ///
+    /// Registered session callbacks (see [EventCallbacks::set_iconpath_callback])
+    /// receive a null GUID as the event context.
+    ///
+    /// WASAPI docs: [IAudioSessionControl::SetIconPath](https://learn.microsoft.com/en-us/windows/win32/api/audiopolicy/nf-audiopolicy-iaudiosessioncontrol-seticonpath)
+    pub fn set_icon_path(&self, path: &str) -> WasapiRes<()> {
+        // Keep the HSTRING in a variable, to make sure it outlives the call.
+        let w_path = HSTRING::from(path);
+        unsafe { self.control.SetIconPath(&w_path, ptr::null())? };
+        Ok(())
+    }
+
+    /// Get the identifier of the audio session.
+    /// All sessions of the same application on the same device share this identifier.
+    pub fn get_session_identifier(&self) -> WasapiRes<String> {
+        let control2: IAudioSessionControl2 = self.control.cast()?;
+        let id = unsafe { control2.GetSessionIdentifier()? };
+
+        take_pwstr(id)
+    }
+
+    /// Get the identifier of this particular session instance,
+    /// which is unique across all session instances.
+    pub fn get_session_instance_identifier(&self) -> WasapiRes<String> {
+        let control2: IAudioSessionControl2 = self.control.cast()?;
+        let id = unsafe { control2.GetSessionInstanceIdentifier()? };
+
+        take_pwstr(id)
+    }
+
+    /// Get the [AudioMeterInformation] for reading the peak values of this session.
+    pub fn get_audiometerinformation(&self) -> WasapiRes<AudioMeterInformation> {
+        let meter: IAudioMeterInformation = self.control.cast()?;
+
+        Ok(AudioMeterInformation { meter })
+    }
+}
+
+/// Struct wrapping an [IAudioMeterInformation](https://learn.microsoft.com/en-us/windows/win32/api/endpointvolume/nn-endpointvolume-iaudiometerinformation).
+///
+/// The peak values are the peaks of the samples that were processed
+/// since the previous call, and are not affected by the volume settings.
+#[derive(Debug)]
+pub struct AudioMeterInformation {
+    meter: IAudioMeterInformation,
+}
+
+impl AudioMeterInformation {
+    /// Get the peak value of the channel with the largest peak,
+    /// as a value between 0.0 and 1.0.
+    pub fn get_peak_value(&self) -> WasapiRes<f32> {
+        Ok(unsafe { self.meter.GetPeakValue()? })
+    }
+
+    /// Get the number of channels that the peak meter monitors.
+    pub fn get_metering_channel_count(&self) -> WasapiRes<u32> {
+        Ok(unsafe { self.meter.GetMeteringChannelCount()? })
+    }
+
+    /// Get the peak value of each channel, as values between 0.0 and 1.0.
+    pub fn get_channels_peak_values(&self) -> WasapiRes<Vec<f32>> {
+        let nbr_channels = unsafe { self.meter.GetMeteringChannelCount()? };
+        let mut peaks = vec![0.0; nbr_channels as usize];
+        // The generated GetChannelsPeakValues takes `&mut [f32]` but passes Windows
+        // a pointer from a shared reborrow, which it may not write through.
+        // Call the vtable entry directly with a pointer that allows writes.
+        unsafe {
+            (self.meter.vtable().GetChannelsPeakValues)(
+                self.meter.as_raw(),
+                peaks.len() as u32,
+                peaks.as_mut_ptr(),
+            )
+            .ok()?
+        };
+
+        Ok(peaks)
+    }
+
+    /// Query which functions the audio endpoint device implements in hardware.
+    /// This is only meaningful for a meter that was fetched from a [Device],
+    /// a meter belonging to a session always reports no hardware support.
+    pub fn query_hardware_support(&self) -> WasapiRes<HardwareSupport> {
+        let mask = unsafe { self.meter.QueryHardwareSupport()? };
+
+        Ok(HardwareSupport::new(mask))
+    }
+}
+
+/// Struct representing the [ENDPOINT_HARDWARE_SUPPORT_XXX constants](https://learn.microsoft.com/en-us/windows/win32/coreaudio/endpoint-hardware-support-xxx-constants),
+/// describing which functions an audio endpoint device implements in hardware.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct HardwareSupport {
+    /// ENDPOINT_HARDWARE_SUPPORT_VOLUME
+    pub volume: bool,
+    /// ENDPOINT_HARDWARE_SUPPORT_MUTE
+    pub mute: bool,
+    /// ENDPOINT_HARDWARE_SUPPORT_METER
+    pub meter: bool,
+}
+
+impl HardwareSupport {
+    /// Create a new [HardwareSupport] struct from a `u32` value.
+    pub fn new(mask: u32) -> Self {
+        HardwareSupport {
+            volume: mask & ENDPOINT_HARDWARE_SUPPORT_VOLUME > 0,
+            mute: mask & ENDPOINT_HARDWARE_SUPPORT_MUTE > 0,
+            meter: mask & ENDPOINT_HARDWARE_SUPPORT_METER > 0,
+        }
+    }
+}
+
+/// Struct for keeping track of the registered notifications.
+#[derive(Debug)]
+pub struct EventRegistration {
+    events: IAudioSessionEvents,
+    control: IAudioSessionControl,
+}
+
+impl Drop for EventRegistration {
+    fn drop(&mut self) {
+        let _ = unsafe {
+            self.control
+                .UnregisterAudioSessionNotification(&self.events)
+        };
+    }
+}
+
+/// Struct wrapping an [IAudioClock](https://docs.microsoft.com/en-us/windows/win32/api/audioclient/nn-audioclient-iaudioclock).
+#[derive(Debug)]
+pub struct AudioClock {
+    clock: IAudioClock,
+}
+
+impl AudioClock {
+    /// Get the frequency for this [AudioClock].
+    /// Note that the unit for the value is undefined.
+    pub fn get_frequency(&self) -> WasapiRes<u64> {
+        let freq = unsafe { self.clock.GetFrequency()? };
+        Ok(freq)
+    }
+
+    /// Get the current device position. Returns the position, as well as the value of the
+    /// performance counter at the time the position values was taken.
+    /// The unit for the position value is undefined, but the frequency and position values are
+    /// in the same unit. Dividing the position with the frequency gets the position in seconds.
+    pub fn get_position(&self) -> WasapiRes<(u64, u64)> {
+        let mut pos = 0;
+        let mut timer = 0;
+        unsafe { self.clock.GetPosition(&mut pos, Some(&mut timer))? };
+        Ok((pos, timer))
+    }
+}
+
+/// Take enough bytes from the front of `src` to fill `dest`, and remove them from `src`.
+///
+/// A [VecDeque] is a ring buffer, so its contents are one or two contiguous runs rather
+/// than a single slice. Copying run by run costs at most two `memcpy` calls and one head
+/// index update, where draining the deque a byte at a time costs a function call and a
+/// pair of index updates per byte. For an 8 channel stream at 192 kHz that is six
+/// million calls per second on the callback thread instead of two copies, which is
+/// enough to show up as a bottleneck. The same pattern was measured at around half the
+/// run time of the CoreAudio callback in CamillaDSP, see
+/// <https://github.com/HEnquist/camilladsp/issues/534>.
+///
+/// Panics when `src` holds fewer than `dest.len()` bytes, so callers check the length
+/// first and report it as a [WasapiError::DataLengthTooShort].
+fn copy_from_deque(dest: &mut [u8], src: &mut VecDeque<u8>) {
+    let wanted = dest.len();
+    let (front, back) = src.as_slices();
+    let from_front = front.len().min(wanted);
+    dest[..from_front].copy_from_slice(&front[..from_front]);
+    // Whatever is left comes from the run at the start of the allocation. Both slices
+    // are empty when the deque did not wrap, and copying an empty slice is a no-op.
+    dest[from_front..].copy_from_slice(&back[..wanted - from_front]);
+    // A front anchored drain moves the head index and leaves the data where it is.
+    src.drain(..wanted);
+}
+
+/// Struct wrapping an [IAudioRenderClient](https://docs.microsoft.com/en-us/windows/win32/api/audioclient/nn-audioclient-iaudiorenderclient).
+#[derive(Debug)]
+pub struct AudioRenderClient {
+    client: IAudioRenderClient,
+    bytes_per_frame: usize,
+}
+
+impl AudioRenderClient {
+    /// Write raw bytes data to a device from a slice.
+    /// The whole slice is written, so its length decides the number of frames.
+    /// The number of frames that fit should first be checked with the
+    /// [AudioClient::get_available_space_in_frames()] method.
+    /// The buffer_flags argument can be used to mark a buffer as silent.
+    ///
+    /// Returns [WasapiError::DataLengthMismatch] if the slice does not hold a whole number of frames.
+    pub fn write_to_device(&self, data: &[u8], buffer_flags: Option<BufferFlags>) -> WasapiRes<()> {
+        // The frame size is zero when the client was not initialised through this crate.
+        // Any data is then a mismatch, as when the caller gave the frame count.
+        let nbr_frames = data.len().checked_div(self.bytes_per_frame).unwrap_or(0);
+        let nbr_bytes = nbr_frames * self.bytes_per_frame;
+        if nbr_bytes != data.len() {
+            return Err(WasapiError::DataLengthMismatch {
+                received: data.len(),
+                expected: nbr_bytes,
+            });
+        }
+        if nbr_frames == 0 {
+            return Ok(());
+        }
+        let bufferptr = unsafe { self.client.GetBuffer(nbr_frames as u32)? };
+        let bufferslice = unsafe { slice::from_raw_parts_mut(bufferptr, nbr_bytes) };
+        bufferslice.copy_from_slice(data);
+        let flags = match buffer_flags {
+            Some(bflags) => bflags.to_u32(),
+            None => 0,
+        };
+        unsafe { self.client.ReleaseBuffer(nbr_frames as u32, flags)? };
+        trace!("wrote {nbr_frames} frames");
+        Ok(())
+    }
+
+    /// Write raw bytes data to a device from a deque.
+    /// The number of frames to write should first be checked with the
+    /// [AudioClient::get_available_space_in_frames()] method.
+    /// The buffer_flags argument can be used to mark a buffer as silent.
+    pub fn write_to_device_from_deque(
+        &self,
+        nbr_frames: usize,
+        data: &mut VecDeque<u8>,
+        buffer_flags: Option<BufferFlags>,
+    ) -> WasapiRes<()> {
+        if nbr_frames == 0 {
+            return Ok(());
+        }
+        let nbr_bytes = nbr_frames * self.bytes_per_frame;
+        if nbr_bytes > data.len() {
+            return Err(WasapiError::DataLengthTooShort {
+                received: data.len(),
+                expected: nbr_bytes,
+            });
+        }
+        let bufferptr = unsafe { self.client.GetBuffer(nbr_frames as u32)? };
+        let bufferslice = unsafe { slice::from_raw_parts_mut(bufferptr, nbr_bytes) };
+        copy_from_deque(bufferslice, data);
+        let flags = match buffer_flags {
+            Some(bflags) => bflags.to_u32(),
+            None => 0,
+        };
+        unsafe { self.client.ReleaseBuffer(nbr_frames as u32, flags)? };
+        trace!("wrote {nbr_frames} frames");
+        Ok(())
+    }
+}
+
+/// Struct representing information on data read from an audio client buffer.
+/// The default value is the same as [BufferInfo::none].
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+pub struct BufferInfo {
+    /// Decoded audio client flags.
+    pub flags: BufferFlags,
+    /// The index of the first frame that was read from the buffer.
+    pub index: u64,
+    /// The timestamp in 100-nanosecond units of the first frame that was read from the buffer.
+    pub timestamp: u64,
+}
+
+impl BufferInfo {
+    /// Creates a new [BufferInfo] struct from the `u32` flags value, and `u64` index and timestamp.
+    pub fn new(flags: u32, index: u64, timestamp: u64) -> Self {
+        Self {
+            flags: BufferFlags::new(flags),
+            index,
+            timestamp,
+        }
+    }
+
+    /// Create a new [BufferInfo] struct with no flags set, and index and timestamp set to zero.
+    pub fn none() -> Self {
+        Self {
+            flags: BufferFlags::none(),
+            index: 0,
+            timestamp: 0,
+        }
+    }
+}
+
+/// Struct representing the [ _AUDCLNT_BUFFERFLAGS enum values](https://docs.microsoft.com/en-us/windows/win32/api/audioclient/ne-audioclient-_audclnt_bufferflags).
+/// The default value is the same as [BufferFlags::none].
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+pub struct BufferFlags {
+    /// AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY
+    pub data_discontinuity: bool,
+    /// AUDCLNT_BUFFERFLAGS_SILENT
+    pub silent: bool,
+    /// AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR
+    pub timestamp_error: bool,
+}
+
+impl BufferFlags {
+    /// Create a new [BufferFlags] struct from a `u32` value.
+    pub fn new(flags: u32) -> Self {
+        BufferFlags {
+            data_discontinuity: flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32 > 0,
+            silent: flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 > 0,
+            timestamp_error: flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR.0 as u32 > 0,
+        }
+    }
+
+    /// Create a new [BufferFlags] struct with all flags set to false.
+    pub fn none() -> Self {
+        BufferFlags {
+            data_discontinuity: false,
+            silent: false,
+            timestamp_error: false,
+        }
+    }
+
+    /// Convert a [BufferFlags] struct to a `u32` value.
+    pub fn to_u32(&self) -> u32 {
+        let mut value = 0;
+        if self.data_discontinuity {
+            value += AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32;
+        }
+        if self.silent {
+            value += AUDCLNT_BUFFERFLAGS_SILENT.0 as u32;
+        }
+        if self.timestamp_error {
+            value += AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR.0 as u32;
+        }
+        value
+    }
+}
+
+/// Struct wrapping an [IAudioCaptureClient](https://docs.microsoft.com/en-us/windows/win32/api/audioclient/nn-audioclient-iaudiocaptureclient).
+#[derive(Debug)]
+pub struct AudioCaptureClient {
+    client: IAudioCaptureClient,
+    sharemode: Option<ShareMode>,
+    bytes_per_frame: usize,
+}
+
+impl AudioCaptureClient {
+    /// Get number of frames in next packet when in shared mode.
+    /// In exclusive mode it returns `None`, instead use [AudioClient::get_buffer_size()] or [AudioClient::get_current_padding()].
+    /// See [IAudioCaptureClient::GetNextPacketSize](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudiocaptureclient-getnextpacketsize).
+    pub fn get_next_packet_size(&self) -> WasapiRes<Option<u32>> {
+        if let Some(ShareMode::Exclusive) = self.sharemode {
+            return Ok(None);
+        }
+        let nbr_frames = unsafe { self.client.GetNextPacketSize()? };
+        Ok(Some(nbr_frames))
+    }
+
+    /// Read raw bytes from a device into a slice. Returns the number of frames
+    /// that was read, and the `BufferInfo` describing the buffer that the data was read from.
+    /// The slice must be large enough to hold all data.
+    /// If it is longer that needed, the unused elements will not be modified.
+    /// Packets flagged as silent are written as zeros, since WASAPI says their data should be ignored.
+    pub fn read_from_device(&self, data: &mut [u8]) -> WasapiRes<(u32, BufferInfo)> {
+        let data_len_in_frames = data.len() / self.bytes_per_frame;
+        if data_len_in_frames == 0 {
+            return Ok((0, BufferInfo::none()));
+        }
+        let mut buffer_ptr = ptr::null_mut();
+        let mut nbr_frames_returned = 0;
+        let mut index: u64 = 0;
+        let mut timestamp: u64 = 0;
+        let mut flags = 0;
+        unsafe {
+            self.client.GetBuffer(
+                &mut buffer_ptr,
+                &mut nbr_frames_returned,
+                &mut flags,
+                Some(&mut index),
+                Some(&mut timestamp),
+            )?
+        };
+        let buffer_info = BufferInfo::new(flags, index, timestamp);
+        if nbr_frames_returned == 0 {
+            unsafe { self.client.ReleaseBuffer(nbr_frames_returned)? };
+            return Ok((0, buffer_info));
+        }
+        if data_len_in_frames < nbr_frames_returned as usize {
+            unsafe { self.client.ReleaseBuffer(nbr_frames_returned)? };
+            return Err(WasapiError::DataLengthTooShort {
+                received: data_len_in_frames,
+                expected: nbr_frames_returned as usize,
+            });
+        }
+        let len_in_bytes = nbr_frames_returned as usize * self.bytes_per_frame;
+        if buffer_info.flags.silent {
+            data[..len_in_bytes].fill(0);
+        } else {
+            let bufferslice = unsafe { slice::from_raw_parts(buffer_ptr, len_in_bytes) };
+            data[..len_in_bytes].copy_from_slice(bufferslice);
+        }
+        if nbr_frames_returned > 0 {
+            unsafe { self.client.ReleaseBuffer(nbr_frames_returned)? };
+        }
+        trace!("read {nbr_frames_returned} frames");
+        Ok((nbr_frames_returned, buffer_info))
+    }
+
+    /// Read raw bytes data from a device into a deque.
+    /// Returns the [BufferInfo] describing the buffer that the data was read from.
+    /// Packets flagged as silent are written as zeros, since WASAPI says their data should be ignored.
+    pub fn read_from_device_to_deque(&self, data: &mut VecDeque<u8>) -> WasapiRes<BufferInfo> {
+        let mut buffer_ptr = ptr::null_mut();
+        let mut nbr_frames_returned = 0;
+        let mut index: u64 = 0;
+        let mut timestamp: u64 = 0;
+        let mut flags = 0;
+        unsafe {
+            self.client.GetBuffer(
+                &mut buffer_ptr,
+                &mut nbr_frames_returned,
+                &mut flags,
+                Some(&mut index),
+                Some(&mut timestamp),
+            )?
+        };
+        let buffer_info = BufferInfo::new(flags, index, timestamp);
+        if nbr_frames_returned == 0 {
+            // There is no need to release a buffer of 0 bytes
+            return Ok(buffer_info);
+        }
+        let len_in_bytes = nbr_frames_returned as usize * self.bytes_per_frame;
+        let old_len = data.len();
+        if buffer_info.flags.silent {
+            data.resize(old_len + len_in_bytes, 0);
+        } else {
+            let bufferslice = unsafe { slice::from_raw_parts(buffer_ptr, len_in_bytes) };
+            // Extending from a slice of a `Copy` type reserves once and then memcpies,
+            // rather than pushing a byte at a time. See [copy_from_deque] for why that
+            // matters on an audio callback thread.
+            data.extend(bufferslice);
+        }
+        if let Err(err) = unsafe { self.client.ReleaseBuffer(nbr_frames_returned) } {
+            // Take the packet back out, so that an error always means nothing was read.
+            data.truncate(old_len);
+            return Err(err.into());
+        }
+        trace!("read {nbr_frames_returned} frames");
+        Ok(buffer_info)
+    }
+
+    /// Get the sharemode for this [AudioCaptureClient].
+    /// The sharemode is decided when the client is initialized.
+    pub fn get_sharemode(&self) -> Option<ShareMode> {
+        self.sharemode
+    }
+}
+
+/// Struct wrapping a [HANDLE] to an [Event Object](https://docs.microsoft.com/en-us/windows/win32/sync/event-objects).
+#[derive(Debug)]
+pub struct Handle {
+    handle: HANDLE,
+}
+
+/// SAFETY:
+/// The inner [HANDLE] always represents a thread synchronization object, and is thus thread-safe itself.
+/// See <https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-createeventa>
+unsafe impl Send for Handle {}
+unsafe impl Sync for Handle {}
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        let _ = unsafe { CloseHandle(self.handle) };
+    }
+}
+
+impl Handle {
+    /// Wait for an event on a handle, with a timeout given in ms
+    pub fn wait_for_event(&self, timeout_ms: u32) -> WasapiRes<()> {
+        let retval = unsafe { WaitForSingleObject(self.handle, timeout_ms) };
+        if retval.0 != WAIT_OBJECT_0.0 {
+            return Err(WasapiError::EventTimeout);
+        }
+        Ok(())
+    }
+
+    /// Returns the raw event [HANDLE].
+    ///
+    /// This is for waiting on more than this one event, with `WaitForMultipleObjects`
+    /// for instance, so that a stream can be woken by a shutdown event of its own as
+    /// well as by the device.
+    ///
+    /// The handle is borrowed rather than given away.
+    /// The [Handle] keeps ownership and closes the event when it is dropped, so the
+    /// returned value is only guaranteed to be valid while the [Handle] has not yet
+    /// been destroyed, and it __must not__ be closed by the caller.
+    /// This is the same arrangement as
+    /// [AsRawHandle::as_raw_handle](std::os::windows::io::AsRawHandle::as_raw_handle),
+    /// and it is safe for the same reason:
+    /// every function that does anything with a raw handle is itself `unsafe`.
+    pub fn as_handle(&self) -> HANDLE {
+        self.handle
+    }
+}
+
+// Struct wrapping an [IAudioEffectsManager](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nn-audioclient-iaudioeffectsmanager).
+#[derive(Debug)]
+pub struct AudioEffectsManager {
+    manager: IAudioEffectsManager,
+}
+
+impl AudioEffectsManager {
+    /// Gets the current list of audio effects for the associated audio stream.
+    pub fn get_audio_effects(&self) -> WasapiRes<Option<Vec<AUDIO_EFFECT>>> {
+        let mut audio_effects: *mut AUDIO_EFFECT = std::ptr::null_mut();
+        let mut num_effects: u32 = 0;
+
+        unsafe {
+            self.manager
+                .GetAudioEffects(&mut audio_effects, &mut num_effects)?;
+        }
+
+        let effects = if num_effects > 0 {
+            let effects_slice =
+                unsafe { slice::from_raw_parts(audio_effects, num_effects as usize) };
+            let effects_vec = effects_slice.to_vec();
+            Some(effects_vec)
+        } else {
+            None
+        };
+
+        if !audio_effects.is_null() {
+            // Free the memory allocated for the audio effects.
+            unsafe { CoTaskMemFree(Some(audio_effects.cast())) };
+        }
+
+        Ok(effects)
+    }
+}
+
+/// Struct wrapping an [AcousticEchoCancellationControl](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nn-audioclient-iacousticechocancellationcontrol).
+#[derive(Debug)]
+pub struct AcousticEchoCancellationControl {
+    control: IAcousticEchoCancellationControl,
+}
+
+impl AcousticEchoCancellationControl {
+    /// Sets the audio render endpoint to be used as the reference stream for acoustic echo cancellation (AEC).
+    ///
+    /// # Parameters
+    /// - `endpoint_id`: An optional string containing the device ID of the audio render endpoint to use as the loopback reference.
+    ///   If set to `None`, Windows will automatically select the reference device.
+    ///   You can obtain the device ID by calling [Device::get_id()].
+    ///
+    /// # Errors
+    /// Returns an error if setting the echo cancellation render endpoint fails.
+    pub fn set_echo_cancellation_render_endpoint(
+        &self,
+        endpoint_id: Option<String>,
+    ) -> WasapiRes<()> {
+        // Keep the HSTRING in a variable, to make sure it outlives the call to
+        // SetEchoCancellationRenderEndpoint.
+        let w_id = endpoint_id.map(HSTRING::from);
+        let endpoint_id = match &w_id {
+            Some(id) => PCWSTR::from_raw(id.as_ptr()),
+            None => PCWSTR::null(),
+        };
+        unsafe {
+            self.control
+                .SetEchoCancellationRenderEndpoint(endpoint_id)?
+        };
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A deque holding `contents`, laid out so that it wraps around the end of its
+    /// allocation and `as_slices` returns two non empty runs.
+    ///
+    /// Built by walking the head index into the middle of the allocation with pushes
+    /// and pops, and then filling the deque, so the last bytes run off the end and
+    /// continue at the start. The assertion is on the fixture rather than on the code
+    /// under test: a deque that came out contiguous would make every test below pass
+    /// without ever reaching the second run.
+    fn wrapped(contents: &[u8]) -> VecDeque<u8> {
+        let mut deque: VecDeque<u8> = VecDeque::with_capacity(contents.len());
+        for _ in 0..contents.len() / 2 {
+            deque.push_back(0);
+            deque.pop_front();
+        }
+        deque.extend(contents);
+        assert!(
+            !deque.as_slices().1.is_empty(),
+            "the fixture deque came out contiguous, so it would not exercise the \
+             wrapped path"
+        );
+        deque
+    }
+
+    /// Bytes are taken in order from a wrapped deque, across both runs.
+    #[test]
+    fn copy_across_both_runs() {
+        let contents: Vec<u8> = (0..64).collect();
+        let mut deque = wrapped(&contents);
+        // The head sits at 32, so 40 bytes spans the end of the allocation.
+        let mut dest = [0u8; 40];
+        copy_from_deque(&mut dest, &mut deque);
+        assert_eq!(
+            &dest[..],
+            &contents[..40],
+            "the wrong bytes were copied out"
+        );
+        assert_eq!(
+            Vec::from(deque),
+            contents[40..],
+            "the wrong bytes were left behind"
+        );
+    }
+
+    /// A read that fits inside the first run leaves the second one alone.
+    #[test]
+    fn copy_within_the_first_run() {
+        let contents: Vec<u8> = (0..64).collect();
+        let mut deque = wrapped(&contents);
+        let mut dest = [0u8; 16];
+        copy_from_deque(&mut dest, &mut deque);
+        assert_eq!(
+            &dest[..],
+            &contents[..16],
+            "the wrong bytes were copied out"
+        );
+        assert_eq!(
+            Vec::from(deque),
+            contents[16..],
+            "the wrong bytes were left behind"
+        );
+    }
+
+    /// Taking everything empties the deque rather than leaving a stray byte.
+    #[test]
+    fn copy_the_whole_deque() {
+        let contents: Vec<u8> = (0..64).collect();
+        let mut deque = wrapped(&contents);
+        let mut dest = [0u8; 64];
+        copy_from_deque(&mut dest, &mut deque);
+        assert_eq!(&dest[..], &contents[..], "the wrong bytes were copied out");
+        assert!(deque.is_empty(), "{} bytes were left behind", deque.len());
+    }
+
+    /// A zero length copy is a no-op. The callers return early before reaching this,
+    /// but an empty destination must not drain anything if that ever changes.
+    #[test]
+    fn copy_nothing() {
+        let contents: Vec<u8> = (0..64).collect();
+        let mut deque = wrapped(&contents);
+        copy_from_deque(&mut [], &mut deque);
+        assert_eq!(
+            Vec::from(deque),
+            contents,
+            "an empty copy changed the deque"
+        );
+    }
+
+    /// A contiguous deque is the common case, and has an empty second run.
+    #[test]
+    fn copy_from_a_contiguous_deque() {
+        let contents: Vec<u8> = (0..64).collect();
+        let mut deque = VecDeque::from(contents.clone());
+        assert!(
+            deque.as_slices().1.is_empty(),
+            "the fixture already wrapped"
+        );
+        let mut dest = [0u8; 40];
+        copy_from_deque(&mut dest, &mut deque);
+        assert_eq!(
+            &dest[..],
+            &contents[..40],
+            "the wrong bytes were copied out"
+        );
+        assert_eq!(
+            Vec::from(deque),
+            contents[40..],
+            "the wrong bytes were left behind"
+        );
+    }
+}

@@ -2091,13 +2091,38 @@ fn shared_render_buffer_hns(requested: i64, engine_period: i64) -> i64 {
     requested.max(engine_period * 2)
 }
 
+// AUDCLNT_STREAMFLAGS_PREVENT_LOOPBACK_CAPTURE. in the windows 10 sdk headers, not in the docs.
+// everything the engine plays is a second copy of what an app plays already. discord and parsec leave
+// out discord's own sound when they share a screen, but not our copy of it, so friends heard
+// themselves. a recording of the whole output device still gets it
+const HIDE_FROM_CAPTURE: u32 = 0x0100_0000;
+
 fn audio_client(
     device: &Device,
     direction: Direction,
     sample_rate: usize,
     buffer_ms: u32,
 ) -> Result<(AudioClient, i64), WasapiError> {
+    if direction == Direction::Render {
+        // if a windows update ever refuses it, play the way it was before
+        let hidden =
+            audio_client_with(device, direction, sample_rate, buffer_ms, HIDE_FROM_CAPTURE);
+        if hidden.is_ok() {
+            return hidden;
+        }
+    }
+    audio_client_with(device, direction, sample_rate, buffer_ms, 0)
+}
+
+fn audio_client_with(
+    device: &Device,
+    direction: Direction,
+    sample_rate: usize,
+    buffer_ms: u32,
+    flags: u32,
+) -> Result<(AudioClient, i64), WasapiError> {
     let mut client = device.get_iaudioclient()?;
+    client.set_extra_streamflags(flags);
     let mut buffer_duration_hns = i64::from(buffer_ms) * HNS_PER_MS;
     if direction == Direction::Render {
         let period = client
