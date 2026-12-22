@@ -1507,16 +1507,17 @@ app.whenReady().then(async () => {
     benchmarkHarness.markStartup('windowCreation');
   }
 
-  const windowCreateStartedAt = Date.now();
-  const win = await createWindow();
   // the tray and hotkey belong to the Setsu Mix app (Setsu.exe --mix, main/mix/app.cjs), setsu only
   // has the tab and sets the app up, starts and updates it (main/mix/setsu.js)
   {
     const mixOn = require('./main/experiments').isOn('setsu_mix');
     if (mixOn) require('./main/mix/app-icon').register(ipcMain, app);
+    if (mixOn) require('./main/mix/backup').register(ipcMain, app);
     setTimeout(() => require('./main/mix/setsu').onLaunch(mixOn), 3000);
   }
 
+  const windowCreateStartedAt = Date.now();
+  const win = await createWindow();
   telemetry.metric('startup.window_create_ms', Date.now() - windowCreateStartedAt, { unit: 'ms' });
 
   if (benchmarkHarness) benchmarkHarness.endStartup('windowCreation');
@@ -1779,8 +1780,6 @@ function relaunchApp() {
 ipcMain.handle("fresh-clips-relaunch", relaunchApp);
 
 // Settings, Experimental (main/experiments.js)
-ipcMain.handle('experiments-list', () => require('./main/experiments').list());
-ipcMain.handle('experiments-set', (event, id, on) => require('./main/experiments').set(String(id), Boolean(on)));
 ipcMain.on('mix-enabled', (event) => {
   event.returnValue = require('./main/experiments').isOn('setsu_mix');
 });
@@ -1791,6 +1790,8 @@ ipcMain.handle('mix-restart-engine', () => require('./main/mix/setsu').restartEn
 ipcMain.handle('mix-recorder-list', () => require('./main/mix/recorder').list(clipdipModule));
 ipcMain.handle('mix-recorder-set', (event, id, on) => require('./main/mix/recorder').set(clipdipModule, String(id), Boolean(on)));
 ipcMain.handle('mix-open-app', () => require('./main/mix/setsu').startApp({ background: false }));
+ipcMain.handle('experiments-list', () => require('./main/experiments').list());
+ipcMain.handle('experiments-set', (event, id, on) => require('./main/experiments').set(String(id), Boolean(on)));
 ipcMain.handle('experiments-notices', () => require('./main/experiments').takeNotices());
 ipcMain.on('experiments-remote', (event, block) => require('./main/experiments').setRemote(block));
 ipcMain.handle('experiments-relaunch', relaunchApp);
@@ -1814,8 +1815,6 @@ ipcMain.handle("get-track-state", async (event, clipName) => {
   return metadataModule.getTrackState(clipName, getSettings);
 });
 
-ipcMain.handle("get-track-preferences", async () => {
-  return withMixColors(await metadataModule.getTrackPreferences(app.getPath.bind(app)));
 // with setsu mix on, its device colours ride along as a reserved key for the player's defaults
 // (main/mix/looks.js). added per read, never written into trackPreferences.json
 function withMixColors(prefs) {
@@ -1823,6 +1822,8 @@ function withMixColors(prefs) {
   return { ...prefs, 'mix-colors': { colors: require('./main/mix/looks').colorsByDevice() } };
 }
 
+ipcMain.handle("get-track-preferences", async () => {
+  return withMixColors(await metadataModule.getTrackPreferences(app.getPath.bind(app)));
 });
 
 ipcMain.handle("save-track-preferences", async (event, trackName, patch) => {

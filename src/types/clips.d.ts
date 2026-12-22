@@ -1179,6 +1179,8 @@ declare global {
       };
       /** exe icon as a png data url, null when windows has none */
       appIcon(path: string): Promise<string | null>;
+      /** asks where to save a backup or which one to open, null when cancelled */
+      backupFile?(save: boolean): Promise<string | null>;
       /** the standalone Setsu Mix window (main/mix/app.cjs) rather than the tab in setsu */
       standalone?: boolean;
       /** the engine exe is in Program Files, setup has run on this pc */

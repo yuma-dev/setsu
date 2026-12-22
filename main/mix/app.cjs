@@ -212,6 +212,7 @@ else {
     supervise();
     setInterval(supervise, 5000);
     require('./app-icon').register(ipcMain, app);
+    require('./backup').register(ipcMain, app);
 
     tray = new Tray(nativeImage.createFromPath(ICON));
     tray.setToolTip('Setsu Mix');

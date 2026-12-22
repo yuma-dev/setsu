@@ -92,6 +92,10 @@ export interface MixState {
   wave: WaveState | null;
   /** virtual source id -> effects with ids, for the effect command */
   effects: Record<string, { id: string; name: string; enabled: boolean }[]>;
+  /** the user's own, the engine keeps them */
+  eqPresets: { name: string; bands: Band[] }[];
+  /** windows ids of the hardware mics in use, plugged in or not */
+  inputs: { strip: number; device: string; name: string }[];
 }
 
 export interface WaveState {
@@ -210,6 +214,8 @@ export function derive(model: Raw, settings: Raw): MixState {
     micMuted: !!model?.micMuted,
     wave: model?.wave ?? null,
     effects: model?.effects ?? {},
+    eqPresets: settings?.eq_presets ?? [],
+    inputs: (settings?.strips ?? []).flatMap((s: Raw, strip: number) => (s.external_input ? [{ strip, device: String(s.external_input), name: String(s.alias ?? STRIPS[strip]) }] : [])),
   };
 }
 

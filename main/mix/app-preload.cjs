@@ -7,6 +7,7 @@ const { ipcRenderer } = require('electron');
 window.setsuMix = {
   connect: require('./client.cjs').connect,
   appIcon: (exe) => ipcRenderer.invoke('mix-app-icon', exe),
+  backupFile: (save) => ipcRenderer.invoke('mix-backup-file', save),
   standalone: true,
   installed: fs.existsSync(path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Setsu Audio', 'Setsu Audio.exe')),
 };

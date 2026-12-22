@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
-import { ChevronLeft, Pencil, Plus } from "lucide-react";
+import { ChevronLeft, Pencil, Plus, Trash2 } from "lucide-react";
 import Icon from "./Icon";
 import LookEditor from "./LookEditor";
 import { call } from "./engine";
@@ -12,7 +12,7 @@ import { HSlider, Toggle, setLook, setSend, tint, useDismiss, useThrottle } from
 // one page per hardware mic, reached from the picture or Mic settings on its strip. identity on the
 // left (look, name, level, gain, hear yourself), the chain on the right top to bottom in processing
 // order, then the mixes it goes to
-export default function MicPage({ state, id, back, open }: { state: MixState; id: string; back(): void; open(id: string): void }) {
+export default function MicPage({ state, id, back, open, add }: { state: MixState; id: string; back(): void; open(id: string): void; add(): void }) {
   const mics = state.sources.filter((s) => s.kind === "mic");
   const mic = mics.find((m) => m.id === id) ?? mics[0];
   const [looking, setLooking] = useState(false);
@@ -68,6 +68,9 @@ export default function MicPage({ state, id, back, open }: { state: MixState; id
               <span className="sm-card-name">{m.name}</span>
             </button>
           ))}
+          <button className="sm-add" aria-label="Add a mic" title="Add a mic" onClick={add}>
+            <Plus />
+          </button>
         </div>
       </header>
       <div className="sm-micbody">
@@ -124,6 +127,7 @@ export default function MicPage({ state, id, back, open }: { state: MixState; id
               </div>
             </>
           ) : null}
+          <Remove key={mic.id} mic={mic} back={back} />
         </section>
         {mic.chain ? <Effects mic={mic} head={head} foot={foot} /> : <OldChain mic={mic} head={head} foot={foot} />}
       </div>
@@ -156,6 +160,31 @@ function OldChain({ mic, head, foot }: { mic: Source; head: ReactNode; foot: Rea
         {foot}
       </div>
     </section>
+  );
+}
+
+// two clicks, its effects and looks go with it
+function Remove({ mic, back }: { mic: Source; back(): void }) {
+  const [sure, setSure] = useState(false);
+  // an engine before eval.15 has no way to
+  if (!mic.chain) return null;
+  if (!sure) {
+    return (
+      <button className="sm-link sm-fx-remove" onClick={() => setSure(true)}>
+        <Trash2 /> Remove mic
+      </button>
+    );
+  }
+  return (
+    <div className="sm-remove">
+      <p className="sm-hint">Its effects go too, and your sound cuts out for about 2 seconds.</p>
+      <button className="sm-chip" onClick={() => setSure(false)}>
+        Keep it
+      </button>
+      <button className="sm-chip sm-danger" onClick={() => void call({ cmd: "mic_input", op: "remove", strip: mic.strip }).then(back, () => setSure(false))}>
+        Remove
+      </button>
+    </div>
   );
 }
 

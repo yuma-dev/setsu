@@ -102,7 +102,29 @@ export const HIGH = 20000;
 export const toX = (freq: number) => Math.log(freq / LOW) / Math.log(HIGH / LOW);
 export const toFreq = (x: number) => LOW * (HIGH / LOW) ** clamp(x, 0, 1);
 
-export const hz = (f: number) => (f >= 1000 ? (f / 1000).toFixed(f >= 10000 ? 0 : 1) + " kHz" : Math.round(f) + " Hz");
+export const hz = (f: number) => (f >= 1000 ? Number((f / 1000).toFixed(2)) + " kHz" : Number(f.toFixed(f < 100 ? 1 : 0)) + " Hz");
+/** "1.2k", "3,5 dB" or "250 Hz" typed by hand, null when there is no number in it */
+export function parseNumber(text: string): number | null {
+  const m = /^\s*([+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+))\s*(k)?/i.exec(text);
+  return m ? Number(m[1].replace(",", ".")) * (m[2] ? 1000 : 1) : null;
+}
+
+// MAX_EQ_BANDS in builtin_dsp.rs
+export const MAX_BANDS = 24;
+export const isCut = (b: Band) => b.shape === "LowCut" || b.shape === "HighCut";
+
+// where a bell has half its gain left, as a factor on its frequency. |1 - w^2| / w = 1 / Q there,
+// whatever the gain is, with q / sqrt(2) as the analog Q. that is where the width handles sit
+export function edge(q: number, side: number) {
+  const half = Math.SQRT1_2 / q;
+  const up = half + Math.sqrt(1 + half * half);
+  return side > 0 ? up : 1 / up;
+}
+/** the q that puts the handle of that side there */
+export function qAt(factor: number, side: number) {
+  const w = Math.max(1.0001, side > 0 ? factor : 1 / factor);
+  return (Math.SQRT2 * w) / (w * w - 1);
+}
 
 const band = (shape: Shape, freq_hz: number, gain_db = 0, q = 1): Band => ({ enabled: true, shape, freq_hz, gain_db, q });
 export const PRESETS: [string, Band[]][] = [

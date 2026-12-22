@@ -423,6 +423,7 @@ if (!window.mixStudy && ipcRenderer.sendSync("mix-enabled")) {
   window.setsuMix = {
     connect: require("./main/mix/client.cjs").connect,
     appIcon: invoke("mix-app-icon"),
+    backupFile: invoke("mix-backup-file"),
     status: invoke("mix-status"),
     setup: invoke("mix-setup"),
     repair: invoke("mix-repair"),

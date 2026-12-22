@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { Columns3, Plus, Rows3, Settings2, Star, Trash2, Volume2, VolumeX, X } from "lucide-react";
+import AddMic from "./AddMic";
+import BackupMenu, { NoticeBar, type Notice } from "./Backup";
 import Icon from "./Icon";
 import LookEditor from "./LookEditor";
 import MicPage from "./MicPage";
@@ -30,6 +32,8 @@ export default function MixPage() {
   const [selected, select] = useState(() => remember("mix-selected"));
   const [dense, setDense] = useState(() => remember("mix-dense") === "1");
   const [panel, setPanel] = useState<{ kind: "mix" | "source"; id: string; fresh?: boolean } | null>(null);
+  const [addingMic, setAddingMic] = useState(false);
+  const [notice, setNotice] = useState<Notice | null>(null);
   useMeters(root, online);
   const [status, reloadStatus] = useMixStatus(online);
   const [top, setTop] = useState<HTMLElement | null>(null);
@@ -66,7 +70,7 @@ export default function MixPage() {
   else if (!(status?.installed ?? window.setsuMix.installed)) body = <SetupCard status={status} reload={reloadStatus} />;
   else if (!online || !state) body = <NotRunning status={status} />;
   else if (view.page === "mic") {
-    body = <MicPage state={state} id={view.id} back={() => setView({ page: "mixer" })} open={(id) => setView({ page: "mic", id })} />;
+    body = <MicPage state={state} id={view.id} back={() => setView({ page: "mixer" })} open={(id) => setView({ page: "mic", id })} add={() => setAddingMic(true)} />;
   } else {
     body = (
       <>
@@ -93,6 +97,7 @@ export default function MixPage() {
               </button>
             </div>
           ) : null}
+          <BackupMenu notice={setNotice} />
           <div className="sm-seg sm-tabs" role="tablist">
             {(["mixer", "routing"] as const).map((p) => (
               <button key={p} role="tab" aria-selected={view.page === p} onClick={() => (setView({ page: p }), setPanel(null))}>
@@ -121,6 +126,7 @@ export default function MixPage() {
             setPanel={setPanel}
             onMic={(s) => setView({ page: "mic", id: s.id })}
             onAdd={addSource}
+            onAddMic={() => setAddingMic(true)}
           />
         ) : null}
       </>
@@ -135,6 +141,8 @@ export default function MixPage() {
         </button>
       ) : null}
       {online ? <UpdateBanner status={status} reload={reloadStatus} /> : null}
+      {notice && online ? <NoticeBar notice={notice} set={setNotice} /> : null}
+      {addingMic && state ? <AddMic state={state} added={(id) => setView({ page: "mic", id })} close={() => setAddingMic(false)} /> : null}
       {body}
     </main>
   );
@@ -325,11 +333,11 @@ function MixPanel({ mix, state, fresh, close }: { mix: Mix; state: MixState; fre
   );
 }
 
-function Strips({ state, mix, dense, panel, setPanel, onMic, onAdd }: {
+function Strips({ state, mix, dense, panel, setPanel, onMic, onAdd, onAddMic }: {
   state: MixState; mix: Mix; dense: boolean;
   panel: { id: string; fresh?: boolean } | null;
   setPanel(p: { kind: "source"; id: string; fresh?: boolean } | null): void;
-  onMic(s: Source): void; onAdd(): void;
+  onMic(s: Source): void; onAdd(): void; onAddMic(): void;
 }) {
   const row = useRef<HTMLElement>(null);
   return (
@@ -354,13 +362,21 @@ function Strips({ state, mix, dense, panel, setPanel, onMic, onAdd }: {
           onMic={() => onMic(s)}
         />
       ))}
-      <button className="sm-strip sm-ghost" onClick={onAdd}>
-        <span className="sm-plus">
-          <Plus />
-        </span>
-        <strong>New source</strong>
-        {!dense ? <small>A new speaker in Windows. Drag apps onto it to control them on their own.</small> : null}
-      </button>
+      <div className="sm-ghosts">
+        <button className="sm-strip sm-ghost" onClick={onAdd}>
+          <span className="sm-plus">
+            <Plus />
+          </span>
+          <strong>New source</strong>
+          {!dense ? <small>A new speaker in Windows. Drag apps onto it to control them on their own.</small> : null}
+        </button>
+        <button className="sm-strip sm-ghost" onClick={onAddMic}>
+          <span className="sm-plus">
+            <Plus />
+          </span>
+          <strong>Add a mic</strong>
+        </button>
+      </div>
     </section>
   );
 }

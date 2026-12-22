@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { AppWindow, ChevronDown, GripVertical, Loader2, Pencil, Plus, Trash2 } from "lucide-react";
 import { call } from "./engine";
-import { HIGH, LOW, PRESETS, hz, response, toFreq, toX, type Band } from "./eq";
+import Equalizer from "./Equalizer";
+import { response, toFreq, type Band } from "./eq";
 import type { ChainEffect, MicChain, MicDsp, Source } from "./model";
 import { Toggle, useDismiss, useThrottle } from "./parts";
 
@@ -9,7 +10,7 @@ type Patch = { [K in keyof MicDsp]?: Partial<MicDsp[K]> };
 type Edit = (patch: Patch) => void;
 
 const BUILTINS: Record<string, [name: string, kind: string, what: string]> = {
-  shape: ["Shape", "equalizer", "Bass, presence and air, drag the dots"],
+  shape: ["Shape", "equalizer", "Bass, presence and air, up to 24 bands"],
   even: ["Even out", "compressor", "Brings loud and quiet words closer together"],
   gate: ["Quiet room", "gate", "Shuts the mic while you do not talk"],
   voice: ["Noise removal", "built in, DeepFilterNet", "Takes out fans, keys and street noise"],
@@ -116,8 +117,13 @@ function Effect({ effect, strip, source, dsp, grip, open, toggle }: { effect: Ch
   const builtin = BUILTINS[effect.id];
   const name = builtin ? builtin[0] : effect.name;
   const busy = effect.enabled && effect.status === "loading";
+  const box = useRef<HTMLDivElement>(null);
+  // the eq is tall, opened low in the list most of it would be under the edge
+  useEffect(() => {
+    if (open) box.current?.scrollIntoView({ block: "nearest" });
+  }, [open]);
   return (
-    <div className="sm-fx" data-open={open}>
+    <div className="sm-fx" data-open={open} ref={box}>
       <div className="sm-fx-head">
         <button className="sm-grip" aria-label={`Move ${name}, arrow keys work too`} {...grip}>
           <GripVertical />
@@ -139,7 +145,7 @@ function Effect({ effect, strip, source, dsp, grip, open, toggle }: { effect: Ch
       </div>
       {open ? (
         <div className="sm-fx-body">
-          {effect.id === "shape" ? <ShapeBody dsp={dsp} /> : null}
+          {effect.id === "shape" ? <Equalizer strip={strip} bands={dsp.dsp.shape.bands} set={(bands) => dsp.edit({ shape: { bands } })} /> : null}
           {effect.id === "even" ? <EvenBody dsp={dsp} strip={strip} /> : null}
           {effect.id === "gate" ? <GateBody dsp={dsp} source={source} /> : null}
           {effect.id === "voice" ? <VoiceBody dsp={dsp} /> : null}
@@ -192,96 +198,6 @@ function curve(bands: Band[], w: number, h: number, points: number) {
   const db = response(bands, FREQS(points));
   const y = (v: number) => (h / 2 - (Math.max(-RANGE * 1.2, Math.min(RANGE * 1.2, v)) / RANGE) * (h / 2)).toFixed(1);
   return db.map((v, i) => `${i ? "L" : "M"}${((i / points) * w).toFixed(1)} ${y(v)}`).join("");
-}
-
-const DOTS = ["#5fd4f4", "#b8f04a", "#f0857a", "#818cf8", "#ffc55d", "#5ce0ba", "#ff83bf", "#cd83ed"];
-const isCut = (b: Band) => b.shape === "LowCut" || b.shape === "HighCut";
-
-function ShapeBody({ dsp }: { dsp: Dsp }) {
-  const bands = dsp.dsp.shape.bands;
-  const graph = useRef<HTMLDivElement>(null);
-  const [picked, pick] = useState<number | null>(null);
-  const set = (next: Band[]) => dsp.edit({ shape: { bands: next } });
-  const change = (i: number, patch: Partial<Band>) => set(bands.map((b, j) => (j === i ? { ...b, ...patch } : b)));
-  const at = (e: { clientX: number; clientY: number }) => {
-    const r = graph.current!.getBoundingClientRect();
-    const freq = Math.round(toFreq((e.clientX - r.left) / r.width));
-    const gain = Math.max(-RANGE, Math.min(RANGE, (0.5 - (e.clientY - r.top) / r.height) * 2 * RANGE));
-    return { freq_hz: Math.max(LOW, Math.min(HIGH, freq)), gain_db: Math.round(gain * 10) / 10 };
-  };
-  const remove = (i: number) => (pick(null), set(bands.filter((_, j) => j !== i)));
-  const keys = (e: KeyboardEvent, i: number) => {
-    const b = bands[i];
-    const step = e.shiftKey ? 3 : 1;
-    if (e.key === "Delete") return remove(i);
-    if (e.key === "ArrowUp" && !isCut(b)) change(i, { gain_db: Math.min(RANGE, b.gain_db + 0.5 * step) });
-    else if (e.key === "ArrowDown" && !isCut(b)) change(i, { gain_db: Math.max(-RANGE, b.gain_db - 0.5 * step) });
-    else if (e.key === "ArrowRight") change(i, { freq_hz: Math.min(HIGH, Math.round(b.freq_hz * 1.03 ** step)) });
-    else if (e.key === "ArrowLeft") change(i, { freq_hz: Math.max(LOW, Math.round(b.freq_hz / 1.03 ** step)) });
-    else return;
-    e.preventDefault();
-  };
-  const now = JSON.stringify(bands.map((b) => [b.shape, b.freq_hz, b.gain_db]));
-  const active = picked !== null ? bands[picked] : undefined;
-  return (
-    <div className="sm-eq">
-      <div className="sm-eq-main">
-        <div
-          className="sm-eq-graph"
-          ref={graph}
-          onDoubleClick={(e) => {
-            if ((e.target as Element).closest(".sm-eq-dot") || bands.length >= 24) return;
-            set([...bands, { enabled: true, shape: "Bell", q: 1, ...at(e) }]);
-            pick(bands.length);
-          }}
-        >
-          <svg viewBox="0 0 600 190" preserveAspectRatio="none" aria-hidden>
-            <line x1="0" x2="600" y1="95" y2="95" />
-            <path className="sm-eq-fill" d={curve(bands, 600, 190, 160) + "L600 190L0 190Z"} />
-            <path d={curve(bands, 600, 190, 160)} />
-          </svg>
-          {bands.map((b, i) => (
-            <button
-              key={i}
-              className="sm-eq-dot"
-              aria-label={`${hz(b.freq_hz)}, ${isCut(b) ? "cut" : b.gain_db.toFixed(1) + " dB"}`}
-              aria-pressed={picked === i}
-              style={{ left: toX(b.freq_hz) * 100 + "%", top: 50 - ((isCut(b) ? 0 : b.gain_db) / RANGE) * 50 + "%", "--dot": DOTS[i % DOTS.length] } as CSSProperties}
-              onPointerDown={(e) => (e.currentTarget.setPointerCapture(e.pointerId), pick(i))}
-              onPointerMove={(e) => {
-                if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
-                const p = at(e);
-                change(i, isCut(b) ? { freq_hz: p.freq_hz } : p);
-              }}
-              onWheel={(e) => change(i, { q: Math.max(0.2, Math.min(10, b.q * (e.deltaY > 0 ? 0.9 : 1.1))) })}
-              onKeyDown={(e) => keys(e, i)}
-              onContextMenu={(e) => (e.preventDefault(), remove(i))}
-            />
-          ))}
-        </div>
-        <div className="sm-eq-words" aria-hidden>
-          <span>rumble</span>
-          <span>warmth</span>
-          <span>boxy</span>
-          <span>presence</span>
-          <span>air</span>
-        </div>
-        <p className="sm-hint">
-          {active
-            ? `${hz(active.freq_hz)}${isCut(active) ? ", cuts everything past it" : `, ${active.gain_db > 0 ? "+" : ""}${active.gain_db.toFixed(1)} dB`}. Scroll on the dot for width, right-click removes it.`
-            : "Drag a dot. Double-click adds one."}
-        </p>
-      </div>
-      <div className="sm-presets">
-        <small>Presets</small>
-        {PRESETS.map(([name, preset]) => (
-          <button key={name} aria-pressed={now === JSON.stringify(preset.map((b) => [b.shape, b.freq_hz, b.gain_db]))} onClick={() => (pick(null), set(preset))}>
-            {name}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
 }
 
 function Knob({ label, value, min, max, step = 1, show, onChange }: { label: string; value: number; min: number; max: number; step?: number; show(v: number): string; onChange(v: number): void }) {

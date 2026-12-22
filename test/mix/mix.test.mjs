@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { MICS, searchMics, micFor } from '../../src/renderer/mix/micLibrary.ts';
-import { response, toFreq, toX, PRESETS } from '../../src/renderer/mix/eq.ts';
+import { edge, parseNumber, qAt, response, toFreq, toX, PRESETS } from '../../src/renderer/mix/eq.ts';
 
 const pub = new URL('../../src/renderer/public/mics/', import.meta.url);
 
@@ -19,6 +19,23 @@ test('the drawn curve is the one the engine runs', () => {
   assert.ok(response([b('LowCut', 80, 0)], [20])[0] < -20);
   assert.ok(Math.abs(response(PRESETS[0][1], [1000])[0]) < 0.1);
   assert.ok(Math.abs(toFreq(toX(440)) - 440) < 1e-6);
+});
+
+test('the width handles sit where a bell has half its gain', () => {
+  for (const [freq_hz, gain_db, q] of [[1000, 12, 1], [300, -6, 0.5], [2000, 4, 6]]) {
+    for (const side of [-1, 1]) {
+      const at = edge(q, side) * freq_hz;
+      const [got] = response([{ enabled: true, shape: 'Bell', freq_hz, gain_db, q }], [at]);
+      assert.ok(Math.abs(got - gain_db / 2) < 0.15, `${gain_db} dB q ${q} has ${got} at ${at}`);
+      assert.ok(Math.abs(qAt(edge(q, side), side) - q) < 1e-9);
+    }
+  }
+});
+
+test('numbers can be typed the way people write them', () => {
+  const typed = { '1.2k': 1200, '1,2 kHz': 1200, '250 Hz': 250, '+3 dB': 3, '-4,5': -4.5, '.7': 0.7, ' 80': 80 };
+  for (const [text, want] of Object.entries(typed)) assert.ok(Math.abs(parseNumber(text) - want) < 1e-9, text);
+  assert.equal(parseNumber('loud'), null);
 });
 
 test('every picture exists and its look fits the engine', () => {
