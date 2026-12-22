@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { AppWindow, ChevronDown, GripVertical, Loader2, Pencil, Plus, Trash2 } from "lucide-react";
 import { call, deck, effectCall } from "./engine";
 import Equalizer from "./Equalizer";
 import { response, toFreq, type Band } from "./eq";
 import type { ChainEffect, MicChain, MicDsp, Source } from "./model";
-import { Toggle, useDismiss, useThrottle } from "./parts";
+import { Toggle, useDismiss, useReorder, useThrottle } from "./parts";
 
 type Patch = { [K in keyof MicDsp]?: Partial<MicDsp[K]> };
 type Edit = (patch: Patch) => void;
@@ -403,64 +403,4 @@ function AddEffect({ chain, add, close }: { chain: MicChain; add(body: Record<st
       </div>
     </div>
   );
-}
-
-// rows trade places while the grip is held, the engine hears about it on release
-function useReorder(ids: string[], move: (id: string, before: string | undefined) => void) {
-  const [drag, setDrag] = useState<{ id: string; order: string[] } | null>(null);
-  const [settle, setSettle] = useState<string[] | null>(null);
-  const rows = useRef(new Map<string, HTMLElement>());
-  const key = ids.join();
-  // the engine answered
-  useEffect(() => setSettle(null), [key]);
-  const drop = (id: string, order: string[]) => {
-    if (order.join() === key) return;
-    setSettle(order);
-    window.setTimeout(() => setSettle(null), 1500);
-    move(id, order[order.indexOf(id) + 1]);
-  };
-  const handle = (id: string) => ({
-    // on the window, a row that trades places leaves the page for a moment and loses a pointer capture
-    onPointerDown(e: React.PointerEvent) {
-      if (e.button) return;
-      let order = settle ?? ids;
-      setDrag({ id, order });
-      const over = new AbortController();
-      const on = (type: "pointermove" | "pointerup" | "pointercancel", run: (e: PointerEvent) => void) => window.addEventListener(type, run, { signal: over.signal });
-      const end = () => {
-        over.abort();
-        setDrag(null);
-      };
-      on("pointermove", (e) => {
-        const rest = order.filter((o) => o !== id);
-        const at = rest.findIndex((o) => {
-          const r = rows.current.get(o)?.getBoundingClientRect();
-          return r && e.clientY < r.top + Math.min(r.height, 60) / 2;
-        });
-        rest.splice(at < 0 ? rest.length : at, 0, id);
-        if (rest.join() === order.join()) return;
-        order = rest;
-        setDrag({ id, order });
-      });
-      on("pointerup", () => {
-        end();
-        drop(id, order);
-      });
-      on("pointercancel", end);
-    },
-    onKeyDown(e: KeyboardEvent) {
-      const by = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
-      const from = ids.indexOf(id);
-      if (!by || from + by < 0 || from + by >= ids.length) return;
-      e.preventDefault();
-      const order = ids.filter((o) => o !== id);
-      order.splice(from + by, 0, id);
-      drop(id, order);
-    },
-  });
-  const row = (id: string) => (node: HTMLElement | null) => {
-    if (node) rows.current.set(id, node);
-    else rows.current.delete(id);
-  };
-  return { order: drag?.order ?? settle ?? ids, dragging: drag?.id, handle, row };
 }

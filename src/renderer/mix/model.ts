@@ -214,8 +214,10 @@ export function derive(model: Raw, settings: Raw): MixState {
       rack,
     });
   }
-  // mics first, like the mock
-  sources.sort((a, b) => Number(b.kind === "mic") - Number(a.kind === "mic"));
+  // mics first, until the user drags one somewhere. what came after that goes last
+  const order: string[] = model?.sourceOrder ?? [];
+  const place = (s: Source) => (order.includes(s.id) ? order.indexOf(s.id) : order.length);
+  sources.sort((a, b) => place(a) - place(b) || Number(b.kind === "mic") - Number(a.kind === "mic"));
 
   return {
     sources,

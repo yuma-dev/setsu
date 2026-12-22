@@ -145,6 +145,9 @@ pub struct Settings {
     // the user's own, on top of the ones in src/renderer/mix/eq.ts
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub eq_presets: Vec<EqPreset>,
+    /// deck ids left to right, empty until the user moves one
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_order: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -270,6 +273,7 @@ impl Default for Settings {
             hidden_channels: [false; CHANNELS.len()],
             looks: HashMap::new(),
             eq_presets: Vec::new(),
+            source_order: Vec::new(),
         }
     }
 }

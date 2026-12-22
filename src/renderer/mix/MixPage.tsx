@@ -13,7 +13,7 @@ import { NotRunning, SetupCard, UpdateBanner, useMixStatus } from "./Setup";
 import { call, clearError, refresh, showMix, useMeters, useMixStore } from "./engine";
 import { MicArt } from "./mics";
 import { PALETTE, appName, type Mix, type MixState, type Source } from "./model";
-import { APP_DRAG, AppIcon, HSlider, LinkButton, SOURCE_DRAG, Tile, VFader, addSend, setLook, setMix, setSend, tint, useDismiss, useLevel, useThrottle, useWheel } from "./parts";
+import { APP_DRAG, AppIcon, HSlider, LinkButton, SOURCE_DRAG, Tile, VFader, addSend, moveSource, setLook, setMix, setSend, tint, useDismiss, useLevel, useReorder, useThrottle, useWheel } from "./parts";
 import "./mix.css";
 
 type View = { page: "mixer" | "routing" } | { page: "source"; id: string; fresh?: boolean };
@@ -343,6 +343,7 @@ function Strips({ state, mix, dense, onSource, onAdd, onAddMic }: {
   const row = useRef<HTMLElement>(null);
   const [over, setOver] = useState(false);
   const inside = state.sources.filter((s) => s.sends[mix.id] && !s.sends[mix.id].muted);
+  const { order, handle, dragging, row: strip } = useReorder(inside.map((s) => s.id), (id, _, next) => void moveSource(state.sources, id, next), true);
   useSlide(row, mix.id);
   return (
     <section
@@ -368,8 +369,8 @@ function Strips({ state, mix, dense, onSource, onAdd, onAddMic }: {
         if (!e.deltaX && el.scrollWidth > el.clientWidth && (e.target as Element).closest(".sm-gap, .sm-strips") === el) el.scrollLeft += e.deltaY;
       }}
     >
-      {inside.map((s) => (
-        <Strip key={s.id} source={s} mix={mix} dense={dense} open={() => onSource(s)} />
+      {order.map((id) => inside.find((s) => s.id === id)).filter((s) => !!s).map((s) => (
+        <Strip key={s.id} rowRef={strip(s.id)} grip={handle(s.id)} dragging={dragging === s.id} source={s} mix={mix} dense={dense} open={() => onSource(s)} />
       ))}
       <div className="sm-ghosts">
         <button className="sm-strip sm-ghost" onClick={onAdd}>
@@ -412,14 +413,19 @@ function useSlide(row: React.RefObject<HTMLElement | null>, mix: string) {
   });
 }
 
-function Strip({ source: s, mix, dense, open }: { source: Source; mix: Mix; dense: boolean; open(): void }) {
+function Strip({ source: s, mix, dense, open, rowRef, grip, dragging }: {
+  source: Source; mix: Mix; dense: boolean; open(): void;
+  rowRef(node: HTMLElement | null): void; grip: object; dragging: boolean;
+}) {
   const send = s.sends[mix.id];
   const [over, setOver] = useState(false);
   const subtitle = s.kind === "mic" ? s.device.replace(/^Microphone \(\d+- |\)$/g, "").replace(/^Elgato /, "") : s.apps.length ? s.apps.slice(0, 2).map(appName).join(", ") + (s.apps.length > 2 ? " +" + (s.apps.length - 2) : "") : "";
   const drop = s.kind === "source";
   return (
     <article
+      ref={rowRef}
       className="sm-strip"
+      data-dragging={dragging}
       style={tint(s.color)}
       data-source={s.id}
       data-over={over}
@@ -439,7 +445,7 @@ function Strip({ source: s, mix, dense, open }: { source: Source; mix: Mix; dens
       } : undefined}
     >
       <div className="sm-glow" aria-hidden />
-      <div className="sm-head">
+      <div className="sm-head" title="Drag to move" {...grip}>
         {s.kind === "mic" ? (
           <button className="sm-micart" onClick={open} tabIndex={-1} aria-hidden>
             <MicArt look={s.mic} />

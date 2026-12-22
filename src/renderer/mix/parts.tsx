@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKey, type ReactNode } from "react";
 import { Link2, Unlink2 } from "lucide-react";
 import Icon from "./Icon";
 import { call, deck, refresh, wantSend } from "./engine";
@@ -78,6 +78,15 @@ export function LinkButton({ source: s, level }: { source: Source; level?: numbe
     </button>
   );
 }
+
+/** the page can show a part of all sources, the ones it does not show keep their place */
+export const moveSource = (all: Source[], id: string, order: string[]) => {
+  const at = order.indexOf(id);
+  const ids = all.map((s) => s.id).filter((o) => o !== id);
+  const to = at + 1 < order.length ? ids.indexOf(order[at + 1]) : ids.indexOf(order[at - 1]) + 1;
+  ids.splice(to, 0, id);
+  return call({ cmd: "source_order", ids });
+};
 
 // the look map is keyed by deck id, the same key the stream deck plugin reads
 export const setLook = (id: string, look: { icon?: string; color?: string; name?: string }) => call({ cmd: "look", id, ...look });
@@ -291,4 +300,77 @@ export function AppIcon({ path, size = 22 }: { path: string; size?: number }) {
       {name[0]?.toUpperCase()}
     </span>
   );
+}
+
+// rows trade places while the grip is held, the engine hears about it on release. sideways for strips
+export function useReorder(ids: string[], move: (id: string, before: string | undefined, order: string[]) => void, sideways = false) {
+  const [drag, setDrag] = useState<{ id: string; order: string[] } | null>(null);
+  const [settle, setSettle] = useState<string[] | null>(null);
+  const rows = useRef(new Map<string, HTMLElement>());
+  const key = ids.join();
+  // the engine answered
+  useEffect(() => setSettle(null), [key]);
+  const drop = (id: string, order: string[]) => {
+    if (order.join() === key) return;
+    setSettle(order);
+    window.setTimeout(() => setSettle(null), 1500);
+    move(id, order[order.indexOf(id) + 1], order);
+  };
+  const handle = (id: string) => ({
+    // on the window, a row that trades places leaves the page for a moment and loses a pointer capture
+    onPointerDown(e: React.PointerEvent) {
+      if (e.button) return;
+      let order = settle ?? ids;
+      const from = [e.clientX, e.clientY];
+      let moved = false;
+      const over = new AbortController();
+      const on = (type: "pointermove" | "pointerup" | "pointercancel", run: (e: PointerEvent) => void) => window.addEventListener(type, run, { signal: over.signal });
+      const end = () => {
+        over.abort();
+        setDrag(null);
+        if (!moved) return;
+        // the handle can hold buttons, letting go over one is not a click
+        const eat = (c: MouseEvent) => (c.stopPropagation(), c.preventDefault());
+        window.addEventListener("click", eat, { capture: true, once: true });
+        window.setTimeout(() => window.removeEventListener("click", eat, true), 0);
+      };
+      on("pointermove", (e) => {
+        if (!moved) {
+          if (Math.hypot(e.clientX - from[0], e.clientY - from[1]) < 5) return;
+          moved = true;
+          setDrag({ id, order });
+        }
+        const rest = order.filter((o) => o !== id);
+        const at = rest.findIndex((o) => {
+          const r = rows.current.get(o)?.getBoundingClientRect();
+          return r && (sideways ? e.clientX < r.left + r.width / 2 : e.clientY < r.top + Math.min(r.height, 60) / 2);
+        });
+        rest.splice(at < 0 ? rest.length : at, 0, id);
+        if (rest.join() === order.join()) return;
+        order = rest;
+        setDrag({ id, order });
+        // brings the next ones into view when the list is longer than the page
+        requestAnimationFrame(() => void rows.current.get(id)?.scrollIntoView({ block: "nearest", inline: "nearest" }));
+      });
+      on("pointerup", () => {
+        end();
+        drop(id, order);
+      });
+      on("pointercancel", end);
+    },
+    onKeyDown(e: ReactKey) {
+      const by = e.key === (sideways ? "ArrowLeft" : "ArrowUp") ? -1 : e.key === (sideways ? "ArrowRight" : "ArrowDown") ? 1 : 0;
+      const from = ids.indexOf(id);
+      if (!by || from + by < 0 || from + by >= ids.length) return;
+      e.preventDefault();
+      const order = ids.filter((o) => o !== id);
+      order.splice(from + by, 0, id);
+      drop(id, order);
+    },
+  });
+  const row = (id: string) => (node: HTMLElement | null) => {
+    if (node) rows.current.set(id, node);
+    else rows.current.delete(id);
+  };
+  return { order: drag?.order ?? settle ?? ids, dragging: drag?.id, handle, row };
 }

@@ -152,6 +152,11 @@
 .sm-titles { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .sm-titles strong { font-weight: 600; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sm-titles small { font-size: 11px; color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sm-head, .sm-rt-source { cursor: grab; user-select: none; touch-action: none; }
+.sm-head img, .sm-rt-source img { -webkit-user-drag: none; }
+.sm-strip[data-dragging="true"] { border-color: var(--tint); }
+.sm-rt-source[data-dragging="true"] { box-shadow: inset 0 0 0 1px var(--tint); }
+.sm-strip[data-dragging="true"] .sm-head, .sm-rt-source[data-dragging="true"] { cursor: grabbing; }
 .sm-tools { display: flex; gap: 4px; flex: none; }
 .sm-gear { width: 26px; height: 26px; border-radius: 8px; flex: none; background: rgba(255, 255, 255, 0.06); border: 0.5px solid rgba(255, 255, 255, 0.1); color: var(--t2); }
 .sm-gear:hover { color: var(--t1); background: rgba(255, 255, 255, 0.1); }

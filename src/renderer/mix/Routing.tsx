@@ -3,7 +3,7 @@ import { Plus, VolumeX, X } from "lucide-react";
 import Icon from "./Icon";
 import { MicArt } from "./mics";
 import type { Mix, MixState, Source } from "./model";
-import { AppIcon, LinkButton, Tile, addSend, setSend, tint, useLevel, useWheel } from "./parts";
+import { AppIcon, LinkButton, Tile, addSend, moveSource, setSend, tint, useLevel, useReorder, useWheel } from "./parts";
 
 // rows are sources, columns are mixes. a click on an empty box sends the source there, a filled box
 // shows how loud: drag across it or scroll on it, right-click or its x takes the source out again.
@@ -16,6 +16,7 @@ export default function Routing({ state, onMix, onSource, onAddMix, onAddSource 
   onAddSource(): void;
 }) {
   const [hover, setHover] = useState<{ row: string; col: string } | null>(null);
+  const { order, handle, dragging, row } = useReorder(state.sources.map((s) => s.id), (id, _, next) => void moveSource(state.sources, id, next));
   return (
     <div
       className="sm-routing"
@@ -44,8 +45,8 @@ export default function Routing({ state, onMix, onSource, onAddMix, onAddSource 
       <button className="sm-rt-new sm-rt-newmix" onClick={onAddMix} title="New mix">
         <Plus />
       </button>
-      {state.sources.map((s) => (
-        <Row key={s.id} source={s} mixes={state.mixes} hover={hover} setHover={setHover} onSource={onSource} />
+      {order.map((id) => state.sources.find((s) => s.id === id)).filter((s) => !!s).map((s) => (
+        <Row key={s.id} rowRef={row(s.id)} grip={handle(s.id)} dragging={dragging === s.id} source={s} mixes={state.mixes} hover={hover} setHover={setHover} onSource={onSource} />
       ))}
       <button className="sm-rt-new sm-rt-newsource" onClick={onAddSource}>
         <Plus /> New source
@@ -54,7 +55,8 @@ export default function Routing({ state, onMix, onSource, onAddMix, onAddSource 
   );
 }
 
-function Row({ source: s, mixes, hover, setHover, onSource }: {
+function Row({ source: s, mixes, hover, setHover, onSource, rowRef, grip, dragging }: {
+  rowRef(node: HTMLElement | null): void; grip: object; dragging: boolean;
   source: Source; mixes: Mix[];
   hover: { row: string; col: string } | null;
   setHover(h: { row: string; col: string } | null): void;
@@ -63,7 +65,7 @@ function Row({ source: s, mixes, hover, setHover, onSource }: {
   const sent = mixes.filter((m) => s.sends[m.id] && !s.sends[m.id].muted).length;
   return (
     <>
-      <div className="sm-rt-source" data-lit={hover?.row === s.id} style={tint(s.color)}>
+      <div ref={rowRef} className="sm-rt-source" title="Drag to move" data-dragging={dragging} {...grip} data-lit={hover?.row === s.id} style={tint(s.color)}>
         {s.kind === "mic" ? (
           <button className="sm-micart sm-micart-sm" onClick={() => onSource(s)} aria-label={s.name + " settings"}>
             <MicArt look={s.mic} />
