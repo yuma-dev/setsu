@@ -89,6 +89,8 @@ enum Report {
     Active(Vec<EffectInfo>),
     Unavailable(SavedEffect, String),
     Error(String),
+    /// one per command, after whatever it reported
+    Done,
 }
 
 pub struct Host {
@@ -99,9 +101,21 @@ pub struct Host {
     pub unavailable: Vec<(SavedEffect, String)>,
     rate: usize,
     voice: Option<f32>,
+    // commands not answered yet. until then `info` is behind the config and must not go into it
+    waiting: usize,
 }
 
 impl Host {
+    fn send(&mut self, command: Command) -> Result<(), String> {
+        self.tx.send(command).map_err(|_| "Virtual rack disconnected")?;
+        self.waiting += 1;
+        Ok(())
+    }
+
+    pub fn settled(&self) -> bool {
+        self.waiting == 0
+    }
+
     fn start(rate: usize, saved: Vec<SavedEffect>) -> Result<Self, String> {
         let shared = Shared::default();
         let audio = shared.clone();
@@ -184,7 +198,7 @@ impl Host {
                                 Err(e) if added.is_some() => Report::Unavailable(added.unwrap(), e),
                                 Err(e) => Report::Error(e),
                             };
-                            if reports.send(result).is_err() {
+                            if reports.send(result).and_then(|_| reports.send(Report::Done)).is_err() {
                                 break;
                             }
                         }
@@ -204,6 +218,7 @@ impl Host {
             rx,
             rate,
             voice: None,
+            waiting: 0,
             unavailable: Vec::new(),
         })
     }
@@ -244,10 +259,7 @@ impl Mixer {
         save: bool,
     ) -> Result<(), String> {
         self.ensure_virtual_host(id)?;
-        self.virtual_hosts[id]
-            .tx
-            .send(Command::File(path, save))
-            .map_err(|_| "Virtual rack disconnected".into())
+        self.virtual_hosts.get_mut(id).unwrap().send(Command::File(path, save))
     }
 
     pub(crate) fn virtual_rack(&mut self, id: &str, command: RackCommand) -> Result<(), String> {
@@ -256,7 +268,7 @@ impl Mixer {
         if matches!(command, RackCommand::Clear) {
             host.unavailable.clear();
         }
-        host.tx.send(Command::Rack(command)).map_err(|_| "Virtual rack disconnected".into())
+        host.send(Command::Rack(command))
     }
 
     pub(crate) fn sync_virtual_effects(&mut self) {
@@ -295,14 +307,23 @@ impl Mixer {
                 .filter(|mix| mix.voice_enabled && !mix.dsp.bypass)
                 .map(|mix| crate::speech::sanitize_strength(mix.voice_strength));
             if host.voice != voice {
-                let _ = host.tx.send(Command::Voice(voice));
+                let _ = host.send(Command::Voice(voice));
                 host.voice = voice;
             }
-            for result in host.rx.try_iter() {
+            let results: Vec<_> = host.rx.try_iter().collect();
+            for result in results {
                 match result {
                     Report::Active(info) => {
                         host.info = info;
-                        self.config.virtual_racks.insert(id.clone(), host.saved());
+                        if host.settled() {
+                            self.config.virtual_racks.insert(id.clone(), host.saved());
+                        }
+                    }
+                    Report::Done => {
+                        host.waiting = host.waiting.saturating_sub(1);
+                        if host.settled() {
+                            self.config.virtual_racks.insert(id.clone(), host.saved());
+                        }
                     }
                     Report::Unavailable(effect, reason) => {
                         host.unavailable.push((effect, reason.clone()));

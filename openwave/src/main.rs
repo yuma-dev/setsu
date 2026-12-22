@@ -1066,7 +1066,7 @@ impl Mixer {
 
     pub(crate) fn remember_effect(&mut self) {
         for (id, host) in &self.virtual_hosts {
-            if !host.info.is_empty() {
+            if !host.info.is_empty() && host.settled() {
                 self.config.virtual_racks.insert(id.clone(), host.saved());
             }
         }
