@@ -27,7 +27,9 @@ import { setBenchmarkContext } from "./benchmark/context";
 // boot bundle is the library and its shell only.
 const SettingsView = lazy(() => import("./views/SettingsView"));
 const FeedPage = lazy(() => import("./feed/FeedPage"));
-const MixPage = lazy(() => import("./mix/MixPage"));
+const MixPage = import.meta.env.DEV && window.mixStudy
+  ? lazy(() => import("../../design/guest/study/MixPage"))
+  : lazy(() => import("./mix/MixPage"));
 const PlaytimePage = lazy(() => import("./playtime/PlaytimePage"));
 // dev only, the import drops out of production builds
 const DesignerGate = import.meta.env.DEV ? lazy(() => import("./messages/designer/request").then((m) => ({ default: m.DesignerGate }))) : null;
@@ -56,7 +58,7 @@ const startNav = ((): { view?: string; section?: string; userId?: string } | nul
   }
 })();
 const START_ROUTES: Route[] = ["library", "feed", "playtime", "settings"];
-if (window.setsuMix) START_ROUTES.push("mix");
+if (window.setsuMix || window.mixStudy) START_ROUTES.push("mix");
 const startRoute: Route = START_ROUTES.includes(startNav?.view as Route) ? (startNav?.view as Route) : "library";
 if (startRoute === "settings") {
   const id = resolveSection(startNav?.section);
@@ -170,7 +172,7 @@ export default function App() {
         else if (payload?.view === "library") appNav.openLibrary();
         else if (payload?.view === "playtime") appNav.openPlaytime();
         else if (payload?.view === "feed") navigate("feed");
-        else if (payload?.view === "mix" && window.setsuMix) navigate("mix");
+        else if (payload?.view === "mix" && (window.setsuMix || window.mixStudy)) navigate("mix");
         else if (payload?.view === "profile" && payload.userId) appNav.openProfile(payload.userId);
       },
     );

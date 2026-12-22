@@ -419,7 +419,7 @@ const api = {
 // contextIsolation is OFF, so a direct assignment is visible to the renderer.
 window.clips = api;
 // Settings, Experimental, Setsu Mix. off means no client, no Mix tab
-if (ipcRenderer.sendSync("mix-enabled")) {
+if (!window.mixStudy && ipcRenderer.sendSync("mix-enabled")) {
   window.setsuMix = {
     connect: require("./main/mix/client.cjs").connect,
     appIcon: invoke("mix-app-icon"),

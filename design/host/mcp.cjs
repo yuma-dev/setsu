@@ -40,7 +40,7 @@ async function ensureLive(h, frameId) {
 }
 
 const VIEW = {
-  route: z.enum(['library', 'feed', 'playtime', 'settings', 'profile']).describe('app route'),
+  route: z.enum(['library', 'feed', 'playtime', 'mix', 'settings', 'profile']).describe('app route'),
   section: z.string().optional().describe('settings section id, e.g. "audio" or "clipdip-video"'),
   userId: z.string().optional().describe('profile user id for route "profile"'),
   clip: z.union([z.number(), z.string()]).optional().describe('open the player on this clip: index in newest-first order, or an originalName'),

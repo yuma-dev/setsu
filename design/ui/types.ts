@@ -1,5 +1,5 @@
 export interface View {
-  route: "library" | "feed" | "playtime" | "settings" | "profile";
+  route: "library" | "feed" | "playtime" | "mix" | "settings" | "profile";
   section?: string;
   userId?: string;
   /** open the player: index in newest-first order, or an originalName */

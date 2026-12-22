@@ -132,7 +132,7 @@ function Sidebar({
 
           <nav className="rail-nav">
             {routes.map(({ id, label, icon: Icon, disabled }) => {
-              if (id === "mix" && !window.setsuMix) return null;
+              if (id === "mix" && !window.setsuMix && !window.mixStudy) return null;
               if (id === "feed" && feedHidden) return null;
               const tip = disabled ? `${label} (soon)` : label;
               const active = activeRoute === id;
@@ -168,7 +168,7 @@ function Sidebar({
             <FeedRailFilters />
           ) : route === "mix" ? (
             <Suspense fallback={null}>
-              <MixRail />
+              {window.setsuMix && <MixRail />}
             </Suspense>
           ) : route === "playtime" ? (
             <PlaytimeRail />

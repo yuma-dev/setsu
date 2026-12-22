@@ -7,7 +7,25 @@ const path = require('path');
 
 const REPO = path.resolve(__dirname, '..', '..');
 
+const mixViews = [
+  ['Builder', 'Build a microphone', 'Choose a body, grille, mount and finish'],
+  ['Library', 'Gaming and streaming mics', 'Six sourced desk and broadcast designs', 0],
+  ['Library', 'Studio and handheld mics', 'Six sourced condenser and dynamic designs', 1],
+  ['Library', 'Generic microphones', 'Six original fallback designs by silhouette', 2],
+  ['Current', 'Original mixer', 'Original six hardware icons'],
+  ['Product', 'Product lighting', 'Generated product illustrations'],
+  ['Sourced', 'Product vs sourced models', 'Three generated references alongside credited CC BY models'],
+  ['Blender', 'Blender product lighting', 'Local Cycles renders with woven grilles and studio lighting'],
+  ['Clay', 'Soft clay', 'Rounded Blender models'],
+  ['Facet', 'Faceted metal', 'Low-poly Blender models'],
+  ['Outline', 'Outline', 'Single-weight vector symbols'],
+].map(([style, label, blurb, bank]) => ({
+  id: 'mix-' + style.toLowerCase() + (bank == null ? '' : '-' + bank), group: 'Setsu Mix', label, blurb,
+  view: { route: 'mix', run: `window.mixStudy.studio.show('${style}'${bank == null ? '' : ', '+bank})` },
+}));
+
 const PAGES = [
+  { id: 'mix', title: 'Setsu Mix' },
   { id: 'library', title: 'Library' },
   { id: 'player', title: 'Player' },
   { id: 'settings', title: 'Settings' },
@@ -40,6 +58,7 @@ function settingsSections() {
 // section, clip and run are the same
 function views() {
   const out = [
+    ...mixViews,
     { id: 'library', group: 'Library', label: 'Library', blurb: 'The clip grid', view: { route: 'library' } },
     { id: 'player', group: 'Library', label: 'Player, newest clip', blurb: 'The player open on the newest clip', view: { route: 'library', clip: 0 } },
     { id: 'player-oldest', group: 'Library', label: 'Player, oldest clip', blurb: 'An old clip, older sidecars', view: { route: 'library', clip: -1 } },
@@ -59,6 +78,8 @@ function views() {
 // a card opens the player, selection is ctrl and shift click like in the app
 const CARD = '.clip-item';
 const STATES = [
+  { id: 'mix-icons', group: 'Setsu Mix', label: 'Microphone picker', routes: ['mix'], steps: [{ click: '.sm-art' }] },
+  { id: 'mix-routing', group: 'Setsu Mix', label: 'Routing', routes: ['mix'], steps: [{ click: '.sm-tabs button:last-child' }] },
   { id: 'hover-clip', group: 'Interaction', label: 'Hovering a clip', routes: ['library'], steps: [{ hover: `${CARD} .clip-item-media-container` }, { wait: 500 }] },
   { id: 'clip-selected', group: 'Interaction', label: 'A clip selected', routes: ['library'], steps: [{ click: CARD, mods: ['control'] }, { move: 'away' }] },
   { id: 'clips-selected', group: 'Interaction', label: 'Three clips selected', routes: ['library'], steps: [{ click: CARD, mods: ['control'] }, { click: CARD, index: 2, mods: ['shift'] }, { move: 'away' }] },
@@ -98,6 +119,7 @@ const H = 900;
 
 function defaultFrames() {
   const frames = [
+    ...mixViews.map(({id,label,view}) => ({ id, page: 'mix', title: label, view, w: 1536, h: 800 })),
     { id: 'library', page: 'library', title: 'Library', view: { route: 'library' }, w: W, h: H },
     { id: 'library-laptop', page: 'library', title: 'Library, laptop', view: { route: 'library' }, w: 1280, h: 760 },
     { id: 'library-min', page: 'library', title: 'Library, smallest window', view: { route: 'library' }, w: 960, h: 600 },

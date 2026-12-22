@@ -345,8 +345,10 @@
       held = { w: innerWidth, h: innerHeight, scrolls, timer: 0 };
     }
     clearTimeout(held.timer);
-    held.timer = setTimeout(() => {
-      const h = held;
+    // A previous double-rAF release may still be queued when a new capture starts.
+    const h = held = { ...held };
+    h.timer = setTimeout(() => {
+      if (held !== h) return;
       for (const s of h.scrolls) {
         if (s.el.isConnected && (s.el.scrollTop !== s.top || s.el.scrollLeft !== s.left)) s.el.scrollTo(s.left, s.top);
       }

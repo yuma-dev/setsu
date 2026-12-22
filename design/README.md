@@ -160,3 +160,41 @@ The agent tab (the bot icon) sends messages to T3 Code threads in the project wh
 A message can be about the selected frame: the agent gets its id (so it can capture or drive it over this mcp) and its last still as an image. "Ask agent" on a picked element goes to the thread picked in the tab, or starts one, with the comment's prompt and crop. New threads take the model of the newest thread in the project, since T3 needs one when the project has no default. The open button shows the thread in T3's own web app.
 
 `local/` holds overlays, captures, comments, the journal and logs, with real clip names in them, and is gitignored.
+
+## Setsu Mix
+
+Open Setsu Mix in the rail or search for it under + Frame. Use P to interact. Original mixer shows the original picker and two hardware sources beside four app sources. Product, Blender, Clay, Facet and Outline stage the same six example microphones in the original mixer layout under guest/study. The Preview selector changes the whole lineup. Click any mic to compare individual styles at picker size and apply one to its strip. The Routing and Microphone picker states are also available in the frame panel.
+
+The guest preload installs window.mixStudy before the shared preload runs, so the live client and rail stay off. This study keeps the earlier mixer layout with its own routing simulation, the app itself uses src/renderer/mix. Faders and routing operate on fixture data, peaks are illustrative, and icon choices last only in the guest. The Studio frames never require the installed audio engine. The device names describe visual references. These are original interpretations, without manufacturer measurements or imported meshes. Product uses generated illustrations. Clay and Facet use offline Blender 5 renders from design/guest/mics/models.py. Render to export-out/mix-study, then encode the PNGs as transparent WebP at quality 91. Outline uses SVG paths in design/guest/mix.cjs.
+
+When adding a renderer route, include a Studio catalog entry, starter frame, route types and pooled-guest navigation. Give optional services a local fixture. Add new Mix studies to mixViews in host/catalog.cjs and the guest's style sets together.
+
+### Blender product lighting
+
+Run `node design/guest/mics/render.cjs` with Blender 5 and FFmpeg. Set BLENDER to override the executable. The batch stages 512px transparent PNGs under export-out/mix-product and copies the six encoded 320px WebPs into design/guest/mics after successful conversion. Restart Studio after changing the catalog or reload guests after replacing icons.
+
+Product remains the generated reference. Blender uses the same device order, with handmade silhouettes and shared materials in product.py. Match parts by role (housing, grille, diffuser, windscreen, hardware, stand). Grilles use opposing helical strands over a dark or emissive core. The rectangular face uses diagonal strands. Keep the opaque shell clear of the core. Evaluate at both 39px and picker size. No photo material extraction or manufacturer CAD is involved. Review a new shape against its reference before adding aliases.
+
+### Product vs sourced models
+
+The Sourced frame pairs each Product reference on the left with its corresponding CC BY render on the right. The Sourced picker tab contains only those three imported designs. The QuadCast uses the S variant. Device names are illustrative.
+
+Run `node design/guest/mics/render.cjs --sourced` for all twelve imports. Requires curl, Blender 5 and FFmpeg. The first run downloads the GLBs listed in [the credits](guest/mics/CREDITS.md) from Objaverse. The script checks pinned SHA-256 digests before import. Raw files and intermediate PNGs stay under export-out/sourced. Both Blender studies use rig.py. The per-model choices in sourced.py depend on the exact GLBs and Blender 5 import names. Verify the silhouettes and materials before substituting a new file. One search result labeled Blue Yeti actually depicted a spherical microphone.
+
+### Microphone library
+
+Open Setsu Mix and choose Gaming and streaming mics, Studio and handheld mics, or Generic microphones. Click a strip icon and choose Library. Each frame stages six of the 18 illustrations. Search covers twelve sourced models and 23 additional device names mapped to six generic shapes. These are visual suggestions only. There is no live device detection in this study.
+
+[StreamingEquip](https://streamingequip.com/statistics/product-categories/microphone/) and [TwitchStorm](https://twitchstorm.com/streamers/what-mic-do-streamers-use.html) informed the shortlist. Streamer setups are a biased sample. Free availability and distinct silhouettes also informed selection. Coverage of the Setsu install base is unknown.
+
+Use `node design/guest/mics/render.cjs --generic` for the six original shapes and `node --test design/guest/mics/library.test.cjs` to check the picker data. When adding a design, keep the source, license, checksum, library entry and Studio frame together. Never call a generic suggestion an exact match.
+
+### Microphone builder
+
+On Setsu Mix open Build a microphone, switch to Use (P), and click a strip icon. Builder is also a tab in every Studio mic picker. Combine five bodies, six grilles and seven mounts. Choose one of 16 body colors or use Custom. Zoom and drag the large preview to inspect the foam and hardware. The strip-size sample and the large image use the same render. Use icon applies to the selected channel in this guest. Cancel or Escape discards the draft, Reset returns to the choice at opening. Reloading the guest drops Studio-only customizations.
+
+The sourced MV7 defaults to Hanging. Search MV7 in Library to select its upright alternative. Both show the same community mesh. Builder uses original shapes with a curved, two-sided yoke sized to the body, a pivot on each side and a centered socket. Upright shows the lower socket without a complete desk stand.
+
+Run `node design/guest/mics/render.cjs --builder` with Blender 5 to render 210 transparent 640px WebPs at 12 Cycles samples and matching grayscale body masks. Add `--optix` for compatible GPUs. Use `--publish-only` to validate and copy an existing batch from `export-out/mic-hd` into `design/guest/mics/shells`.
+
+The first three digits select body, head and mount in builder.json order. Append one hexadecimal palette digit or #RRGGBB. The Studio guest uses an SVG filter and the mask to recolor the neutral body while retaining the rendered lighting. All colors share one physical finish. Foam and Windscreen use the shared layered open-cell shader in rig.py. Keep Blender choices aligned and run `node --test design/guest/mics/library.test.cjs`. Re-render --generic and the default set after editing the shared hanger in product.py. Use --sourced for the MV7 orientations.

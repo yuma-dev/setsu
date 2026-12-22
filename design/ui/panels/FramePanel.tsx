@@ -4,7 +4,7 @@ import type { Catalog, Frame, Page, Traits, View } from "../types";
 import ViewPicker from "../ViewPicker";
 import { autoTitle, entryFor, statesFor, traitWords, viewLabel } from "../catalog";
 
-export const ROUTES: View["route"][] = ["library", "feed", "playtime", "settings", "profile"];
+export const ROUTES: View["route"][] = ["library", "feed", "playtime", "mix", "settings", "profile"];
 
 // common window sizes plus the ones the app cares about (its min size, a 9:16 promo)
 export const SIZES: { label: string; w: number; h: number }[] = [
