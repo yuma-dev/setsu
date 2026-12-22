@@ -582,6 +582,18 @@ fn dispatch(
     }
 }
 
+// the plugin's "add to channel" key. runs on the caller's thread, it never touches the mixer
+pub(crate) fn route_foreground(id: &str) -> Result<(), String> {
+    let channel = if openwave::vdev::valid_virtual_id(id) {
+        id
+    } else if let Some(index) = input_channel(id).filter(|&i| i != 0) {
+        driver_mix::CHANNELS[index]
+    } else {
+        return Err("Unknown playback channel".into());
+    };
+    app_routing::route_foreground(channel)
+}
+
 fn wl3_application_info() -> Value {
     json!({
         "name": "Wave Link",
@@ -1748,6 +1760,39 @@ impl super::Mixer {
             }
             _ => Err((-32601, "Method not implemented")),
         }
+    }
+
+    // setsu's own deck plugin uses the control socket with the same wl3 shapes, so it and elgato's
+    // plugin share one implementation and see each other's changes
+    pub(crate) fn control_deck(
+        &mut self,
+        method: &str,
+        params: &Value,
+    ) -> Result<Value, (i32, &'static str)> {
+        if !matches!(
+            method,
+            "getChannels" | "getMixes" | "setChannel" | "setMix" | "getInputDevices" | "setInputDevice"
+        ) {
+            return Err((-32601, "Method not implemented"));
+        }
+        let before = self.config.deck_levels();
+        self.deck_levels.get_or_insert(before);
+        let result = self.wl3_call(method, params);
+        if let Some(deck) = &self.deck {
+            deck.notify_levels(&mut self.deck_levels, self.config.deck_levels());
+        }
+        result
+    }
+
+    pub(crate) fn deck_model(&mut self) -> Value {
+        let mut get = |method| self.wl3_call(method, &Value::Null).unwrap_or(Value::Null);
+        let channels = get("getChannels");
+        let mixes = get("getMixes");
+        json!({
+            "channels": channels["channels"],
+            "mixes": mixes["mixes"],
+            "micMuted": self.mic_muted(),
+        })
     }
 
     fn apply_deck_change(

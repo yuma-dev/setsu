@@ -1,0 +1,281 @@
+// node openwave/streamdeck/test.mjs
+// runs the real plugin process between a fake stream deck and a fake engine control socket
+import assert from 'node:assert/strict'
+import {spawn} from 'node:child_process'
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import http from 'node:http'
+import net from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
+import {fileURLToPath} from 'node:url'
+import * as L from './com.setsu.mix.sdPlugin/bin/logic.js'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const LOCAL = L.LOCAL, STREAM = L.STREAM, TV = '0e7a0000-0000-4000-8000-000000000005'
+
+function sample() {
+  const send = (id, level, isMuted) => ({id, level, isMuted})
+  return {
+    micMuted: false,
+    channels: [
+      {id: 'Wave Link Mic In 1', name: 'Elgato Wave:XLR', isAvailable: true, mixes: [send(LOCAL, 100, true), send(STREAM, 100, false)]},
+      {id: 'Wave Link Game', name: 'Game', isAvailable: false, mixes: [send(LOCAL, 100, false), send(STREAM, 100, false)]},
+      {id: 'music', name: 'Music', isAvailable: true, mixes: [send(LOCAL, 12, false), send(STREAM, 12, false), send(TV, 12, true)]},
+    ],
+    mixes: [
+      {id: LOCAL, name: 'Monitor Mix', level: 100, isMuted: false},
+      {id: STREAM, name: 'Stream Mix', level: 100, isMuted: false},
+      {id: TV, name: 'TV ONLY', level: 100, isMuted: false},
+    ],
+  }
+}
+
+function logic() {
+  const model = sample()
+  assert.deepEqual(L.pickable(model, {}).channels.map(c => c.id), ['Wave Link Mic In 1', 'music'])
+
+  // all mixes: closed tv send stays closed through a mute and unmute
+  const s = {channel: 'music', mix: 'all'}
+  const mute = L.channelMute(model, s)
+  assert.deepEqual(mute.request.mixes, [{id: LOCAL, isMuted: true}, {id: STREAM, isMuted: true}])
+  assert.deepEqual(mute.settings.restore, [LOCAL, STREAM])
+  L.applyChannel(model, mute.request)
+  assert.equal(L.channelState(model, s).muted, true)
+  const unmute = L.channelMute(model, mute.settings)
+  assert.deepEqual(unmute.request.mixes, [{id: LOCAL, isMuted: false}, {id: STREAM, isMuted: false}])
+  L.applyChannel(model, unmute.request)
+  assert.equal(model.channels[2].mixes[2].isMuted, true)
+
+  // one mix
+  assert.deepEqual(L.channelMute(model, {channel: 'music', mix: TV}).request.mixes, [{id: TV, isMuted: false}])
+
+  // steps move open sends only and clamp
+  const up = L.channelVolume(model, {channel: 'music', mix: 'all', step: -20})
+  assert.deepEqual(up.request.mixes, [{id: LOCAL, level: 0}, {id: STREAM, level: 0}])
+  L.applyChannel(model, up.request)
+  assert.equal(L.channelVolume(model, {channel: 'music', mix: 'all', step: -5}), null)
+  assert.deepEqual(L.channelVolume(model, {channel: 'music', mix: LOCAL, mode: 'set', value: 40}).request.mixes, [{id: LOCAL, level: 40}])
+
+  assert.deepEqual(L.mixMute(model, {mix: TV}).request, {id: TV, isMuted: true})
+  assert.deepEqual(L.mixVolume(model, {mix: STREAM, step: 5}), null)
+  assert.deepEqual(L.mixVolume(model, {mix: STREAM, step: -5}).request, {id: STREAM, level: 95})
+
+  assert.equal(L.channelState(model, {channel: 'gone', mix: 'all'}), null)
+  assert.match(L.renderLevel(null, 'x'), /offline/)
+  assert.match(L.renderLevel({name: 'A&B <x>', muted: false, level: 50, available: true}, '+5'), /A&amp;B &lt;x&gt;/)
+
+  const d = L.defaults('com.setsu.mix.channel-volume', model, {})
+  assert.deepEqual(d, {channel: 'music', mix: 'all', mode: 'step', step: 5})
+}
+
+// the engine side of headless.rs as far as the plugin uses it
+function fakeEngine() {
+  const token = 'secret'
+  const state = {model: sample(), rev: 1, calls: [], waits: new Set()}
+  const bump = () => {
+    state.rev++
+    for (const w of state.waits) w()
+    state.waits.clear()
+  }
+  const sockets = new Set()
+  const server = net.createServer(socket => {
+    sockets.add(socket)
+    socket.on('close', () => sockets.delete(socket))
+    let authed = false, buffer = ''
+    socket.setEncoding('utf8')
+    socket.on('error', () => {})
+    socket.on('data', chunk => {
+      buffer += chunk
+      let end
+      while ((end = buffer.indexOf('\n')) >= 0) {
+        const body = JSON.parse(buffer.slice(0, end))
+        buffer = buffer.slice(end + 1)
+        const reply = r => socket.writable && socket.write(JSON.stringify({...r, id: body.id}) + '\n')
+        if (!authed) {
+          if (body.token !== token) return socket.end(JSON.stringify({error: 'bad token'}) + '\n')
+          authed = true
+          socket.write(JSON.stringify({ok: true, version: 'test'}) + '\n')
+          continue
+        }
+        state.calls.push(body)
+        if (body.cmd === 'wait') {
+          const answer = () => reply({ok: true, rev: state.rev, model: state.model})
+          if (body.rev !== state.rev) answer()
+          else state.waits.add(answer)
+        } else if (body.cmd === 'deck' && body.method === 'setChannel') {
+          L.applyChannel(state.model, body.params)
+          reply({ok: true, result: {}})
+          bump()
+        } else if (body.cmd === 'deck' && body.method === 'setMix') {
+          L.applyMix(state.model, body.params)
+          reply({ok: true, result: {}})
+          bump()
+        } else if (body.cmd === 'mic_mute') {
+          state.model.micMuted = !state.model.micMuted
+          reply({ok: true, muted: state.model.micMuted})
+          bump()
+        } else if (body.cmd === 'route') {
+          reply(body.channel === 'music' ? {ok: true} : {error: 'Unknown playback channel'})
+        } else reply({error: 'unknown'})
+      }
+    })
+  })
+  const kill = () => new Promise(resolve => {
+    server.close(resolve)
+    for (const socket of sockets) socket.destroy()
+  })
+  return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve({server, state, token, bump, kill})))
+}
+
+// just enough of rfc 6455 for unfragmented text frames
+function fakeDeck() {
+  const events = []
+  let client, waiting = []
+  const server = http.createServer()
+  server.on('upgrade', (req, socket) => {
+    const accept = crypto.createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`)
+    client = socket
+    let buffer = Buffer.alloc(0)
+    socket.on('data', chunk => {
+      buffer = Buffer.concat([buffer, chunk])
+      while (buffer.length >= 2) {
+        let length = buffer[1] & 127, offset = 2
+        if (length === 126) { length = buffer.readUInt16BE(2); offset = 4 }
+        else if (length === 127) { length = Number(buffer.readBigUInt64BE(2)); offset = 10 }
+        if (buffer.length < offset + 4 + length) break
+        const mask = buffer.subarray(offset, offset + 4)
+        const data = Buffer.from(buffer.subarray(offset + 4, offset + 4 + length)).map((b, i) => b ^ mask[i % 4])
+        const opcode = buffer[0] & 15
+        buffer = buffer.subarray(offset + 4 + length)
+        if (opcode !== 1) continue
+        events.push(JSON.parse(data.toString()))
+        for (const w of waiting) w()
+      }
+    })
+  })
+  const send = message => {
+    const data = Buffer.from(JSON.stringify(message))
+    const head = data.length < 126 ? Buffer.from([0x81, data.length]) : Buffer.from([0x81, 126, data.length >> 8, data.length & 255])
+    client.write(Buffer.concat([head, data]))
+  }
+  const until = (test, label, ms = 3000) => new Promise((resolve, reject) => {
+    const check = () => {
+      const found = events.find(test)
+      if (found) {
+        waiting = waiting.filter(w => w !== check)
+        clearTimeout(timer)
+        resolve(found)
+      }
+    }
+    const timer = setTimeout(() => reject(new Error('timed out waiting for ' + label)), ms)
+    waiting.push(check)
+    check()
+  })
+  return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve({server, events, send, until})))
+}
+
+async function eventually(check, label) {
+  for (let i = 0; i < 100; i++) {
+    try {
+      return check()
+    } catch {
+      await new Promise(r => setTimeout(r, 20))
+    }
+  }
+  throw new Error('never settled: ' + label)
+}
+
+const image = svg => decodeURIComponent(svg.replace('data:image/svg+xml;charset=utf8,', ''))
+
+async function plugin() {
+  const engine = await fakeEngine()
+  const deck = await fakeDeck()
+  const appdata = fs.mkdtempSync(path.join(os.tmpdir(), 'setsu-deck-'))
+  fs.mkdirSync(path.join(appdata, 'OpenWave'))
+  fs.writeFileSync(path.join(appdata, 'OpenWave', 'control.json'), JSON.stringify({port: engine.server.address().port, token: engine.token, pid: 1}))
+  const child = spawn(process.execPath, [path.join(here, 'com.setsu.mix.sdPlugin/bin/plugin.js'),
+    '-port', String(deck.server.address().port), '-pluginUUID', 'PLUGIN', '-registerEvent', 'registerPlugin', '-info', '{}'],
+  {env: {...process.env, APPDATA: appdata}, stdio: ['ignore', 'inherit', 'inherit']})
+  try {
+    await deck.until(e => e.event === 'registerPlugin' && e.uuid === 'PLUGIN', 'register')
+    const appear = (context, action, settings = {}) => deck.send({event: 'willAppear', action: 'com.setsu.mix.' + action, context, payload: {settings}})
+    const imageOf = context => image(deck.events.filter(e => e.event === 'setImage' && e.context === context).at(-1)?.payload.image || '')
+    const settled = async (context, test, label) => {
+      const start = deck.events.length
+      if (test(imageOf(context))) return
+      await deck.until(e => deck.events.indexOf(e) >= start && e.event === 'setImage' && e.context === context && test(image(e.payload.image)), label)
+    }
+
+    appear('k1', 'channel-mute', {channel: 'music', mix: 'all'})
+    appear('k2', 'channel-volume', {channel: 'music', mix: 'all', mode: 'step', step: 5})
+    appear('k3', 'mic-mute')
+    appear('k4', 'add-app')
+    appear('k5', 'mix-mute', {mix: TV})
+    await settled('k2', svg => svg.includes('>12<'), 'music level 12')
+    await settled('k3', svg => svg.includes('mic live'), 'mic live')
+
+    // k4 got a default channel written back
+    const set = await deck.until(e => e.event === 'setSettings' && e.context === 'k4', 'add-app defaults')
+    assert.equal(set.payload.channel, 'music')
+
+    deck.send({event: 'keyDown', context: 'k2', payload: {}})
+    await settled('k2', svg => svg.includes('>17<'), 'music level 17')
+    deck.send({event: 'keyDown', context: 'k2', payload: {}})
+    await settled('k2', svg => svg.includes('>22<'), 'music level 22')
+    // keys redraw before the engine answers, the engine catches up
+    await eventually(() => assert.equal(engine.state.model.channels[2].mixes[0].level, 22), 'engine at 22')
+    assert.equal(engine.state.model.channels[2].mixes[2].level, 12, 'closed tv send keeps its level')
+
+    deck.send({event: 'keyDown', context: 'k1', payload: {}})
+    await settled('k2', svg => svg.includes('muted'), 'music muted')
+    const saved = await deck.until(e => e.event === 'setSettings' && e.context === 'k1' && e.payload.restore, 'restore saved')
+    assert.deepEqual(saved.payload.restore, [LOCAL, STREAM])
+    // stream deck echoes settings back as didReceiveSettings on the next appear, the key keeps them meanwhile
+    deck.send({event: 'keyDown', context: 'k1', payload: {}})
+    await settled('k2', svg => svg.includes('>22<'), 'music back')
+    await eventually(() => assert.equal(engine.state.model.channels[2].mixes[0].isMuted, false), 'engine unmuted')
+    assert.equal(engine.state.model.channels[2].mixes[2].isMuted, true)
+
+    deck.send({event: 'keyDown', context: 'k3', payload: {}})
+    await settled('k3', svg => svg.includes('mic muted'), 'mic muted')
+
+    deck.send({event: 'keyDown', context: 'k4', payload: {}})
+    await deck.until(e => e.event === 'showOk' && e.context === 'k4', 'route ok')
+
+    // a change from elsewhere reaches the key through the parked wait
+    engine.state.model.mixes[2].isMuted = true
+    engine.bump()
+    await settled('k5', svg => svg.includes('#f0596b'), 'tv mix muted from outside')
+
+    // the inspector gets the pickable lists
+    deck.send({event: 'propertyInspectorDidAppear', context: 'k1', action: 'com.setsu.mix.channel-mute'})
+    const pi = await deck.until(e => e.event === 'sendToPropertyInspector' && e.context === 'k1', 'inspector data')
+    assert.deepEqual(pi.payload.model.channels.map(c => c.id), ['Wave Link Mic In 1', 'music'])
+
+    // engine restarts on a new port: keys show offline, then follow the new one
+    await engine.kill()
+    await settled('k2', svg => svg.includes('offline'), 'offline')
+    const next = await fakeEngine()
+    next.state.model.channels[2].mixes[0].level = 64
+    fs.writeFileSync(path.join(appdata, 'OpenWave', 'control.json'), JSON.stringify({port: next.server.address().port, token: next.token, pid: 2}))
+    await settled('k2', svg => svg.includes('>64<'), 'back online')
+    engine.kill = next.kill
+
+    // no key visible: the plugin stops parking waits
+    for (const k of ['k1', 'k2', 'k3', 'k4', 'k5']) deck.send({event: 'willDisappear', context: k, payload: {}})
+    await new Promise(r => setTimeout(r, 300))
+  } finally {
+    child.kill()
+    deck.server.close()
+    await engine.kill()
+    fs.rmSync(appdata, {recursive: true, force: true})
+  }
+}
+
+logic()
+console.log('logic ok')
+await plugin()
+console.log('plugin ok')
+process.exit(0)

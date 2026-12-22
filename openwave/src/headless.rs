@@ -1,6 +1,8 @@
 // engine without the slint ui, driven by setsu over a localhost socket.
 // one json object per line. the first line from a client must be {"token": "..."},
-// the token and port are in control.json beside config.json
+// the token and port are in control.json beside config.json.
+// the deck plugin uses "deck" (wl3 methods), "route" and "wait", which answers once the deck
+// model differs from the rev it was given
 
 use crate::{Bus, Level, Mixer};
 use serde_json::{Value, json};
@@ -20,10 +22,25 @@ const MAX_LINE: usize = 64 * 1024;
 const HEALTH_EVERY: Duration = Duration::from_secs(60);
 // keeps a few weeks of minutes, then starts over with the last half
 const HEALTH_MAX_BYTES: u64 = 4 * 1024 * 1024;
+// a "wait" for deck changes is answered at the latest after this, under the plugin's own timeout
+const WAIT_MAX: Duration = Duration::from_secs(20);
 
 struct Request {
     body: Value,
     reply: Sender<Value>,
+}
+
+struct Waiter {
+    rev: Option<u64>,
+    until: Instant,
+    reply: Sender<Value>,
+}
+
+fn deck_rev(model: &Value) -> u64 {
+    let mut h = std::hash::DefaultHasher::new();
+    h.write(model.to_string().as_bytes());
+    // it goes to javascript and back, past 2^53 it would never compare equal and wait would spin
+    h.finish() & ((1 << 53) - 1)
 }
 
 pub fn control_path() -> Option<PathBuf> {
@@ -98,6 +115,9 @@ fn event_loop(
     let mut health = Health::new();
     let mut next_tick = Instant::now();
     let mut meters_until: Option<Instant> = None;
+    // the deck plugin long polls so its keys follow changes made anywhere without a poll loop
+    let mut waiters: Vec<Waiter> = Vec::new();
+    let mut deck_checked = Instant::now();
     loop {
         let wait = next_tick.saturating_duration_since(Instant::now());
         match rx.recv_timeout(wait) {
@@ -107,6 +127,14 @@ fn event_loop(
                         mixer.controls.set_ui_interval(Some(METER_TICK), snapshot_ready);
                     }
                     meters_until = Some(Instant::now() + METERS_HOLD);
+                }
+                if request.body["cmd"] == "wait" {
+                    waiters.push(Waiter {
+                        rev: request.body["rev"].as_u64(),
+                        until: Instant::now() + WAIT_MAX,
+                        reply: request.reply,
+                    });
+                    continue;
                 }
                 let quit = request.body["cmd"] == "quit";
                 let reply = handle(mixer, &request.body);
@@ -123,6 +151,20 @@ fn event_loop(
         if meters_until.is_some_and(|t| Instant::now() >= t) {
             meters_until = None;
             mixer.controls.set_ui_interval(None, snapshot_ready);
+        }
+        // the meter tick runs at 60 hz, deck keys do not need that
+        if !waiters.is_empty() && deck_checked.elapsed() >= IDLE_TICK {
+            deck_checked = Instant::now();
+            let model = mixer.deck_model();
+            let rev = deck_rev(&model);
+            let now = Instant::now();
+            waiters.retain(|waiter| {
+                if waiter.rev == Some(rev) && now < waiter.until {
+                    return true;
+                }
+                let _ = waiter.reply.send(json!({ "ok": true, "rev": rev, "model": model }));
+                false
+            });
         }
         devices.poll(mixer);
         write_glitches();
@@ -168,6 +210,17 @@ fn serve_client(stream: TcpStream, token: &str, tx: &Sender<Request>) {
             continue;
         }
         let id = body.get("id").cloned().unwrap_or(Value::Null);
+        // routing talks to windows' audio policy, keep that off the event loop
+        if body["cmd"] == "route" {
+            let reply = match crate::stream_deck::route_foreground(body["channel"].as_str().unwrap_or_default()) {
+                Ok(()) => json!({ "ok": true, "id": id }),
+                Err(error) => json!({ "error": error, "id": id }),
+            };
+            if writeln!(writer, "{reply}").is_err() {
+                return;
+            }
+            continue;
+        }
         let (reply_tx, reply_rx) = mpsc::channel();
         if tx.send(Request { body, reply: reply_tx }).is_err() {
             return;
@@ -204,6 +257,13 @@ fn handle(mixer: &mut Mixer, body: &Value) -> Value {
         "meters" => meters(mixer),
         "quit" => json!({ "ok": true }),
         "stats" => json!({ "ok": true, "stats": Health::new().sample(mixer, None) }),
+        "deck" => {
+            let method = body["method"].as_str().unwrap_or_default();
+            match mixer.control_deck(method, &body["params"]) {
+                Ok(result) => json!({ "ok": true, "result": result }),
+                Err((code, message)) => json!({ "error": message, "code": code }),
+            }
+        }
         "mic_mute" => {
             let want = body["muted"].as_bool().unwrap_or(!mixer.mic_muted());
             if want != mixer.mic_muted() {

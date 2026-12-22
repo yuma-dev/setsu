@@ -1,0 +1,100 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; padding: 10px 12px; background: #2d2d2d; color: #d8d8d8; font: 12px "Segoe UI", sans-serif; }
+  .row { display: flex; align-items: center; margin: 0 0 8px; }
+  .row label { flex: 0 0 34%; color: #9a9a9a; }
+  .row select, .row input { flex: 1; min-width: 0; background: #3d3d3d; color: #e8e8e8; border: 1px solid #4a4a4a; border-radius: 3px; padding: 4px 6px; font: inherit; }
+  .note { color: #9a9a9a; line-height: 1.5; margin: 4px 0 0; }
+  .off { color: #f0596b; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="row" id="channelRow"><label for="channel">Channel</label><select id="channel"></select></div>
+<div class="row" id="mixRow"><label for="mix">Mix</label><select id="mix"></select></div>
+<div class="row" id="modeRow"><label for="mode">Press</label><select id="mode"><option value="step">steps the level</option><option value="set">sets the level</option></select></div>
+<div class="row" id="stepRow"><label for="step">Step</label><input id="step" type="number" min="-50" max="50" step="1"></div>
+<div class="row" id="valueRow"><label for="value">Level</label><input id="value" type="number" min="0" max="100" step="1"></div>
+<p class="note" id="note"></p>
+<script>
+let socket, uuid, action, settings = {}, model = {channels: [], mixes: []}, online = true
+const $ = id => document.getElementById(id)
+const kind = () => action.slice(action.lastIndexOf('.') + 1)
+
+function show() {
+  const k = kind()
+  const channel = ['channel-mute', 'channel-volume', 'add-app'].includes(k)
+  const mix = ['channel-mute', 'channel-volume', 'mix-mute', 'mix-volume'].includes(k)
+  const volume = k.endsWith('-volume')
+  $('channelRow').hidden = !channel
+  $('mixRow').hidden = !mix
+  $('modeRow').hidden = !volume
+  $('stepRow').hidden = !volume || settings.mode === 'set'
+  $('valueRow').hidden = !volume || settings.mode !== 'set'
+  // routing a microphone into a playback channel means nothing to windows
+  const channels = k === 'add-app' ? model.channels.filter(c => !c.id.includes('Mic In')) : model.channels
+  fill($('channel'), channels, settings.channel)
+  const mixes = k.startsWith('channel') ? [{id: 'all', name: 'All mixes'}, ...model.mixes] : model.mixes
+  fill($('mix'), mixes, settings.mix)
+  $('mode').value = settings.mode || 'step'
+  $('step').value = settings.step ?? 5
+  $('value').value = settings.value ?? 100
+  const notes = {
+    'channel-mute': 'All mixes mutes every mix the channel plays in and unmutes the same ones again.',
+    'channel-volume': 'Use a negative step to turn it down. All mixes moves every unmuted mix.',
+    'mic-mute': 'Mutes the microphone in every mix.',
+    'add-app': 'Press while the app is in front. It stays in that channel from then on.',
+  }
+  $('note').textContent = notes[k] || ''
+  if (!online) $('note').innerHTML = '<span class="off">Setsu Mix is not running.</span> ' + $('note').textContent
+}
+
+function fill(select, items, value) {
+  select.replaceChildren(...items.map(i => new Option(i.name, i.id)))
+  if (value && !items.some(i => i.id === value)) select.add(new Option('(not available)', value))
+  if (value) select.value = value
+}
+
+function save() {
+  socket.send(JSON.stringify({event: 'setSettings', context: uuid, payload: settings}))
+}
+
+for (const id of ['channel', 'mix', 'mode']) $(id).addEventListener('change', e => { settings[id] = e.target.value; save(); show() })
+for (const id of ['step', 'value']) $(id).addEventListener('change', e => {
+  const n = Math.round(Number(e.target.value))
+  if (!Number.isFinite(n)) return
+  settings[id] = id === 'value' ? Math.max(0, Math.min(100, n)) : Math.max(-50, Math.min(50, n))
+  save()
+  show()
+})
+
+function connectElgatoStreamDeckSocket(port, inUUID, registerEvent, info, actionInfo) {
+  uuid = inUUID
+  const parsed = JSON.parse(actionInfo)
+  action = parsed.action
+  settings = parsed.payload?.settings || {}
+  socket = new WebSocket('ws://127.0.0.1:' + port)
+  socket.onopen = () => {
+    socket.send(JSON.stringify({event: registerEvent, uuid}))
+    socket.send(JSON.stringify({event: 'sendToPlugin', action, context: uuid, payload: {get: 'model'}}))
+  }
+  socket.onmessage = e => {
+    const message = JSON.parse(e.data)
+    if (message.event === 'sendToPropertyInspector') {
+      model = message.payload.model
+      online = message.payload.online
+      settings = message.payload.settings || settings
+      show()
+    } else if (message.event === 'didReceiveSettings') {
+      settings = message.payload.settings || {}
+      show()
+    }
+  }
+  show()
+}
+</script>
+</body>
+</html>

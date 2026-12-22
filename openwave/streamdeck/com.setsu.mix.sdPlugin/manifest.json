@@ -1,0 +1,124 @@
+{
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
+  "UUID": "com.setsu.mix",
+  "Name": "Setsu Mix",
+  "Version": "0.1.0.0",
+  "Author": "Setsu",
+  "Description": "Channel and mix controls for Setsu Mix.",
+  "Icon": "imgs/plugin",
+  "CategoryIcon": "imgs/category",
+  "Category": "Setsu Mix",
+  "CodePath": "bin/plugin.js",
+  "Nodejs": {
+    "Version": "24"
+  },
+  "PropertyInspectorPath": "ui/inspector.html",
+  "SDKVersion": 2,
+  "Software": {
+    "MinimumVersion": "6.5"
+  },
+  "OS": [
+    {
+      "Platform": "windows",
+      "MinimumVersion": "10"
+    }
+  ],
+  "Actions": [
+    {
+      "UUID": "com.setsu.mix.channel-mute",
+      "Name": "Channel mute",
+      "Tooltip": "Mute a channel in one mix or in every mix it plays in",
+      "Icon": "imgs/actions/channel-mute",
+      "Controllers": [
+        "Keypad"
+      ],
+      "SupportedInMultiActions": true,
+      "States": [
+        {
+          "Image": "imgs/actions/channel-mute-key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "com.setsu.mix.channel-volume",
+      "Name": "Channel volume",
+      "Tooltip": "Step a channel up or down, or set it to a level",
+      "Icon": "imgs/actions/channel-volume",
+      "Controllers": [
+        "Keypad"
+      ],
+      "SupportedInMultiActions": true,
+      "States": [
+        {
+          "Image": "imgs/actions/channel-volume-key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "com.setsu.mix.mix-mute",
+      "Name": "Mix mute",
+      "Tooltip": "Mute a whole mix",
+      "Icon": "imgs/actions/mix-mute",
+      "Controllers": [
+        "Keypad"
+      ],
+      "SupportedInMultiActions": true,
+      "States": [
+        {
+          "Image": "imgs/actions/mix-mute-key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "com.setsu.mix.mix-volume",
+      "Name": "Mix volume",
+      "Tooltip": "Step a mix up or down, or set it to a level",
+      "Icon": "imgs/actions/mix-volume",
+      "Controllers": [
+        "Keypad"
+      ],
+      "SupportedInMultiActions": true,
+      "States": [
+        {
+          "Image": "imgs/actions/mix-volume-key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "com.setsu.mix.mic-mute",
+      "Name": "Mic mute",
+      "Tooltip": "Mute or unmute the microphone",
+      "Icon": "imgs/actions/mic-mute",
+      "Controllers": [
+        "Keypad"
+      ],
+      "SupportedInMultiActions": true,
+      "States": [
+        {
+          "Image": "imgs/actions/mic-mute-key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "com.setsu.mix.add-app",
+      "Name": "Add app to channel",
+      "Tooltip": "Move the app in front into a channel",
+      "Icon": "imgs/actions/add-app",
+      "Controllers": [
+        "Keypad"
+      ],
+      "SupportedInMultiActions": true,
+      "States": [
+        {
+          "Image": "imgs/actions/add-app-key",
+          "ShowTitle": false
+        }
+      ]
+    }
+  ]
+}

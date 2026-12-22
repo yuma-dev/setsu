@@ -3198,7 +3198,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "openwave"
-version = "0.1.2-eval.6"
+version = "0.1.2-eval.7"
 dependencies = [
  "base64 0.22.1",
  "bytemuck",
