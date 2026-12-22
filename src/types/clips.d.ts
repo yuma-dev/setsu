@@ -1136,39 +1136,6 @@ export interface LegacyPlayerModule {
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
-declare global {
-  interface Window {
-    clips: ClipsApi;
-    __benchmarkConfig?: { enabled: boolean; scenarios: string[] };
-    __runAudioBenchmark?: (scenario: string, harness: unknown) => Promise<unknown>;
-    __benchmarkLastOpenTimings?: {
-      clipName: string;
-      audioTrackCount: number;
-      timings: Record<string, number>;
-    };
-    legacyPlayer?: LegacyPlayerModule;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    legacyState?: Record<string, any>;
-  }
-}
-
-export {};
-
-export interface BootRevealPayload {
-  animate: boolean;
-  /** The launcher's logo, in CSS px of the window's content area, when it drew one. */
-  logo: { x: number; y: number; w: number; h: number } | null;
-}
-
-export interface BootRevealFrames {
-  animated: boolean;
-  frames: number;
-  p95: number;
-  max: number;
-  over25: number;
-  /** The same statistics for the seconds after the intro (bench only). */
-  tail?: { frames: number; p95: number; max: number; over25: number };
-}
 interface MixStatus {
   bundled: boolean;
   bundledVersion: string | null;
@@ -1200,6 +1167,9 @@ interface MixSetupResult {
   error?: string;
 }
 
+declare global {
+  interface Window {
+    clips: ClipsApi;
     /** set by the preload when the setsu_mix experiment is on, see main/mix/client.cjs */
     setsuMix?: {
       connect: (receive: (event: "online" | "offline" | "model", payload?: unknown) => void) => {
@@ -1225,3 +1195,33 @@ interface MixSetupResult {
         set(id: string, on: boolean): Promise<{ ok: boolean; error?: string }>;
       };
     };
+    __benchmarkConfig?: { enabled: boolean; scenarios: string[] };
+    __runAudioBenchmark?: (scenario: string, harness: unknown) => Promise<unknown>;
+    __benchmarkLastOpenTimings?: {
+      clipName: string;
+      audioTrackCount: number;
+      timings: Record<string, number>;
+    };
+    legacyPlayer?: LegacyPlayerModule;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    legacyState?: Record<string, any>;
+  }
+}
+
+export {};
+
+export interface BootRevealPayload {
+  animate: boolean;
+  /** The launcher's logo, in CSS px of the window's content area, when it drew one. */
+  logo: { x: number; y: number; w: number; h: number } | null;
+}
+
+export interface BootRevealFrames {
+  animated: boolean;
+  frames: number;
+  p95: number;
+  max: number;
+  over25: number;
+  /** The same statistics for the seconds after the intro (bench only). */
+  tail?: { frames: number; p95: number; max: number; over25: number };
+}

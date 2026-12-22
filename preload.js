@@ -418,10 +418,6 @@ const api = {
 
 // contextIsolation is OFF, so a direct assignment is visible to the renderer.
 window.clips = api;
-if (bootTrace) window.__bootTrace = bootTrace;
-
-// Vite bundle can't reliably read process.env, so preload parses CLIPS_BENCHMARK*
-// and hands over the values; old audio-compare impl kept alongside the React runtime.
 // Settings, Experimental, Setsu Mix. off means no client, no Mix tab
 if (ipcRenderer.sendSync("mix-enabled")) {
   window.setsuMix = {
@@ -436,6 +432,10 @@ if (ipcRenderer.sendSync("mix-enabled")) {
     installed: require("fs").existsSync(require("path").join(process.env.ProgramFiles || "C:\\Program Files", "Setsu Audio", "Setsu Audio.exe")),
   };
 }
+if (bootTrace) window.__bootTrace = bootTrace;
+
+// Vite bundle can't reliably read process.env, so preload parses CLIPS_BENCHMARK*
+// and hands over the values; old audio-compare impl kept alongside the React runtime.
 try {
   if (process.env.CLIPS_BENCHMARK === "1") {
     let scenarios = [];

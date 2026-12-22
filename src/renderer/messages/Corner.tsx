@@ -174,7 +174,7 @@ export default function Corner() {
       const v = version ?? "0.0.0";
       const f = currentFeed();
       const older = f.notes.map((n) => n.version).filter((x) => compareVersions(x, v) <= 0).sort(compareVersions);
-      const from = lastRun ?? older.at(-2) ?? "";
+      const from = lastRun ?? older[older.length - 2] ?? "";
       queuedBroadcasts.current.clear();
       enqueue(buildQueue(f, { version: v, lastRun: from, fresh: false, dismissed: [] }), true);
       return `corner: v${v}, coming from ${from || "nothing"}`;
