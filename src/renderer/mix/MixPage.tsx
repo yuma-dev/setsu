@@ -1,11 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { Columns3, Plus, Rows3, Settings2, Star, Trash2, Volume2, VolumeX, X } from "lucide-react";
+import { CircleHelp, Columns3, Plus, Rows3, Settings2, Star, Trash2, Volume2, VolumeX, X } from "lucide-react";
 import UpdateView from "./UpdateView";
 import { clearUpdateError, useUpdate } from "./update";
 import AddMic from "./AddMic";
 import BackupMenu, { NoticeBar, type Notice } from "./Backup";
 import Icon from "./Icon";
 import LookEditor from "./LookEditor";
+import Onboarding from "./onboarding/Onboarding";
+import { useSetup } from "./starter";
 import RecordRow from "./RecordRow";
 import Routing from "./Routing";
 import SourcePage from "./SourcePage";
@@ -43,6 +45,15 @@ export default function MixPage() {
   useEffect(() => {
     if (!updating) reloadStatus();
   }, [updating, reloadStatus]);
+  const installed = status?.installed ?? window.setsuMix?.installed ?? false;
+  const fresh = !!window.setsuMix && (!installed ? !!window.setsuMix.setup && status?.bundled !== false : online && !!state && !state.ready);
+  // stays through the engine restarts it causes, only its own close ends it
+  const [guide, setGuide] = useState<"" | "setup" | "closed" | "replay">("");
+  useEffect(() => {
+    if (fresh && !guide) setGuide("setup");
+  }, [fresh, guide]);
+  const guiding = guide === "setup" || guide === "replay";
+  const setup = useSetup(installed, guiding);
   const [top, setTop] = useState<HTMLElement | null>(null);
   const wrap = useWrap(top, (state?.mixes.length ?? 0) + view.page);
 
@@ -67,24 +78,27 @@ export default function MixPage() {
   async function addMix() {
     const n = mixes.length + 1;
     const reply = await call({ cmd: "devices", op: "add", kind: "mix", name: "Mix " + n });
-    await setLook(reply.id, { color: PALETTE[n % PALETTE.length], icon: "lines" });
     choose(reply.id);
     setPanel({ id: reply.id, fresh: true });
+    await setLook(reply.id, { color: PALETTE[n % PALETTE.length], icon: "lines" });
   }
 
   async function addSource() {
     const n = (state?.sources.filter((s) => s.kind === "source").length ?? 0) + 1;
     const reply = await call({ cmd: "devices", op: "add", kind: "source", name: "Source " + n });
+    // first, it exists whatever happens to the rest
+    openSource(reply.id, true);
     await setLook(reply.id, { color: PALETTE[(n + 5) % PALETTE.length], icon: "lines" });
     // made while looking at this mix, so it goes in here
     if (mix) await setSend({ id: reply.id }, mix.id, { muted: false });
-    openSource(reply.id, true);
   }
 
   let body;
   if (!window.setsuMix) body = <p className="sm-status">Turn on Setsu Mix in Settings, Experimental.</p>;
   else if (updating) body = <UpdateView update={update} />;
-  else if (!(status?.installed ?? window.setsuMix.installed)) body = <SetupCard status={status} reload={reloadStatus} />;
+  else if (guiding) body = <Onboarding setup={setup} replay={guide === "replay"} close={() => (setGuide("closed"), reloadStatus())} />;
+  else if (fresh) body = <Unfinished open={() => setGuide("setup")} />;
+  else if (!installed) body = <SetupCard status={status} reload={reloadStatus} />;
   else if (!online || !state) body = <NotRunning status={status} />;
   else if (view.page === "source") {
     body = <SourcePage key={view.fresh ? view.id : ""} state={state} id={view.id} fresh={view.fresh} back={() => setView({ page: "mixer" })} open={openSource} add={() => setAddingMic(true)} notice={setNotice} />;
@@ -115,6 +129,9 @@ export default function MixPage() {
             </div>
           ) : null}
           <BackupMenu notice={setNotice} />
+          <button className="sm-help-btn" aria-label="How this works" title="How this works" onClick={() => setGuide("replay")}>
+            <CircleHelp />
+          </button>
           <div className="sm-seg sm-tabs" role="tablist">
             {(["mixer", "routing"] as const).map((p) => (
               <button key={p} role="tab" aria-selected={view.page === p} onClick={() => (setView({ page: p }), setPanel(null))}>
@@ -155,7 +172,7 @@ export default function MixPage() {
           {error} <X />
         </button>
       ) : null}
-      {online && !updating ? <UpdateBanner status={status} state={state} reload={reloadStatus} /> : null}
+      {online && !updating && !guiding ? <UpdateBanner status={status} state={state} reload={reloadStatus} /> : null}
       {update.error && !status?.serviceOutdated ? (
         <button className="sm-error" role="alert" onClick={clearUpdateError}>
           {update.error} <X />
@@ -165,6 +182,19 @@ export default function MixPage() {
       {addingMic && state ? <AddMic state={state} added={openSource} close={() => setAddingMic(false)} /> : null}
       {body}
     </main>
+  );
+}
+
+// closed before the end. nothing was made, so there is nothing to show yet
+function Unfinished({ open }: { open(): void }) {
+  return (
+    <section className="sm-setup">
+      <h2>Setsu Mix is not set up yet</h2>
+      <p>Pick your mic and what you want on its own volume. It takes about two minutes.</p>
+      <button className="sm-setup-go" onClick={open}>
+        Set up
+      </button>
+    </section>
   );
 }
 
