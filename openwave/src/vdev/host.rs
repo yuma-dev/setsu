@@ -121,6 +121,13 @@ impl Host {
         result.unwrap_or_else(Reply::error)
     }
 
+    // only the service has an owner, tests stay off the real devices
+    fn name(&self, spec: &VirtualDeviceSpec) {
+        if self.owner.is_some() {
+            super::naming::name_before_attach(spec);
+        }
+    }
+
     fn ensure(&self, state: &mut State, spec: VirtualDeviceSpec) -> Result<Reply, String> {
         spec.validate()?;
         if let Some(export) = find(state, &spec.id) {
@@ -131,10 +138,11 @@ impl Host {
             {
                 // the descriptor name only shows on the next enumeration, the engine renames
                 // the windows endpoint itself
-                current.name = spec.name;
+                current.name.clone_from(&spec.name);
                 drop(current);
                 // windows dropped it while the ring stayed, attach the same export again
                 if !export.is_connected() {
+                    self.name(&spec);
                     let port = state.server.as_ref().ok_or("USB/IP server unavailable")?.port;
                     Attach::new(port, export.bus).and_then(|request| (self.attach)(request))?;
                 }
@@ -161,6 +169,7 @@ impl Host {
         let ring = format!("{}{}-{}", self.prefix, spec.id, state.generation);
         let pcm = Pcm::create_section(&ring, self.owner.as_deref())
             .map_err(|e| format!("Could not create the device ring: {e}"))?;
+        self.name(&spec);
         let id = spec.id.clone();
         let export = Arc::new(Export::with_pcm(bus, spec, Arc::new(pcm)));
         server.exports.lock().map_err(|_| "devices unavailable")?.push(export);

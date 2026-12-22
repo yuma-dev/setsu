@@ -57,7 +57,7 @@ impl Device {
                 (2 | 7, 0) => configuration(&self.spec, high == 7),
                 (3, 0) => vec![4, 3, 9, 4],
                 (3, 1) => string("Setsu Mix"),
-                (3, 2) => string(&format!("{} (Setsu Mix)", self.spec.name)),
+                (3, 2) => string(&super::naming::label(&self.spec.name)),
                 (3, 3) => string(&self.spec.id),
                 (6, 0) => QUALIFIER.to_vec(),
                 _ => return None,

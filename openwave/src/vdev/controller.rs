@@ -273,8 +273,8 @@ fn apply(
     Ok(())
 }
 
-// every device, also the ones the service kept: after a service restart those come back under
-// windows' old "(OpenWave)" name and no attach above sees them. off the apply path, an endpoint can
+// every device, also the ones the service kept: a service from before
+// naming.rs brings those back under windows' old name and no attach above sees them. off the apply path, an endpoint can
 // still be coming up
 fn brand_labels(specs: Vec<VirtualDeviceSpec>) {
     std::thread::spawn(move || {

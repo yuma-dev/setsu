@@ -29,7 +29,7 @@ fn main() {
     // what the service exes are, apart from the package version they also carry. setsu offers a
     // --repair (uac, the devices drop) only when the bundled one is higher than the installed one
     // (main/mix/setsu.js), so bump it with any change to the service or the device helper, and only then
-    const SERVICE_REVISION: u32 = 3;
+    const SERVICE_REVISION: u32 = 4;
 
     // cargo name, description, shipped name. scripts/vendor-mix.mjs does the renaming
     let bins = [

@@ -377,9 +377,9 @@ pub fn rename_virtual_endpoint(
     set_description(&device.get_id().map_err(|error| error.to_string())?, name)
 }
 
-// the "(Setsu Mix)" in "Speakers (Music (Setsu Mix))". windows keeps the name it saw the first time
-// a device instance attached, so devices from before the rename come back as "(OpenWave)" after
-// every reattach (a --repair did it on 2026-12-22) whatever the usb strings say now
+// the "(Setsu Mix)" in "Speakers (Music (Setsu Mix))". the service names the
+// device before it attaches (vdev/naming.rs), this is for a service from before that and for a
+// rename while it is plugged in
 pub fn brand_label(device: &Device, name: &str) -> Result<(), String> {
     const ADAPTER_LABEL: PROPERTYKEY = PROPERTYKEY {
         fmtid: GUID::from_u128(0xb3f8fa53_0004_438e_9003_51a46e139bfc),

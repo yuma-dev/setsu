@@ -1,6 +1,7 @@
 mod backend;
 pub mod host;
 pub mod ipc;
+mod naming;
 pub mod service;
 mod shm;
 mod uac2;
