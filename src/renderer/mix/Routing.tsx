@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Plus, VolumeX, X } from "lucide-react";
 import Icon from "./Icon";
-import { micArt } from "./mics";
+import { MicArt } from "./mics";
 import type { Mix, MixState, Source } from "./model";
 import { AppIcon, Tile, setSend, tint, useThrottle } from "./parts";
 
@@ -66,7 +66,7 @@ function Row({ source: s, mixes, hover, setHover, onMic }: {
       <div className="sm-rt-source" data-lit={hover?.row === s.id} style={tint(s.color)}>
         {s.kind === "mic" ? (
           <button className="sm-micart sm-micart-sm" onClick={() => onMic(s)} aria-label={s.name + " settings"}>
-            <img src={micArt(s.mic)} alt="" />
+            <MicArt look={s.mic} />
           </button>
         ) : (
           <Tile icon={s.icon} color={s.color} size={30} />

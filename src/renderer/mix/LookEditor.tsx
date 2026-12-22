@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Pipette } from "lucide-react";
 import Icon, { PICKABLE } from "./Icon";
-import { PALETTE, type MicLook } from "./model";
-import { MIC_LOOKS, micArt } from "./mics";
+import { PALETTE } from "./model";
+import { MicArt } from "./mics";
 
 export interface LookValue {
   name: string;
@@ -10,7 +10,7 @@ export interface LookValue {
   color: string;
 }
 
-// name, icon and colour for a source or mix, or name, mic look and colour for a mic. every change
+// name, icon and colour for a source or mix, or name, picture and colour for a mic. every change
 // goes out at once, the name on blur or enter so a half typed name is never a windows device name
 export default function LookEditor({
   value,
@@ -19,14 +19,16 @@ export default function LookEditor({
   onName,
   onIcon,
   onColor,
+  onPicture,
   autoFocus,
 }: {
   value: LookValue;
-  mic?: MicLook;
+  mic?: string;
   note?: string;
   onName(name: string): void;
   onIcon(icon: string): void;
   onColor(color: string): void;
+  onPicture?(): void;
   autoFocus?: boolean;
 }) {
   const [name, setName] = useState(value.name);
@@ -58,14 +60,13 @@ export default function LookEditor({
       />
       {note ? <p className="sm-hint">{note}</p> : null}
       {mic ? (
-        <div className="sm-mics" role="radiogroup" aria-label="Look">
-          {MIC_LOOKS.map(([key, label]) => (
-            <button key={key} role="radio" aria-checked={mic === key} onClick={() => onIcon("mic-" + key)}>
-              <img src={micArt(key)} alt="" />
-              {label}
-            </button>
-          ))}
-        </div>
+        <button className="sm-picture" onClick={onPicture}>
+          <MicArt look={mic} />
+          <span>
+            Change picture
+            <small>Pick your mic or build one</small>
+          </span>
+        </button>
       ) : (
         <div className="sm-icons" role="radiogroup" aria-label="Icon">
           {PICKABLE.map((key) => (

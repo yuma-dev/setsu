@@ -1,6 +1,8 @@
 // the engine's deck model (same one the stream deck plugin reads) plus config, turned into the
 // sources and mixes the page draws. sources are inputs (apps play into them, mics), mixes are
 // outputs (every mix is a mic apps can record, playing it on a device is extra)
+import type { Band } from "./eq";
+import { micFor } from "./micLibrary";
 import { readable } from "../../../openwave/streamdeck/com.setsu.mix.sdPlugin/bin/color.js";
 
 export const LOCAL = "com.elgato.mix.local";
@@ -8,7 +10,30 @@ export const STREAM = "com.elgato.mix.stream";
 
 export type Look = { icon?: string; color?: string; name?: string };
 export type Send = { level: number; muted: boolean };
-export type MicLook = "dynamic" | "condenser" | "headset" | "webcam" | "clip-on" | "usb";
+
+/** one row of a mic's chain. builtins go by "gate", "shape", "even" and "voice" */
+export interface ChainEffect {
+  id: string;
+  builtin?: boolean;
+  enabled: boolean;
+  name: string;
+  file: string;
+  format: string;
+  status: "off" | "loading" | "on" | "failed";
+  error: string;
+}
+export interface MicDsp {
+  shape: { enabled: boolean; bands: Band[] };
+  noise_gate: { enabled: boolean; open_threshold_db: number; hysteresis_db: number; attack_ms: number; hold_ms: number; release_ms: number; range_db: number };
+  compressor: { enabled: boolean; threshold_db: number; ratio: number; attack_ms: number; release_ms: number; knee_db: number; makeup_gain_db: number };
+}
+export interface MicChain {
+  effects: ChainEffect[];
+  dsp: MicDsp;
+  /** noise removal strength, 0 to 1 */
+  voice: number;
+  latencyMs: number;
+}
 
 export interface Source {
   id: string;
@@ -20,7 +45,10 @@ export interface Source {
   color: string;
   /** raw pick, unadjusted, for the editor */
   look: Look;
-  mic?: MicLook;
+  /** picture, see mics.tsx */
+  mic?: string;
+  /** missing before engine eval.13, which could not edit a mic's effects */
+  chain?: MicChain;
   available: boolean;
   bypassed: boolean;
   sends: Record<string, Send>;
@@ -96,11 +124,24 @@ type Raw = any;
 const base = (p: string) => p.split(/[\\/]/).pop()!.replace(/\.(vst3|exe|dll)$/i, "");
 const pct = (v: unknown) => Math.max(0, Math.min(100, Number(v) || 0)) / 100;
 
-export function micLookFor(name: string, look: Look): MicLook {
-  const pick = look.icon?.startsWith("mic-") ? (look.icon.slice(4) as MicLook) : undefined;
-  if (pick) return pick;
+export function micLookFor(name: string, look: Look): string {
+  if (look.icon?.startsWith("mic-")) return look.icon.slice(4);
+  const known = micFor(name);
+  if (known) return "lib-" + known.id;
   return /arctis|headset|nova|hyperx|cloud/i.test(name) ? "headset" : /cam|c9\d\d|brio/i.test(name) ? "webcam" : "dynamic";
 }
+
+const chainOf = (raw: Raw): MicChain => ({
+  ...raw,
+  effects: raw.effects.map((e: Raw): ChainEffect => ({
+    ...e,
+    name: String(e.name ?? e.id),
+    file: String(e.file ?? ""),
+    format: /\.dll$/i.test(e.file ?? "") ? "VST2" : "VST3",
+    status: e.status ?? "on",
+    error: e.error ?? "",
+  })),
+});
 
 export function derive(model: Raw, settings: Raw): MixState {
   const looks: Record<string, Look> = settings?.looks ?? {};
@@ -140,6 +181,7 @@ export function derive(model: Raw, settings: Raw): MixState {
       : (model?.effects?.[c.id] ?? []).map((e: Raw) => ({ name: String(e.name), enabled: !!e.enabled }));
     const [defIcon, defColor] = SOURCE_DEFAULTS[c.name] ?? ["lines", PALETTE[(hue++ + 5) % PALETTE.length]];
     const mic = hardware ? micLookFor(String(c.name), look) : undefined;
+    const raw = hardware ? model?.mics?.[strip!] : undefined;
     const micColor = mic === "headset" ? "#eb8eca" : "#cd83ed";
     sources.push({
       id: c.id,
@@ -149,6 +191,7 @@ export function derive(model: Raw, settings: Raw): MixState {
       icon: look.icon && !look.icon.startsWith("mic-") ? look.icon : hardware ? "mic" : defIcon,
       color: readable(look.color || (hardware ? micColor : defColor)),
       look, mic, strip,
+      chain: raw ? chainOf(raw) : undefined,
       isDefault: !hardware && settings?.lock_playback === c.name,
       available: !!c.isAvailable,
       bypassed: !!c.isBypassed,

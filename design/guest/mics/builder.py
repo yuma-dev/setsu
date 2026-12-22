@@ -1,4 +1,4 @@
-"""Cycles variants for the Studio mic builder. The order follows builder.json."""
+"""Cycles variants for the Studio mic builder. The order follows src/renderer/mix/micBuilder.json."""
 from pathlib import Path
 import json
 import sys
@@ -9,7 +9,7 @@ sys.path.insert(0,str(here))
 import product as mic
 from rig import scene, camera, out, graphite, silver, wire, rubber, purple, rgb, foam, pearl, finish
 
-config = json.loads((here/'builder.json').read_text())
+config = json.loads((here/'../../../src/renderer/mix/micBuilder.json').read_text())
 part = mic.part
 scene.render.resolution_x = scene.render.resolution_y = 640
 scene.cycles.samples = 12

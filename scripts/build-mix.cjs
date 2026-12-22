@@ -1,6 +1,6 @@
 // the Setsu Mix window (Setsu.exe --mix, main/mix/app.cjs) into renderer-dist/mix-app: one js and one
 // css file, so a first open reads a handful of files instead of vite's chunks. runs after vite build,
-// which empties renderer-dist
+// which empties renderer-dist and puts the mic pictures there, both windows use that one copy
 const path = require('node:path');
 const fs = require('node:fs');
 const { buildSync } = require('esbuild');
@@ -26,7 +26,7 @@ buildSync({
 });
 fs.writeFileSync(
   path.join(out, 'index.html'),
-  `<!doctype html><html lang="en"><head><meta charset="UTF-8"><title>Setsu Mix</title>
+  `<!doctype html><html lang="en" data-mics="../mics/"><head><meta charset="UTF-8"><title>Setsu Mix</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'">
 <style>html,body{margin:0;height:100%;background:#050608}</style>
 <link rel="stylesheet" href="mix.css"></head><body><div id="root"></div><script src="mix.js"></script></body></html>

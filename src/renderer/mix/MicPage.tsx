@@ -1,9 +1,11 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { ChevronLeft, Pencil, Plus } from "lucide-react";
 import Icon from "./Icon";
 import LookEditor from "./LookEditor";
 import { call } from "./engine";
-import { micArt } from "./mics";
+import Effects from "./Effects";
+import MicPicker from "./MicPicker";
+import { MicArt } from "./mics";
 import { LOCAL, type MixState, type Source } from "./model";
 import { HSlider, Toggle, setLook, setSend, tint, useDismiss, useThrottle } from "./parts";
 
@@ -14,6 +16,8 @@ export default function MicPage({ state, id, back, open }: { state: MixState; id
   const mics = state.sources.filter((s) => s.kind === "mic");
   const mic = mics.find((m) => m.id === id) ?? mics[0];
   const [looking, setLooking] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const picture = () => (setLooking(false), setPicking(true));
   useEffect(() => {
     if (!mic) back();
   }, [mic, back]);
@@ -23,6 +27,31 @@ export default function MicPage({ state, id, back, open }: { state: MixState; id
   const hear = mic.sends[LOCAL];
   const goesTo = state.mixes.filter((m) => mic.sends[m.id] && !mic.sends[m.id].muted);
   const notIn = state.mixes.filter((m) => !goesTo.includes(m));
+  const head = (
+    <div className="sm-node sm-node-in">
+      <span className="sm-dot-big">
+        <Icon name="mic" size={13} />
+      </span>
+      <strong>{mic.name}</strong>
+      <small>goes in here first</small>
+    </div>
+  );
+  const foot = (
+    <div className="sm-node sm-node-out">
+      <span className="sm-dot-big">
+        <Icon name="lines" size={13} />
+      </span>
+      <strong>Goes to</strong>
+      <div className="sm-goes">
+        {goesTo.map((m) => (
+          <span key={m.id} className="sm-chip" style={tint(m.color)}>
+            <Icon name={m.icon} size={13} /> {m.name} <b>{Math.round(mic.sends[m.id].level * 100)}</b>
+          </span>
+        ))}
+        {notIn.length ? <AddTo mic={mic} mixes={notIn} /> : null}
+      </div>
+    </div>
+  );
   return (
     <div className="sm-micpage" style={tint(mic.color)}>
       <header className="sm-top">
@@ -34,7 +63,7 @@ export default function MicPage({ state, id, back, open }: { state: MixState; id
           {mics.map((m) => (
             <button key={m.id} className="sm-card" data-selected={m.id === mic.id} style={tint(m.color)} onClick={() => open(m.id)}>
               <span className="sm-card-tile sm-card-art">
-                <img src={micArt(m.mic)} alt="" />
+                <MicArt look={m.mic} />
               </span>
               <span className="sm-card-name">{m.name}</span>
             </button>
@@ -42,15 +71,18 @@ export default function MicPage({ state, id, back, open }: { state: MixState; id
         </div>
       </header>
       <div className="sm-micbody">
-        {looking ? <MicLookPanel mic={mic} close={() => setLooking(false)} /> : null}
+        {looking ? <MicLookPanel mic={mic} close={() => setLooking(false)} picture={picture} /> : null}
+        {picking ? (
+          <MicPicker look={mic.mic} name={mic.name} color={mic.color} pick={(look) => void setLook(mic.id, { icon: "mic-" + look })} close={() => setPicking(false)} />
+        ) : null}
         <section className="sm-identity">
           <button className="sm-chip sm-lookbtn" data-panel-anchor onClick={() => setLooking(!looking)}>
             <Pencil /> Change look
           </button>
-          <div className="sm-hero">
+          <button className="sm-hero" onClick={picture} aria-label="Change picture" title="Change picture">
             <div className="sm-hero-glow" />
-            <img src={micArt(mic.mic)} alt="" />
-          </div>
+            <MicArt look={mic.mic} />
+          </button>
           <h2>
             {mic.name}
             <button className="sm-icon-btn" aria-label="Rename" data-panel-anchor onClick={() => setLooking(true)}>
@@ -80,57 +112,50 @@ export default function MicPage({ state, id, back, open }: { state: MixState; id
               </div>
             </>
           ) : null}
-        </section>
-        <section className="sm-chain">
-          <div className="sm-chain-head">
-            <strong>Effects</strong>
-            <small>run top to bottom</small>
-          </div>
-          <div className="sm-wire">
-            <div className="sm-node sm-node-in">
-              <span className="sm-dot-big">
-                <Icon name="mic" size={13} />
-              </span>
-              <strong>{mic.name}</strong>
-              <small>goes in here first</small>
-            </div>
-            {mic.rack.length ? (
-              mic.rack.map((e, i) => (
-                <div key={i} className="sm-node" data-off={!e.enabled}>
-                  <span className="sm-num">{i + 1}</span>
-                  <div className="sm-effect">
-                    <strong>{e.name}</strong>
-                    <small>VST3</small>
-                    <span className="sm-pill" data-on={e.enabled}>
-                      {e.enabled ? "On" : "Off"}
-                    </span>
-                  </div>
-                </div>
-              ))
-            ) : (
-              <div className="sm-node">
-                <span className="sm-num">1</span>
-                <div className="sm-effect sm-effect-empty">No effects, your voice goes out as it comes in.</div>
+          {mic.chain ? (
+            <>
+              <div className="sm-row" title="What the effects add on the way from the mic to your mixes">
+                <span>Delay</span>
+                <span className="sm-v">{mic.chain.latencyMs} ms</span>
               </div>
-            )}
-            <div className="sm-node sm-node-out">
-              <span className="sm-dot-big">
-                <Icon name="lines" size={13} />
-              </span>
-              <strong>Goes to</strong>
-              <div className="sm-goes">
-                {goesTo.map((m) => (
-                  <span key={m.id} className="sm-chip" style={tint(m.color)}>
-                    <Icon name={m.icon} size={13} /> {m.name} <b>{Math.round(mic.sends[m.id].level * 100)}</b>
-                  </span>
-                ))}
-                {notIn.length ? <AddTo mic={mic} mixes={notIn} /> : null}
+              <div className="sm-row" title="Since the engine started">
+                <span>Dropouts</span>
+                <span className="sm-v" data-mic={mic.strip + ":dropouts"} />
               </div>
-            </div>
-          </div>
+            </>
+          ) : null}
         </section>
+        {mic.chain ? <Effects mic={mic} head={head} foot={foot} /> : <OldChain mic={mic} head={head} foot={foot} />}
       </div>
     </div>
+  );
+}
+
+// an engine from before live edits, it only tells what it runs
+function OldChain({ mic, head, foot }: { mic: Source; head: ReactNode; foot: ReactNode }) {
+  return (
+    <section className="sm-chain">
+      <div className="sm-chain-head">
+        <strong>Effects</strong>
+        <small>update the audio engine to change them here</small>
+      </div>
+      <div className="sm-wire">
+        {head}
+        {mic.rack.map((e, i) => (
+          <div key={i} className="sm-node" data-off={!e.enabled}>
+            <span className="sm-num">{i + 1}</span>
+            <div className="sm-effect">
+              <strong>{e.name}</strong>
+              <small>VST3</small>
+              <span className="sm-pill" data-on={e.enabled}>
+                {e.enabled ? "On" : "Off"}
+              </span>
+            </div>
+          </div>
+        ))}
+        {foot}
+      </div>
+    </section>
   );
 }
 
@@ -165,7 +190,7 @@ function AddTo({ mic, mixes }: { mic: Source; mixes: MixState["mixes"] }) {
   );
 }
 
-function MicLookPanel({ mic, close }: { mic: Source; close(): void }) {
+function MicLookPanel({ mic, close, picture }: { mic: Source; close(): void; picture(): void }) {
   const ref = useDismiss(true, close);
   const color = useThrottle((c: string) => void setLook(mic.id, { color: c }), 150);
   return (
@@ -180,6 +205,7 @@ function MicLookPanel({ mic, close }: { mic: Source; close(): void }) {
         onName={(n) => void setLook(mic.id, { name: n })}
         onIcon={(i) => void setLook(mic.id, { icon: i })}
         onColor={color}
+        onPicture={picture}
       />
     </div>
   );

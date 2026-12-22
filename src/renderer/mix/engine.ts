@@ -105,6 +105,24 @@ const reader = "setsu-" + Math.random().toString(36).slice(2, 8);
 // -60 dBFS to 0 across the bar
 const loud = (p: number) => (p <= 0.000001 ? 0 : Math.max(0, Math.min(1, (20 * Math.log10(p) + 60) / 60)));
 
+const text = (node: HTMLElement, value: string) => {
+  if (node.textContent !== value) node.textContent = value;
+};
+// data-mic is "<strip>:<what>", the mic page's live numbers
+function drawMic(node: HTMLElement, mics: Record<string, { gateOpen: boolean; reductionDb: number; dropouts: number; cpu: Record<string, number> }>) {
+  const [strip, what, id] = node.dataset.mic!.split(":");
+  const m = mics[strip];
+  if (!m) return;
+  if (what === "gate") {
+    node.dataset.on = String(m.gateOpen);
+    text(node, m.gateOpen ? "Open" : "Closed");
+  } else if (what === "even") node.style.setProperty("--gr", Math.min(1, m.reductionDb / 24).toFixed(3));
+  else if (what === "evenDb") text(node, (m.reductionDb < 0.05 ? "0.0" : "-" + m.reductionDb.toFixed(1)) + " dB");
+  else if (what === "dropouts") text(node, String(m.dropouts));
+  // the engine counts one core as 100, task manager the whole cpu
+  else if (what === "cpu") text(node, ((m.cpu[id] ?? 0) / navigator.hardwareConcurrency).toFixed(1) + "% cpu");
+}
+
 // ~30 hz while visible and online, nothing when hidden or minimised. peaks go straight onto
 // elements with data-meter="<source id>" as --l / --r, react never renders for a meter
 export function useMeters(root: React.RefObject<HTMLElement | null>, online: boolean) {
@@ -116,7 +134,9 @@ export function useMeters(root: React.RefObject<HTMLElement | null>, online: boo
       if (stop) return;
       if (document.visibilityState === "visible" && root.current?.querySelector("[data-meter]")) {
         try {
-          const reply = await call({ cmd: "meters", reader }, true);
+          const live = root.current.querySelectorAll<HTMLElement>("[data-mic]");
+          const reply = await call({ cmd: "meters", reader, ...(live.length ? { mics: true } : {}) }, true);
+          for (const node of live) drawMic(node, reply.mics ?? {});
           const map = new Map<string, [number, number]>();
           for (const s of reply.sources ?? []) if (s.id) map.set(s.id, s.peak);
           for (const m of reply.mixes ?? []) map.set(m.id, m.peak);

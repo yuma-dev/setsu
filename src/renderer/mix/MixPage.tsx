@@ -7,7 +7,7 @@ import RecordRow from "./RecordRow";
 import Routing from "./Routing";
 import { NotRunning, SetupCard, UpdateBanner, useMixStatus } from "./Setup";
 import { call, clearError, refresh, useMeters, useMixStore } from "./engine";
-import { micArt } from "./mics";
+import { MicArt } from "./mics";
 import { PALETTE, appName, type Mix, type MixState, type Source } from "./model";
 import { APP_DRAG, AppIcon, HSlider, Tile, VFader, setLook, setMix, setSend, tint, useDismiss, useThrottle, usePreview } from "./parts";
 import "./mix.css";
@@ -400,7 +400,7 @@ function Strip({ source: s, mix, dense, editing, onEdit, closeEdit, onMic }: {
       <div className="sm-head">
         {s.kind === "mic" ? (
           <button className="sm-micart" onClick={onMic} aria-label={s.name + " settings"}>
-            <img src={micArt(s.mic)} alt="" />
+            <MicArt look={s.mic} />
           </button>
         ) : (
           <Tile icon={s.icon} color={s.color} />

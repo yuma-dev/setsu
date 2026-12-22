@@ -8,7 +8,7 @@ const path = require('node:path')
 
 const control = path.join(process.env.APPDATA || '', 'OpenWave', 'control.json')
 // read only commands plus the ones the mix page needs. quit, wave firmware and the like stay out
-const ALLOWED = new Set(['state', 'deck', 'meters', 'apps', 'app_route', 'app_icons', 'devices', 'look', 'effect', 'wave', 'mic_mute', 'stats'])
+const ALLOWED = new Set(['state', 'deck', 'meters', 'apps', 'app_route', 'app_icons', 'devices', 'look', 'effect', 'wave', 'mic_mute', 'mic_effect', 'plugins', 'stats'])
 
 function line(port, token, onLine, onClose) {
   const socket = net.connect(port, '127.0.0.1')
