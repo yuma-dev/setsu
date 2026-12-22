@@ -26,7 +26,8 @@ use windows::Win32::System::Pipes::{
 use windows::Win32::System::Services::{
     CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx,
     RegisterServiceCtrlHandlerExW, SC_HANDLE, SC_MANAGER_CONNECT, SC_STATUS_PROCESS_INFO,
-    SERVICE_ACCEPT_STOP, SERVICE_CONTROL_STOP, SERVICE_QUERY_STATUS, SERVICE_RUNNING,
+    SERVICE_ACCEPT_SESSIONCHANGE, SERVICE_ACCEPT_STOP, SERVICE_CONTROL_SESSIONCHANGE,
+    SERVICE_CONTROL_STOP, SERVICE_QUERY_STATUS, SERVICE_RUNNING,
     SERVICE_START_PENDING, SERVICE_STATUS, SERVICE_STATUS_CURRENT_STATE, SERVICE_STATUS_HANDLE,
     SERVICE_STATUS_PROCESS, SERVICE_STOP_PENDING, SERVICE_STOPPED, SERVICE_TABLE_ENTRYW,
     SERVICE_WIN32_OWN_PROCESS, SetServiceStatus, StartServiceCtrlDispatcherW,
@@ -37,6 +38,7 @@ use windows::Win32::System::Threading::{
     PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::Shell::GetUserProfileDirectoryW;
+use windows::Win32::UI::WindowsAndMessaging::WTS_SESSION_LOGON;
 use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
 use super::host::{Host, Request as HostRequest};
@@ -69,6 +71,13 @@ const RING_PREFIX: &str = r"Global\SetsuMix-";
 const PIPE_BUFFER: usize = 16 * 1024;
 const POLL: Duration = Duration::from_millis(25);
 static STOPPING: AtomicBool = AtomicBool::new(false);
+static LOGON: AtomicBool = AtomicBool::new(false);
+static WATCHDOG: std::sync::OnceLock<std::thread::Thread> = std::sync::OnceLock::new();
+// the profile and the session can be a moment behind the logon event
+const LOGON_WAIT: Duration = Duration::from_secs(30);
+const LOGON_RETRY: Duration = Duration::from_millis(250);
+// a service that starts later than this was updated or repaired, setsu starts the engine then
+const BOOT: Duration = Duration::from_secs(300);
 
 pub fn install_dir() -> Result<PathBuf, String> {
     Ok(ipc::program_files()?.join(INSTALL_DIR))
@@ -518,7 +527,11 @@ fn status(handle: SERVICE_STATUS_HANDLE, state: SERVICE_STATUS_CURRENT_STATE, co
             &SERVICE_STATUS {
                 dwServiceType: SERVICE_WIN32_OWN_PROCESS,
                 dwCurrentState: state,
-                dwControlsAccepted: if state == SERVICE_RUNNING { SERVICE_ACCEPT_STOP } else { 0 },
+                dwControlsAccepted: if state == SERVICE_RUNNING {
+                    SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SESSIONCHANGE
+                } else {
+                    0
+                },
                 dwWin32ExitCode: code,
                 dwWaitHint: if pending { 15_000 } else { 0 },
                 dwCheckPoint: u32::from(pending),
@@ -530,14 +543,81 @@ fn status(handle: SERVICE_STATUS_HANDLE, state: SERVICE_STATUS_CURRENT_STATE, co
 
 unsafe extern "system" fn control(
     command: u32,
-    _: u32,
+    event: u32,
     _: *mut std::ffi::c_void,
     _: *mut std::ffi::c_void,
 ) -> u32 {
     if command == SERVICE_CONTROL_STOP {
         request_stop(&STOPPING, PIPE);
     }
+    if command == SERVICE_CONTROL_SESSIONCHANGE && event == WTS_SESSION_LOGON {
+        LOGON.store(true, Ordering::Release);
+        if let Some(watchdog) = WATCHDOG.get() {
+            watchdog.unpark();
+        }
+    }
     0
+}
+
+// windows goes through its Run key one by one, with 50 programs in there setsu's turn came 80 s
+// after the logon. the entry still says whether the user wants it, only the start is earlier.
+// None while their part of the registry is not loaded
+fn wants_autostart(owner: &str) -> Option<bool> {
+    use windows::Win32::System::Registry::{HKEY_USERS, RRF_RT_ANY, RegGetValueW};
+    let read = |key: &str, buffer: &mut [u8]| {
+        let key = HSTRING::from(format!(r"{owner}\Software\Microsoft\Windows\CurrentVersion\{key}"));
+        let mut size = buffer.len() as u32;
+        let to = Some(buffer.as_mut_ptr().cast());
+        unsafe { RegGetValueW(HKEY_USERS, &key, NAME, RRF_RT_ANY, None, to, Some(&mut size)) }
+    };
+    let mut command = [0; 2048];
+    let found = read("Run", &mut command);
+    if found == ERROR_FILE_NOT_FOUND && !profile_loaded(owner) {
+        return None;
+    }
+    // task manager's startup page, an odd first byte is off
+    let mut approved = [0; 64];
+    let off = read(r"Explorer\StartupApproved\Run", &mut approved).is_ok() && approved[0] & 1 == 1;
+    Some(found.is_ok() && !off)
+}
+
+fn profile_loaded(owner: &str) -> bool {
+    use windows::Win32::System::Registry::{HKEY, HKEY_USERS, KEY_READ, RegCloseKey, RegOpenKeyExW};
+    let mut key = HKEY::default();
+    let path = HSTRING::from(format!(r"{owner}\Software"));
+    let open = unsafe { RegOpenKeyExW(HKEY_USERS, &path, None, KEY_READ, &mut key) }.is_ok();
+    if open {
+        let _ = unsafe { RegCloseKey(key) };
+    }
+    open
+}
+
+fn watch(host: &Host, owner: &str, installed: &std::path::Path) {
+    let uptime = Duration::from_millis(unsafe {
+        windows::Win32::System::SystemInformation::GetTickCount64()
+    });
+    // the logon may have been before there was anyone to tell
+    let mut until = (uptime < BOOT).then(|| Instant::now() + Duration::from_secs(3));
+    while !STOPPING.load(Ordering::Acquire) {
+        let now = Instant::now();
+        host.watch(now);
+        if LOGON.swap(false, Ordering::AcqRel) {
+            until = Some(now + LOGON_WAIT);
+        }
+        if let Some(end) = until {
+            let done = host.has_engine()
+                || match wants_autostart(owner) {
+                    Some(true) => launch_engine(owner, installed).is_ok(),
+                    Some(false) => true,
+                    None => false,
+                };
+            if done || now >= end {
+                until = None;
+            }
+        }
+        let wait = if until.is_some() { LOGON_RETRY } else { Duration::from_secs(1) };
+        std::thread::park_timeout(wait);
+    }
 }
 
 unsafe extern "system" fn service_main(_: u32, _: *mut PWSTR) {
@@ -548,6 +628,7 @@ unsafe extern "system" fn service_main(_: u32, _: *mut PWSTR) {
     let result = (|| {
         let owner = std::env::args().nth(1).ok_or("Missing service owner SID")?;
         let installed = mixer_path()?;
+        let mixer = installed.clone();
         let pipe = listen(PIPE, &owner)?;
         let host = std::sync::Arc::new(Host::new(
             RING_PREFIX.into(),
@@ -560,15 +641,11 @@ unsafe extern "system" fn service_main(_: u32, _: *mut PWSTR) {
         ));
         let watchdog = std::thread::spawn({
             let host = host.clone();
-            move || {
-                while !STOPPING.load(Ordering::Acquire) {
-                    host.watch(Instant::now());
-                    std::thread::sleep(Duration::from_secs(1));
-                }
-            }
+            move || watch(&host, &owner, &installed)
         });
+        let _ = WATCHDOG.set(watchdog.thread().clone());
         status(handle, SERVICE_RUNNING, 0);
-        let served = serve(&pipe, &installed, &STOPPING, Some(&host));
+        let served = serve(&pipe, &mixer, &STOPPING, Some(&host));
         let _ = watchdog.join();
         served?;
         status(handle, SERVICE_STOP_PENDING, 0);
@@ -708,6 +785,12 @@ mod tests {
         std::fs::remove_dir_all(&dir)?;
         assert_eq!(leftovers, 2);
         Ok(())
+    }
+
+    #[test]
+    fn an_account_nobody_is_logged_on_with_has_no_answer_yet() {
+        assert_eq!(wants_autostart("S-1-5-21-1-2-3-1001"), None);
+        assert_eq!(wants_autostart(".DEFAULT"), Some(false));
     }
 
     #[test]

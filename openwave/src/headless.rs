@@ -982,6 +982,11 @@ impl Health {
     }
 }
 
+/// when windows had a new device up, to see what the order brings at boot
+pub(crate) fn log_device(name: &str) {
+    append_health(&json!({ "event": "device", "name": name, "ready_ms": process_age_ms() }));
+}
+
 fn append_health(line: &Value) {
     let Some(path) = control_path().map(|p| p.with_file_name("health.jsonl")) else { return };
     if std::fs::metadata(&path).is_ok_and(|m| m.len() > HEALTH_MAX_BYTES)
@@ -1059,10 +1064,20 @@ impl VirtualDevices {
 
     fn poll(&mut self, m: &mut Mixer) {
         use crate::vdev_controller::Response;
-        if let Ok(result) = self.controller.read.try_recv() {
-            self.busy = false;
+        while let Ok(result) = self.controller.read.try_recv() {
+            self.busy = matches!(result, Ok(Response::Attached(_)));
             let current = self.sent.as_ref().is_some_and(|(c, _)| *c == m.config.virtual_mixer);
             match result {
+                // the rings are there, so sound flows the moment windows has a device up
+                Ok(Response::Attached(mut graph)) => {
+                    if !current {
+                        graph.restore(&m.config.settings);
+                    }
+                    install(m, graph);
+                    append_health(
+                        &json!({ "event": "attached", "ready_ms": process_age_ms() }),
+                    );
+                }
                 Ok(Response::Active(mut graph)) => {
                     self.retries = 0;
                     if current {
@@ -1076,15 +1091,7 @@ impl VirtualDevices {
                     } else {
                         graph.restore(&m.config.settings);
                     }
-                    graph.effects = m
-                        .virtual_hosts
-                        .iter()
-                        .filter(|(id, _)| graph.pcm.iter().any(|(key, _)| key == *id))
-                        .map(|(id, host)| (id.clone(), host.shared.clone()))
-                        .collect();
-                    graph.channel_mix = m.config.virtual_channel_mix.clone();
-                    let _ = m.controls.send(crate::audio::Control::VirtualGraph(graph.clone()));
-                    m.virtual_graph = Some(graph);
+                    install(m, graph);
                     self.status = None;
                     append_health(
                         &json!({ "event": "devices", "ok": true, "ready_ms": process_age_ms() }),
@@ -1128,6 +1135,18 @@ impl VirtualDevices {
         self.retry_at = None;
         self.send(&m.config);
     }
+}
+
+fn install(m: &mut Mixer, mut graph: crate::vdev_mixer::Graph) {
+    graph.effects = m
+        .virtual_hosts
+        .iter()
+        .filter(|(id, _)| graph.pcm.iter().any(|(key, _)| key == *id))
+        .map(|(id, host)| (id.clone(), host.shared.clone()))
+        .collect();
+    graph.channel_mix = m.config.virtual_channel_mix.clone();
+    let _ = m.controls.send(crate::audio::Control::VirtualGraph(graph.clone()));
+    m.virtual_graph = Some(graph);
 }
 
 fn write_glitches() {

@@ -18,6 +18,8 @@ pub(crate) struct Request {
 }
 
 pub(crate) enum Response {
+    // all attached, windows is still bringing them up. Active or an error follows
+    Attached(Graph),
     Active(Graph),
     RestartRequired(Config, Option<String>),
 }
@@ -108,7 +110,17 @@ impl Controller {
                                 .as_mut()
                                 .ok_or("Virtual audio device backend unavailable")?;
                             drop(lock.take());
-                            match apply(started, &mut pcm, &config) {
+                            let hold = request.restore_default.then_some(&request.lock);
+                            let early = |pcm: &[_]| {
+                                let _ = replies.send(Ok(Response::Attached(Graph {
+                                    config: config.clone(),
+                                    pcm: pcm.to_vec(),
+                                    effects: Default::default(),
+                                    channel_mix: Default::default(),
+                                })));
+                                wake();
+                            };
+                            match apply(started, &mut pcm, &config, hold, early) {
                                 Ok(()) => {}
                                 Err(ApplyError::Attach(error)) if restart_requested => {
                                     drop(defaults.take());
@@ -189,88 +201,152 @@ fn each_virtual_device_reply_is_ready_when_the_ui_is_notified() {
     }
 }
 
+// windows brings devices up roughly in the order they were attached, so what everything plays on
+// goes first: the default speaker, the default mic, voice chat, then the rest
+fn rank(spec: &VirtualDeviceSpec, lock: &[Option<String>; 2]) -> u8 {
+    let slot = usize::from(spec.direction == VirtualDirection::Output);
+    let name = spec.name.to_lowercase();
+    if lock[slot].as_deref() == Some(spec.name.as_str()) {
+        slot as u8
+    } else if ["voice", "chat", "discord", "comm"].iter().any(|word| name.contains(word)) {
+        2
+    } else {
+        3
+    }
+}
+
+// a device that does not come up is taken out again, the others stay and keep playing. the caller
+// tries again and only that one is attached then
 fn apply(
     backend: &mut UsbipVirtualBackend,
     pcm: &mut Vec<(String, std::sync::Arc<openwave::vdev::Pcm>)>,
     config: &Config,
+    // the names to hold as the windows defaults, when that is on
+    lock: Option<&[Option<String>; 2]>,
+    // everything is attached and only windows is still busy. each one plays the moment it shows up
+    attached: impl FnOnce(&[(String, std::sync::Arc<openwave::vdev::Pcm>)]),
 ) -> Result<(), ApplyError> {
     let previous = backend.list_devices();
-    let mut created = Vec::<(String, std::sync::Arc<openwave::vdev::Pcm>)>::new();
-    let mut reopened = Vec::<(String, std::sync::Arc<openwave::vdev::Pcm>)>::new();
-    let mut renamed = Vec::<&VirtualDeviceSpec>::new();
-    let change = (|| {
-        // attach everything first and wait for the endpoints after. windows takes ~1.2 s to
-        // bring up each endpoint, one after the other that was 15 s for eleven devices
-        let mut selections: [Option<EndpointSelection>; 2] = [None, None];
-        let mut waiting = Vec::new();
-        for endpoint in &config.devices {
-            let spec = &endpoint.spec;
-            if let Some(old) = previous.iter().find(|old| old.id == spec.id) {
-                if old.direction != spec.direction
-                    || old.sample_rate != spec.sample_rate
-                    || old.channels != spec.channels
-                {
-                    return Err(ApplyError::Other(
-                        "An existing virtual device has a different audio format or direction"
-                            .into(),
-                    ));
-                }
+    let known = |spec: &VirtualDeviceSpec| previous.iter().find(|old| old.id == spec.id);
+    if config.devices.iter().map(|endpoint| &endpoint.spec).any(|spec| {
+        known(spec).is_some_and(|old| {
+            old.direction != spec.direction
+                || old.sample_rate != spec.sample_rate
+                || old.channels != spec.channels
+        })
+    }) {
+        return Err(ApplyError::Other(
+            "An existing virtual device has a different audio format or direction".into(),
+        ));
+    }
+    let none = [None, None];
+    let mut specs: Vec<_> = config.devices.iter().map(|endpoint| &endpoint.spec).collect();
+    specs.sort_by_key(|spec| rank(spec, lock.unwrap_or(&none)));
+
+    let mut failed = None;
+    let mut waiting = Vec::new();
+    let mut selections: [Option<EndpointSelection>; 2] = [None, None];
+    // attach everything first and wait for the endpoints after. windows takes ~1.2 s to
+    // bring up each endpoint, one after the other that was 15 s for eleven devices
+    for spec in specs {
+        let mut add = || -> Result<(), ApplyError> {
+            if let Some(old) = known(spec) {
                 if !pcm.iter().any(|(id, _)| *id == spec.id) {
                     // the service kept this device through an engine restart, only map its ring
                     let ring = backend.create_device(spec.clone()).map_err(ApplyError::Attach)?;
-                    reopened.push((spec.id.clone(), ring));
+                    pcm.push((spec.id.clone(), ring));
                 }
                 if old.name != spec.name {
                     backend.rename_device(&spec.id, &spec.name)?;
-                    renamed.push(old);
                 }
-            } else {
-                let (direction, slot) = match spec.direction {
-                    VirtualDirection::Input => (wasapi::Direction::Render, 0),
-                    VirtualDirection::Output => (wasapi::Direction::Capture, 1),
-                };
-                // before the first attach of that direction, windows may switch to a new device
-                if selections[slot].is_none() {
-                    selections[slot] = Some(EndpointSelection::snapshot(direction)?);
-                }
-                let pcm = backend.create_device(spec.clone()).map_err(ApplyError::Attach)?;
-                created.push((spec.id.clone(), pcm));
-                waiting.push((spec, direction, slot));
+                return Ok(());
             }
+            let (direction, slot) = match spec.direction {
+                VirtualDirection::Input => (wasapi::Direction::Render, 0),
+                VirtualDirection::Output => (wasapi::Direction::Capture, 1),
+            };
+            // before the first attach of that direction, windows may switch to a new device
+            if selections[slot].is_none() {
+                selections[slot] = Some(EndpointSelection::snapshot(direction)?);
+            }
+            let ring = backend.create_device(spec.clone()).map_err(ApplyError::Attach)?;
+            pcm.push((spec.id.clone(), ring));
+            waiting.push((spec, direction, slot));
+            Ok(())
+        };
+        if let Err(error) = add() {
+            // the service or the driver, the next one would only wait for the same timeout
+            failed = Some(error);
+            break;
         }
-        for (spec, direction, slot) in waiting {
-            let attached =
-                crate::wave_endpoints::wait_virtual_endpoint(spec).map_err(ApplyError::Attach)?;
-            if let Some(selection) = &selections[slot] {
-                selection.restore_if_replaced_by(&attached)?;
+    }
+    if !waiting.is_empty() {
+        attached(pcm);
+    }
+    for (spec, direction, slot) in waiting {
+        let up = crate::wave_endpoints::wait_virtual_endpoint(spec).map_err(ApplyError::Attach);
+        let up = up.and_then(|device| {
+            crate::headless::log_device(&spec.name);
+            let held = lock.is_some_and(|names| names[slot].as_deref() == Some(&spec.name));
+            if held {
+                // now and not when the lock starts after the last device. the ones after this one
+                // put this back as the default, not what it was before
+                crate::vdev_failsafe::make_default(&device, direction);
+                selections[slot] = Some(EndpointSelection::snapshot(direction)?);
+            } else if let Some(selection) = &selections[slot] {
+                selection.restore_if_replaced_by(&device)?;
             }
             if direction == wasapi::Direction::Capture
-                && let Err(error) = crate::wave_endpoints::disable_effects(&attached)
+                && let Err(error) = crate::wave_endpoints::disable_effects(&device)
             {
                 eprintln!("{}: effects stay on ({error})", spec.name);
             }
+            Ok(())
+        });
+        if let Err(error) = up {
+            let _ = backend.remove_device(&spec.id);
+            pcm.retain(|(id, _)| *id != spec.id);
+            failed.get_or_insert(error);
         }
-        Ok(())
-    })();
-    if let Err(error) = change {
-        for (id, _) in &created {
-            let _ = backend.remove_device(id);
-        }
-        for original in renamed {
-            let _ = backend.rename_device(&original.id, &original.name);
-        }
+    }
+    if let Some(error) = failed {
         return Err(error);
     }
-    for spec in previous {
+    for spec in &previous {
         if !config.devices.iter().any(|endpoint| endpoint.spec.id == spec.id) {
             backend.remove_device(&spec.id)?;
             pcm.retain(|(id, _)| id != &spec.id);
         }
     }
-    pcm.extend(reopened);
-    pcm.extend(created);
     brand_labels(config.devices.iter().map(|endpoint| endpoint.spec.clone()).collect());
     Ok(())
+}
+
+#[test]
+fn the_defaults_are_attached_first() {
+    let spec = |name: &str, direction| VirtualDeviceSpec {
+        id: name.into(),
+        name: name.into(),
+        direction,
+        sample_rate: 48_000,
+        channels: 2,
+    };
+    use VirtualDirection::{Input, Output};
+    let mut specs = [
+        spec("Stream Mix", Output),
+        spec("Voice Chat Mix", Output),
+        spec("Microphone FX", Output),
+        spec("Music", Input),
+        spec("Voice Chat", Input),
+        spec("System", Input),
+    ];
+    let lock = [Some("System".into()), Some("Microphone FX".into())];
+    specs.sort_by_key(|spec| rank(spec, &lock));
+    let names: Vec<_> = specs.iter().map(|spec| spec.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["System", "Microphone FX", "Voice Chat Mix", "Voice Chat", "Stream Mix", "Music"]
+    );
 }
 
 // every device, also the ones the service kept: a service from before

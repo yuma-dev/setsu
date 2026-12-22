@@ -4,8 +4,8 @@
 // --background (tray only). closing the window only hides it, audio never depends on this process,
 // the engine runs on its own. setsu sets it up and starts it, main/mix/setsu.js
 //
-// it also starts the engine at logon. the service only relaunches an engine that was running and
-// died, nothing else starts the first one
+// the service starts the engine at logon, long before windows gets to this one. it also looks at the
+// run value below, so autostart off means no engine either. this starts it when that did not work
 
 const fs = require('node:fs');
 const path = require('node:path');

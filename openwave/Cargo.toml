@@ -1,6 +1,6 @@
 [package]
 name = "openwave"
-version = "0.1.2-eval.21"
+version = "0.1.2-eval.22"
 edition = "2024"
 rust-version = "1.99"
 publish = false

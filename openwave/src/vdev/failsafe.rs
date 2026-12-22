@@ -35,6 +35,19 @@ impl EndpointSelection {
     }
 }
 
+pub(crate) fn make_default(device: &Device, direction: Direction) {
+    let (Ok(id), Ok(enumerator)) = (device.get_id(), DeviceEnumerator::new()) else { return };
+    for role in ROLES {
+        let current = enumerator.get_default_device_for_role(direction, role);
+        if current.and_then(|device| device.get_id()).is_ok_and(|current| current == id) {
+            continue;
+        }
+        if let Err(error) = crate::wave_endpoints::set_default_endpoint(&id, role) {
+            eprintln!("{error}");
+        }
+    }
+}
+
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct SavedRoles {
     render: Defaults,

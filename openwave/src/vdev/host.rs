@@ -207,6 +207,10 @@ impl Host {
         }
     }
 
+    pub(crate) fn has_engine(&self) -> bool {
+        self.state.lock().is_ok_and(|state| state.engine.is_some())
+    }
+
     #[cfg(test)]
     fn engine_pid(&self) -> Option<u32> {
         self.state.lock().ok()?.engine.as_ref().map(|engine| engine.pid)
