@@ -104,6 +104,8 @@ export class Engine extends EventEmitter {
     this.waits = null
     this.retry = null
     this.closed = false
+    this.busy = 0
+    this.idle = []
   }
 
   start() {
@@ -175,6 +177,12 @@ export class Engine extends EventEmitter {
       while (this.watching && line === this.waits && line) {
         const reply = await line.send({cmd: 'wait', rev: this.rev ?? undefined}, WAIT_TIMEOUT_MS)
         if (line !== this.waits) break
+        // a model built before a press would undo the key's optimistic change. drop it, the next
+        // wait keeps the old rev and gets the model from after the press at once
+        if (this.busy) {
+          await new Promise(resolve => this.idle.push(resolve))
+          continue
+        }
         if (reply.rev !== this.rev) {
           this.rev = reply.rev
           this.model = reply.model
@@ -190,7 +198,14 @@ export class Engine extends EventEmitter {
 
   async call(body) {
     if (!this.commands || !this.online) throw new Error('Setsu Mix is not running')
-    return this.commands.send(body)
+    // meter reads change nothing
+    if (body.cmd === 'meters') return this.commands.send(body)
+    this.busy++
+    try {
+      return await this.commands.send(body)
+    } finally {
+      if (--this.busy === 0) for (const resolve of this.idle.splice(0)) resolve()
+    }
   }
 
   deck(method, params) {

@@ -42,6 +42,7 @@ mod virtual_effects;
 mod wave3;
 mod wave3_firmware;
 mod wave_endpoints;
+mod wave_hid;
 mod wl3_import;
 
 use std::path::{Path, PathBuf};
@@ -742,24 +743,21 @@ impl Mixer {
     }
 
     pub(crate) fn mic_muted(&self) -> bool {
-        self.device.as_ref().and_then(|r| r.settings.as_ref().ok()).map_or_else(
-            || self.config.strips[0].monitor.muted && self.config.strips[0].stream.muted,
-            |s| s.muted,
-        )
+        self.device
+            .as_ref()
+            .and_then(|r| r.settings.as_ref().ok())
+            .map_or_else(|| self.config.strips[0].stream.muted, |s| s.muted)
     }
 
     pub(crate) fn toggle_mic_mute(&mut self) {
         if let Some(report) = self.device.as_ref().filter(|r| r.settings.is_ok()) {
             self.hardware.toggle_mute(report);
         } else {
-            let muted = !self.mic_muted();
+            // stream only. touching the monitor send unmuted the mic into the user's own
+            // headphones when it had been muted there on purpose
             let strip = &mut self.config.strips[0];
-            for (bus, level) in
-                [(Bus::Monitor, &mut strip.monitor), (Bus::Stream, &mut strip.stream)]
-            {
-                level.muted = muted;
-                apply_channel_level(&self.controls, &self.hardware, bus, 0, *level);
-            }
+            strip.stream.muted = !strip.stream.muted;
+            apply_channel_level(&self.controls, &self.hardware, Bus::Stream, 0, strip.stream);
         }
     }
 

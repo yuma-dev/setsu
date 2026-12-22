@@ -24,8 +24,10 @@ export function pickable(model, selected) {
   }
 }
 
-// the trial imported wave link's own spelling
-export const mixName = name => String(name || '').replace('Nomalized', 'Normalized')
+// the mix page's names. wave link calls the personal mix "Monitor Mix" and the trial imported
+// its "Nomalized" spelling
+const MIX_NAMES = {'Monitor Mix': 'Headphones', 'Personal Mix': 'Headphones', 'Stream Mix': 'Stream'}
+export const mixName = name => MIX_NAMES[name] ?? String(name || '').replace('Nomalized', 'Normalized')
 
 function sends(channel, mix) {
   if (!channel) return []
@@ -164,6 +166,23 @@ export function defaults(kind, model, settings) {
     next.value ??= 100
     next.style ??= 'static'
   }
+  if (!model) return next
+  if (kind === 'mic-mute') next.mic ??= micChoices(model)[0].id
+  if (kind === 'wave') {
+    next.control ??= 'mute'
+    next.press ??= 'adjust'
+    next.step ??= 5
+    next.value ??= 50
+    next.style ??= 'static'
+  }
+  if (kind === 'effect') {
+    next.channel ??= effectChannels(model).find(c => model.effects?.[c.id])?.id ?? effectChannels(model)[0]?.id
+    next.effect ??= ALL
+  }
+  if (kind === 'output') {
+    next.mix ??= LOCAL
+    next.device ??= model.selectedOutput?.[outputKey(next.mix)] ?? ''
+  }
   return next
 }
 
@@ -193,7 +212,6 @@ export function render(t, settings, caption, meter) {
   return K.slider(t, half(settings), {meter, caption, step: label, style})
 }
 
-export const renderMic = muted => (muted === undefined ? K.offlineKey('Microphone') : K.micKey(muted))
 export const renderAddApp = t => (t ? K.addAppKey(t) : K.offlineKey('Add app'))
 export const renderOffline = caption => K.offlineKey(caption)
 
@@ -203,3 +221,205 @@ export function caption(model, kind, settings) {
 }
 
 export const image = body => 'data:image/svg+xml;charset=utf8,' + encodeURIComponent(body)
+
+// the newer actions answer with the whole engine call, {call, settings}. channel and mix keys keep
+// their wl3 request shape above
+
+// microphone mute: the wave's own mute (its ring goes red) or any channel in all of its mixes
+export const WAVE = 'wave'
+
+export function micChoices(model) {
+  const out = []
+  if (model?.wave) out.push({id: WAVE, name: `${model.wave.name} (mic mute)`})
+  for (const c of model?.channels || []) {
+    if (c.isAvailable && (c.type === 'microphone' || /mic in|aux/i.test(c.id))) out.push({id: c.id, name: c.name})
+  }
+  if (!out.length) out.push({id: WAVE, name: 'Microphone'})
+  return out
+}
+
+export function micTarget(model, settings) {
+  if (!model) return null
+  const mic = settings.mic || WAVE
+  if (mic === WAVE) {
+    return {kind: 'mic', name: model.wave?.name || 'Microphone', muted: model.wave ? model.wave.muted : !!model.micMuted, available: true}
+  }
+  const t = target(model, 'channel', {channel: mic, mix: ALL})
+  return t && {...t, kind: 'mic'}
+}
+
+function pressMic(model, settings) {
+  const t = micTarget(model, settings)
+  if (!t) return null
+  if ((settings.mic || WAVE) === WAVE) return {call: {cmd: 'mic_mute', muted: !t.muted}}
+  const change = toggleChannel(t, {...settings, mix: ALL})
+  return {call: {cmd: 'deck', method: 'setChannel', params: change.request}, settings: change.settings}
+}
+
+// wave control: the mic's mute, gain, headphone knob, mic/pc balance and clipguard
+const WAVE_LEVELS = {gain: 'gainLevel', output: 'outputLevel', pcmix: 'pcMix'}
+
+export function waveTarget(model, settings) {
+  const w = model?.wave
+  if (!w) return null
+  const control = settings.control || 'mute'
+  const base = {kind: 'wave', control, available: true, device: w.name}
+  if (control === 'gain') return {...base, name: 'Mic gain', level: w.gainLevel, muted: w.muted, display: `${w.gainDb.toFixed(1)} dB`}
+  if (control === 'output') return {...base, name: 'Headphones', level: w.outputLevel, muted: !!w.outputMuted, canMute: w.outputMuted !== null && w.outputMuted !== undefined}
+  if (control === 'pcmix') return {...base, name: 'Mic / PC', level: w.pcMix, muted: false, display: `${w.pcMix}% PC`}
+  if (control === 'clipguard') return {...base, name: 'Clipguard', on: w.clipguard}
+  return {...base, name: w.name, muted: w.muted}
+}
+
+function pressWave(model, settings) {
+  const t = waveTarget(model, settings)
+  if (!t) return null
+  if (t.control === 'mute') return {call: {cmd: 'wave', muted: !t.muted}}
+  if (t.control === 'clipguard') return {call: {cmd: 'wave', clipguard: !t.on}}
+  const mode = settings.press || 'adjust'
+  if (mode === 'toggle') {
+    if (t.control === 'gain') return {call: {cmd: 'wave', muted: !t.muted}}
+    if (t.canMute) return {call: {cmd: 'wave', outputMuted: !t.muted}}
+  }
+  const field = WAVE_LEVELS[t.control]
+  if (mode === 'adjust') {
+    const level = clamp(t.level + step(settings))
+    return level === t.level ? null : {call: {cmd: 'wave', [field]: level}}
+  }
+  // set, and toggle without a mute of its own, flip between the value and the level from before
+  const value = mode === 'toggle' ? 0 : setValue(settings)
+  if (t.level === value && settings.previous !== undefined && settings.previous !== value) {
+    return {call: {cmd: 'wave', [field]: clamp(settings.previous)}, settings: {...settings, previous: undefined}}
+  }
+  return {call: {cmd: 'wave', [field]: value}, settings: {...settings, previous: t.level}}
+}
+
+// effects: one effect of a channel's rack, or all of them (the channel's bypass)
+export function effectChoices(model, channel) {
+  return [{id: ALL, name: 'All effects'}, ...(model?.effects?.[channel] || []).map(e => ({id: e.id, name: e.name}))]
+}
+
+// virtual channels. the mic chain loads its plugins once at engine start and its per mix bypass
+// goes to the wave driver mix, which the universal engine does not drive
+export function effectChannels(model) {
+  return (model?.channels || [])
+    .filter(c => c.isAvailable && c.isBypassed !== undefined)
+    .map(c => ({id: c.id, name: c.name}))
+}
+
+export function effectTarget(model, settings) {
+  const channel = findChannel(model, settings.channel)
+  if (!channel) return null
+  const base = {kind: 'effect', channel: channel.name, type: channel.type, available: channel.isAvailable}
+  if (!settings.effect || settings.effect === ALL) return {...base, name: 'Effects', on: !channel.isBypassed, all: true}
+  const effect = model.effects?.[channel.id]?.find(e => e.id === settings.effect)
+  if (!effect) return {...base, name: 'Effect removed', on: false, missing: true}
+  return {...base, name: effect.name, on: effect.enabled}
+}
+
+function pressEffect(model, settings) {
+  const t = effectTarget(model, settings)
+  if (!t || t.missing) return null
+  if (!t.all) return {call: {cmd: 'effect', channel: settings.channel, effect: settings.effect, enabled: !t.on}}
+  return {call: {cmd: 'deck', method: 'setChannel', params: {id: settings.channel, isBypassed: t.on}}}
+}
+
+// output device of a mix. a second device makes the key switch between the two
+const outputKey = id => (id === LOCAL ? 'local' : id === STREAM ? 'stream' : id)
+// the engine's id for "the stream mix only feeds its virtual device"
+const STREAM_VIRTUAL = 'PCM_IN_01_V_00_SD2'
+
+export function outputChoices(model, mix) {
+  const devices = (model?.outputs || []).map(o => ({id: o.id, name: o.name}))
+  if (mix === LOCAL) return devices
+  // the other mixes can also play nowhere and only feed their virtual device
+  const plain = devices.filter(d => d.id !== 'windows-default')
+  return [{id: mix === STREAM ? STREAM_VIRTUAL : '', name: 'Virtual device only'}, ...plain]
+}
+
+export function outputTarget(model, settings) {
+  const mix = findMix(model, settings.mix)
+  if (!mix) return null
+  const current = model.selectedOutput?.[outputKey(mix.id)] ?? ''
+  const device = (model.outputs || []).find(o => o.id === current)?.name
+    ?? (current === '' || current === STREAM_VIRTUAL ? 'Virtual device only' : 'Unplugged device')
+  return {kind: 'output', mixId: mix.id, mix: mixName(mix.name), name: device, current, available: true}
+}
+
+function pressOutput(model, settings) {
+  const t = outputTarget(model, settings)
+  if (!t || settings.device === undefined) return null
+  const next = settings.device2 !== undefined && settings.device2 !== settings.device && t.current === settings.device
+    ? settings.device2
+    : settings.device
+  if (next === t.current) return null
+  return {call: {cmd: 'deck', method: 'setOutputDevice', params: {id: next || 'off', mixId: t.mixId}}, output: next}
+}
+
+export function act(model, kind, settings) {
+  if (!model) return null
+  if (kind === 'mic-mute') return pressMic(model, settings)
+  if (kind === 'wave') return pressWave(model, settings)
+  if (kind === 'effect') return pressEffect(model, settings)
+  if (kind === 'output') return pressOutput(model, settings)
+  return null
+}
+
+// mirrors the engine's answer so the key changes on the press, the next wait brings the truth
+export function applyCall(model, kind, change) {
+  const call = change.call
+  if (call.cmd === 'deck' && call.method === 'setChannel') {
+    const channel = findChannel(model, call.params.id)
+    if (!channel) return
+    if (call.params.isBypassed !== undefined) channel.isBypassed = call.params.isBypassed
+    for (const m of call.params.mixes || []) {
+      const send = channel.mixes.find(s => s.id === m.id)
+      if (!send) continue
+      for (const k of ['level', 'isMuted', 'isBypassed']) if (m[k] !== undefined) send[k] = m[k]
+    }
+  } else if (call.cmd === 'mic_mute') {
+    model.micMuted = call.muted
+    if (model.wave) model.wave.muted = call.muted
+  } else if (call.cmd === 'wave' && model.wave) {
+    const {cmd, ...fields} = call
+    Object.assign(model.wave, fields)
+    if (fields.gainLevel !== undefined) model.wave.gainDb = fields.gainLevel / 100 * model.wave.gainMax
+  } else if (call.cmd === 'effect') {
+    const effect = model.effects?.[call.channel]?.find(e => e.id === call.effect)
+    if (effect) effect.enabled = call.enabled
+  } else if (call.cmd === 'deck' && call.method === 'setOutputDevice') {
+    model.selectedOutput ??= {}
+    model.selectedOutput[outputKey(call.params.mixId)] = change.output
+  }
+}
+
+export function renderKey(model, kind, settings, meter) {
+  if (!model) return K.offlineKey(kind.replace('-', ' '))
+  if (kind === 'mic-mute') {
+    const t = micTarget(model, settings)
+    return t ? K.micKey(t) : K.offlineKey('Microphone')
+  }
+  if (kind === 'wave') {
+    const t = waveTarget(model, settings)
+    if (!t) return K.offlineKey('No Wave mic')
+    if (t.control === 'mute') return K.micKey({...t, name: 'Microphone'})
+    if (t.control === 'clipguard') return K.switchKey(t, 'Clipguard', t.device)
+    const style = settings.style || 'static'
+    const caption = t.device
+    if (style === 'static') {
+      const label = pressLabel({...settings, press: settings.press || 'adjust'})
+      const press = settings.press || 'adjust'
+      return K.badge(t, {press: press === 'toggle' && !t.canMute && t.control !== 'gain' ? 'set' : press, step: press === 'adjust' ? `${step(settings) > 0 ? '+' : '-'}${label}` : label, caption})
+    }
+    return K.slider(t, half({...settings, press: settings.press || 'adjust'}), {meter, caption, step: pressLabel({...settings, press: settings.press || 'adjust'}), style})
+  }
+  if (kind === 'effect') {
+    const t = effectTarget(model, settings)
+    return t ? K.switchKey(t, t.name, t.channel) : K.offlineKey('Effect')
+  }
+  if (kind === 'output') {
+    const t = outputTarget(model, settings)
+    return t ? K.outputKey(t, settings.device2 !== undefined && settings.device2 !== settings.device) : K.offlineKey('Output')
+  }
+  return K.offlineKey(kind)
+}

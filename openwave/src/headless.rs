@@ -1,9 +1,10 @@
 // engine without the slint ui, driven by setsu over a localhost socket.
 // one json object per line. the first line from a client must be {"token": "..."},
 // the token and port are in control.json beside config.json.
-// the deck plugin uses "deck" (wl3 methods), "route" and "wait", which answers once the deck
-// model differs from the rev it was given
+// the deck plugin uses "deck" (wl3 methods), "route", "effect" (virtual rack on/off), "wave" (the mic's own mute, gain, headphone
+// volume and pc mix) and "wait", which answers once the deck model differs from the rev it was given
 
+use crate::wave_hid::WaveHid;
 use crate::{Bus, Level, Mixer};
 use serde_json::{Value, json};
 use std::collections::hash_map::RandomState;
@@ -179,6 +180,8 @@ fn event_loop(
     // the deck plugin long polls so its keys follow changes made anywhere without a poll loop
     let mut waiters: Vec<Waiter> = Vec::new();
     let mut deck_checked = Instant::now();
+    // with OW_UNIVERSAL the hardware controller is a noop and nothing else opens the mic
+    let wave = std::env::var_os("OW_UNIVERSAL").is_some().then(WaveHid::start);
     loop {
         let wait = next_tick.saturating_duration_since(Instant::now());
         match rx.recv_timeout(wait) {
@@ -205,7 +208,7 @@ fn event_loop(
                     continue;
                 }
                 let quit = request.body["cmd"] == "quit";
-                let reply = handle(mixer, &request.body);
+                let reply = handle(mixer, &request.body, wave.as_ref());
                 let _ = request.reply.send(reply);
                 if quit {
                     return Ok(());
@@ -229,7 +232,7 @@ fn event_loop(
         // the meter tick runs at 60 hz, deck keys do not need that
         if !waiters.is_empty() && deck_checked.elapsed() >= IDLE_TICK {
             deck_checked = Instant::now();
-            let model = mixer.deck_model();
+            let model = deck_model(mixer, wave.as_ref());
             let rev = deck_rev(&model);
             let now = Instant::now();
             waiters.retain(|waiter| {
@@ -239,6 +242,9 @@ fn event_loop(
                 let _ = waiter.reply.send(json!({ "ok": true, "rev": rev, "model": model }));
                 false
             });
+        }
+        if let Some(wave) = &wave {
+            wave.set_fast(!waiters.is_empty());
         }
         devices.poll(mixer);
         write_glitches();
@@ -325,9 +331,23 @@ fn edit_level(level: &mut Level, body: &Value) {
     *level = level.sanitize();
 }
 
-fn handle(mixer: &mut Mixer, body: &Value) -> Value {
+fn deck_model(mixer: &mut Mixer, wave: Option<&WaveHid>) -> Value {
+    let mut model = mixer.deck_model();
+    let state = wave.and_then(WaveHid::state);
+    if let Some(state) = &state {
+        model["micMuted"] = json!(state.muted);
+    }
+    model["wave"] = state.map_or(Value::Null, |s| s.json());
+    model
+}
+
+fn mic_muted(mixer: &Mixer, wave: Option<&WaveHid>) -> bool {
+    wave.and_then(WaveHid::state).map_or_else(|| mixer.mic_muted(), |s| s.muted)
+}
+
+fn handle(mixer: &mut Mixer, body: &Value, wave: Option<&WaveHid>) -> Value {
     match body["cmd"].as_str().unwrap_or_default() {
-        "state" => state(mixer),
+        "state" => state(mixer, wave),
         "quit" => json!({ "ok": true }),
         "stats" => json!({ "ok": true, "stats": Health::new().sample(mixer, None) }),
         "deck" => {
@@ -337,13 +357,32 @@ fn handle(mixer: &mut Mixer, body: &Value) -> Value {
                 Err((code, message)) => json!({ "error": message, "code": code }),
             }
         }
+        // the mic's own mute when there is one, its ring goes red like with wave link
         "mic_mute" => {
-            let want = body["muted"].as_bool().unwrap_or(!mixer.mic_muted());
-            if want != mixer.mic_muted() {
+            let was = mic_muted(mixer, wave);
+            let want = body["muted"].as_bool().unwrap_or(!was);
+            if let Some(wave) = wave.filter(|w| w.state().is_some()) {
+                return match wave.set(&json!({ "muted": want })) {
+                    Ok(s) => json!({ "ok": true, "muted": s.muted, "hardware": true }),
+                    Err(error) => json!({ "error": error }),
+                };
+            }
+            if want != was {
                 mixer.toggle_mic_mute();
             }
-            json!({ "ok": true, "muted": mixer.mic_muted() })
+            json!({ "ok": true, "muted": mixer.mic_muted(), "hardware": false })
         }
+        "effect" => {
+            let (channel, effect) = (body["channel"].as_str().unwrap_or_default(), body["effect"].as_str().unwrap_or_default());
+            match mixer.set_deck_effect(channel, effect, body["enabled"].as_bool().unwrap_or(true)) {
+                Ok(()) => json!({ "ok": true }),
+                Err(error) => json!({ "error": error }),
+            }
+        }
+        "wave" => match wave.map_or(Err("No Wave microphone found".into()), |w| w.set(body)) {
+            Ok(s) => json!({ "ok": true, "wave": s.json() }),
+            Err(error) => json!({ "error": error }),
+        },
         "master" => {
             let Some(bus) = bus(&body["bus"]) else { return json!({ "error": "bus" }) };
             edit_level(&mut mixer.config.masters[bus as usize], body);
@@ -363,7 +402,7 @@ fn handle(mixer: &mut Mixer, body: &Value) -> Value {
     }
 }
 
-fn state(mixer: &Mixer) -> Value {
+fn state(mixer: &Mixer, wave: Option<&WaveHid>) -> Value {
     let Ok(mut settings) = serde_json::to_value(&*mixer.config) else {
         return json!({ "error": "config does not serialize" });
     };
@@ -385,7 +424,7 @@ fn state(mixer: &Mixer) -> Value {
     json!({
         "ok": true,
         "settings": settings,
-        "mic_muted": mixer.mic_muted(),
+        "mic_muted": mic_muted(mixer, wave),
         "stream_deck": mixer.deck.is_some(),
         "stream_deck_error": mixer.deck_error,
     })

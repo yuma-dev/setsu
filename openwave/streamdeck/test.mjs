@@ -21,8 +21,12 @@ function sample() {
     channels: [
       {id: 'Wave Link Mic In 1', name: 'Elgato Wave:XLR', isAvailable: true, mixes: [send(LOCAL, 100, true), send(STREAM, 100, false)]},
       {id: 'Wave Link Game', name: 'Game', isAvailable: false, mixes: [send(LOCAL, 100, false), send(STREAM, 100, false)]},
-      {id: 'music', name: 'Music', isAvailable: true, mixes: [send(LOCAL, 12, false), send(STREAM, 12, false), send(TV, 12, true)]},
+      {id: 'music', name: 'Music', isAvailable: true, isBypassed: false, mixes: [send(LOCAL, 12, false), send(STREAM, 12, false), send(TV, 12, true)]},
     ],
+    wave: {name: 'Elgato Wave:XLR', muted: false, gainDb: 40, gainMax: 80, gainLevel: 50, outputDb: -10, outputLevel: 70, outputMuted: null, pcMix: 50, clipguard: true},
+    effects: {music: [{id: '7', name: 'RoughRider3', enabled: true}, {id: '9', name: 'Noise removal', enabled: false}]},
+    outputs: [{id: 'windows-default', name: 'Windows default'}, {id: 'arctis', name: 'Headphones (Arctis Nova Pro Wireless)'}, {id: 'tv', name: 'LG TV'}],
+    selectedOutput: {local: 'arctis', stream: 'PCM_IN_01_V_00_SD2', [TV]: 'tv'},
     mixes: [
       {id: LOCAL, name: 'Monitor Mix', level: 100, isMuted: false},
       {id: STREAM, name: 'Stream Mix', level: 100, isMuted: false},
@@ -94,6 +98,48 @@ function logic() {
   assert.equal(L.meterOf(meters, {kind: 'mix', id: TV, level: 100}), null)
 
   assert.deepEqual(L.defaults('channel', model, {}), {channel: 'music', mix: 'all', press: 'toggle', step: 5, value: 100, style: 'static'})
+  assert.equal(L.pickable(model, {}).mixes[0].name, 'Headphones')
+
+  // mic mute: the wave by default, its own mute. a mic channel mutes only what is open
+  assert.equal(L.defaults('mic-mute', model, {}).mic, L.WAVE)
+  assert.deepEqual(L.act(model, 'mic-mute', {mic: L.WAVE}).call, {cmd: 'mic_mute', muted: true})
+  const mic = L.act(model, 'mic-mute', {mic: 'Wave Link Mic In 1'})
+  assert.deepEqual(mic.call.params.mixes, [{id: STREAM, isMuted: true}], 'headphones stay muted, no echo')
+  L.applyCall(model, 'mic-mute', mic)
+  assert.deepEqual(L.act(model, 'mic-mute', mic.settings).call.params.mixes, [{id: STREAM, isMuted: false}])
+  const muteWave = L.act(model, 'mic-mute', {mic: L.WAVE})
+  L.applyCall(model, 'mic-mute', muteWave)
+  assert.equal(model.wave.muted, true)
+  assert.match(L.renderKey(model, 'mic-mute', {mic: L.WAVE}), /#1a0509/, 'muted key is red')
+  model.wave.muted = false
+
+  // wave control: steps on 0-100, toggle on gain mutes, the xlr has no headphone mute
+  assert.deepEqual(L.act(model, 'wave', {control: 'gain', press: 'adjust', step: 5}).call, {cmd: 'wave', gainLevel: 55})
+  assert.deepEqual(L.act(model, 'wave', {control: 'gain', press: 'toggle'}).call, {cmd: 'wave', muted: true})
+  const hp = L.act(model, 'wave', {control: 'output', press: 'toggle'})
+  assert.deepEqual(hp.call, {cmd: 'wave', outputLevel: 0})
+  L.applyCall(model, 'wave', hp)
+  assert.deepEqual(L.act(model, 'wave', {control: 'output', press: 'toggle', ...hp.settings}).call, {cmd: 'wave', outputLevel: 70})
+  assert.deepEqual(L.act(model, 'wave', {control: 'clipguard'}).call, {cmd: 'wave', clipguard: false})
+  assert.match(L.renderKey(model, 'wave', {control: 'pcmix', press: 'adjust', step: 5}), /50% PC/)
+
+  // effects: one plugin, or the channel's whole chain
+  assert.deepEqual(L.effectChannels(model).map(c => c.id), ['music'])
+  assert.deepEqual(L.act(model, 'effect', {channel: 'music', effect: '9'}).call, {cmd: 'effect', channel: 'music', effect: '9', enabled: true})
+  const chain = L.act(model, 'effect', {channel: 'music', effect: 'all'})
+  assert.deepEqual(chain.call.params, {id: 'music', isBypassed: true})
+  L.applyCall(model, 'effect', chain)
+  assert.match(L.renderKey(model, 'effect', {channel: 'music', effect: 'all'}), />Off</)
+
+  // output: picks a device, a second one makes the key switch
+  assert.equal(L.act(model, 'output', {mix: LOCAL, device: 'arctis'}), null)
+  const swap = L.act(model, 'output', {mix: LOCAL, device: 'arctis', device2: 'tv'})
+  assert.deepEqual(swap.call.params, {id: 'tv', mixId: LOCAL})
+  L.applyCall(model, 'output', swap)
+  assert.deepEqual(L.act(model, 'output', {mix: LOCAL, device: 'arctis', device2: 'tv'}).call.params, {id: 'arctis', mixId: LOCAL})
+  assert.deepEqual(L.act(model, 'output', {mix: TV, device: '', device2: 'tv'}).call.params, {id: 'off', mixId: TV})
+  assert.equal(L.outputTarget(model, {mix: STREAM}).name, 'Virtual device only')
+  assert.equal(L.outputChoices(model, STREAM)[0].id, 'PCM_IN_01_V_00_SD2')
 }
 
 // the engine side of headless.rs as far as the plugin uses it
@@ -143,8 +189,13 @@ function fakeEngine() {
           reply({ok: true, result: {}})
           bump()
         } else if (body.cmd === 'mic_mute') {
-          state.model.micMuted = !state.model.micMuted
+          state.model.micMuted = body.muted ?? !state.model.micMuted
+          state.model.wave.muted = state.model.micMuted
           reply({ok: true, muted: state.model.micMuted})
+          bump()
+        } else if (body.cmd === 'wave' || body.cmd === 'effect' || (body.cmd === 'deck' && body.method === 'setOutputDevice')) {
+          L.applyCall(state.model, '', {call: body, output: body.params?.id === 'off' ? '' : body.params?.id})
+          reply({ok: true})
           bump()
         } else if (body.cmd === 'route') {
           reply(body.channel === 'music' ? {ok: true} : {error: 'Unknown playback channel'})
@@ -273,7 +324,28 @@ async function plugin() {
     assert.equal(engine.state.model.channels[2].mixes[2].isMuted, true)
 
     deck.send({event: 'keyDown', context: 'k3', payload: {}})
-    await settled('k3', svg => svg.includes('>Muted<'), 'mic muted')
+    await settled('k3', svg => svg.includes('>Muted<') && svg.includes('#1a0509'), 'mic muted, key red')
+    await eventually(() => assert.equal(engine.state.model.wave.muted, true), 'wave muted')
+    assert.equal(engine.state.model.channels[0].mixes[0].isMuted, true, 'mic stays out of the headphones')
+
+    appear('k7', 'wave', {control: 'gain', press: 'adjust', step: 10})
+    // the mic is still muted from k3, the gain key says so
+    await settled('k7', svg => svg.includes('Mic gain') && svg.includes('>Muted<'), 'gain shown muted')
+    deck.send({event: 'keyDown', context: 'k7', payload: {}})
+    await eventually(() => assert.equal(engine.state.model.wave.gainLevel, 60), 'gain stepped')
+
+    appear('k8', 'effect', {channel: 'music', effect: '9'})
+    await settled('k8', svg => svg.includes('Noise removal') && svg.includes('>Off<'), 'effect off')
+    deck.send({event: 'keyDown', context: 'k8', payload: {}})
+    await settled('k8', svg => svg.includes('>On<'), 'effect on')
+    await eventually(() => assert.equal(engine.state.model.effects.music[1].enabled, true), 'engine effect on')
+
+    appear('k9', 'output', {mix: LOCAL, device: 'arctis', device2: 'tv'})
+    await settled('k9', svg => svg.includes('Arctis'), 'output shown')
+    deck.send({event: 'keyDown', context: 'k9', payload: {}})
+    await settled('k9', svg => svg.includes('LG TV'), 'output switched')
+    await eventually(() => assert.equal(engine.state.model.selectedOutput.local, 'tv'), 'engine output')
+    for (const k of ['k7', 'k8', 'k9']) deck.send({event: 'willDisappear', context: k, payload: {}})
 
     deck.send({event: 'keyDown', context: 'k4', payload: {}})
     await deck.until(e => e.event === 'showOk' && e.context === 'k4', 'route ok')

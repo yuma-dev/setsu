@@ -18,6 +18,9 @@ const keys = new Map()
 let deck, meters = null, meterTimer = null, meterBusy = false
 
 const kind = action => action.slice(action.lastIndexOf('.') + 1)
+const level = k => k === 'channel' || k === 'mix'
+// only channel and mix sliders have a meter in the engine
+const metered = key => level(kind(key.action)) && L.usesMeter(key.settings)
 
 function send(event, context, payload) {
   if (deck?.readyState === WebSocket.OPEN) deck.send(JSON.stringify({event, context, payload}))
@@ -37,10 +40,10 @@ function draw(context) {
   const k = kind(key.action)
   let svg
   if (!model) svg = L.renderOffline(k.replace('-', ' '))
-  else if (k === 'channel' || k === 'mix') {
+  else if (level(k)) {
     const t = L.target(model, k, s)
     let meter = null
-    if (L.usesMeter(s)) {
+    if (metered(key)) {
       const now = L.meterOf(meters, t)
       const before = key.meter || [0, 0]
       // quantized so a steady signal does not redraw the key every frame
@@ -48,8 +51,8 @@ function draw(context) {
       key.meter = meter
     }
     svg = L.render(t, s, L.caption(model, k, s), meter)
-  } else if (k === 'mic-mute') svg = L.renderMic(model.micMuted)
-  else if (k === 'add-app') svg = L.renderAddApp(L.findChannel(model, s.channel))
+  } else if (k === 'add-app') svg = L.renderAddApp(L.findChannel(model, s.channel))
+  else svg = L.renderKey(model, k, s)
   if (svg && svg !== key.image) {
     key.image = svg
     send('setImage', context, {image: L.image(svg), target: 0})
@@ -73,7 +76,7 @@ async function press(context) {
   const s = key.settings
   const k = kind(key.action)
   try {
-    if (k === 'channel' || k === 'mix') {
+    if (level(k)) {
       if (!model) throw new Error('offline')
       const change = L.press(model, k, s)
       if (!change) return
@@ -82,14 +85,18 @@ async function press(context) {
       L.apply(model, k, change.request)
       drawAll()
       await engine.deck(k === 'channel' ? 'setChannel' : 'setMix', change.request)
-    } else if (k === 'mic-mute') {
-      const reply = await engine.call({cmd: 'mic_mute'})
-      if (model) model.micMuted = reply.muted
-      drawAll()
     } else if (k === 'add-app') {
       if (!s.channel) throw new Error('no channel')
       await engine.call({cmd: 'route', channel: s.channel})
       send('showOk', context)
+    } else {
+      if (!model) throw new Error('offline')
+      const change = L.act(model, k, s)
+      if (!change) return
+      if (change.settings) save(context, change.settings)
+      L.applyCall(model, k, change)
+      drawAll()
+      await engine.call(change.call)
     }
   } catch {
     send('showAlert', context)
@@ -106,12 +113,12 @@ async function readMeters() {
   } finally {
     meterBusy = false
   }
-  for (const [context, key] of keys) if (L.usesMeter(key.settings)) draw(context)
+  for (const [context, key] of keys) if (metered(key)) draw(context)
 }
 
 // meters cost the engine a 60 hz snapshot, so they only run while a slider key is on screen
 function meterLoop() {
-  const wanted = engine.online && [...keys.values()].some(k => L.usesMeter(k.settings))
+  const wanted = engine.online && [...keys.values()].some(metered)
   if (wanted && !meterTimer) meterTimer = setInterval(readMeters, METER_MS)
   if (!wanted && meterTimer) {
     clearInterval(meterTimer)
@@ -120,8 +127,16 @@ function meterLoop() {
   }
 }
 
+// the inspector only gets the lists it shows, the engine model stays here
 function inspectorData(key) {
-  return {model: L.pickable(engine.model, key.settings), online: engine.online, settings: key.settings}
+  const m = engine.model, s = key.settings
+  const model = L.pickable(m, s)
+  model.mics = L.micChoices(m)
+  model.effectChannels = L.effectChannels(m)
+  model.effects = L.effectChoices(m, s.channel)
+  model.outputs = L.outputChoices(m, s.mix)
+  model.wave = m?.wave ? {name: m.wave.name, canMuteOutput: m.wave.outputMuted !== null} : null
+  return {model, online: engine.online, settings: s}
 }
 
 function appear(context, action, settings) {
@@ -148,9 +163,13 @@ function handle(message) {
       const key = keys.get(context)
       if (!key) break
       key.settings = payload?.settings || {}
+      // a new mix or channel picked in the inspector needs its own defaults
+      const fresh = L.defaults(kind(key.action), engine.model, key.settings)
+      if (JSON.stringify(fresh) !== JSON.stringify(key.settings)) save(context, fresh)
       key.image = null
       meterLoop()
       draw(context)
+      toInspector(key, context, inspectorData(key))
       break
     }
     case 'keyDown':

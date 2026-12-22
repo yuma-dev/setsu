@@ -1722,6 +1722,24 @@ impl super::Mixer {
                     .or_else(|| params["outputDeviceId"].as_str())
                     .ok_or(BAD_PARAMS)?;
                 let bus = params["mixId"].as_str().unwrap_or(DECK_LOCAL);
+                // custom mixes play to a device of their own or only feed their virtual device
+                if self.config.virtual_mixer.custom_outputs().any(|d| d.spec.id == bus) {
+                    let device = match id {
+                        "" | "off" => None,
+                        id => Some(
+                            current
+                                .and_then(|l| {
+                                    l.outputs.iter().find(|o| deck_output_id(o) == id || o.id == id)
+                                })
+                                .ok_or(BAD_PARAMS)?
+                                .id
+                                .clone(),
+                        ),
+                    };
+                    let bus = bus.to_owned();
+                    self.set_custom_playback(&bus, device);
+                    return Ok(json!({"id": id, "mixId": bus}));
+                }
                 let mixer = match wl3_bus(bus).ok_or(BAD_PARAMS)? {
                     Bus::Stream => DECK_STREAM,
                     _ => DECK_LOCAL,
@@ -1750,13 +1768,11 @@ impl super::Mixer {
                         }));
                     }
                 }
-                Ok(json!({
-                    "outputDevices": devices,
-                    "selectedOutput": {
-                        "local": selected[0],
-                        "stream": selected[1],
-                    },
-                }))
+                let mut chosen = json!({ "local": selected[0], "stream": selected[1] });
+                for output in self.config.virtual_mixer.custom_outputs() {
+                    chosen[&output.spec.id] = json!(output.playback.as_deref().unwrap_or_default());
+                }
+                Ok(json!({ "outputDevices": devices, "selectedOutput": chosen }))
             }
             _ => Err((-32601, "Method not implemented")),
         }
@@ -1771,7 +1787,14 @@ impl super::Mixer {
     ) -> Result<Value, (i32, &'static str)> {
         if !matches!(
             method,
-            "getChannels" | "getMixes" | "setChannel" | "setMix" | "getInputDevices" | "setInputDevice"
+            "getChannels"
+                | "getMixes"
+                | "setChannel"
+                | "setMix"
+                | "getInputDevices"
+                | "setInputDevice"
+                | "getOutputDevices"
+                | "setOutputDevice"
         ) {
             return Err((-32601, "Method not implemented"));
         }
@@ -1788,11 +1811,61 @@ impl super::Mixer {
         let mut get = |method| self.wl3_call(method, &Value::Null).unwrap_or(Value::Null);
         let channels = get("getChannels");
         let mixes = get("getMixes");
+        let outputs = get("getOutputDevices");
         json!({
             "channels": channels["channels"],
             "mixes": mixes["mixes"],
+            "outputs": outputs["outputDevices"],
+            "selectedOutput": outputs["selectedOutput"],
+            "effects": self.deck_effects(),
             "micMuted": self.mic_muted(),
         })
+    }
+
+    // virtual channel racks only, the mic chain loads its enabled plugins once at engine start
+    fn deck_effects(&self) -> Value {
+        let mut out = serde_json::Map::new();
+        for state in self.virtual_states() {
+            let list: Vec<Value> = match self.virtual_hosts.get(&state.id).filter(|h| !h.info.is_empty()) {
+                Some(host) => host
+                    .info
+                    .iter()
+                    .map(|e| json!({ "id": e.id.to_string(), "name": e.name, "enabled": e.enabled }))
+                    .collect(),
+                None => self
+                    .config
+                    .virtual_racks
+                    .get(&state.id)
+                    .into_iter()
+                    .flatten()
+                    .map(|e| json!({ "id": e.id.to_string(), "name": e.label(), "enabled": e.enabled }))
+                    .collect(),
+            };
+            if !list.is_empty() {
+                out.insert(state.id, json!(list));
+            }
+        }
+        Value::Object(out)
+    }
+
+    // ids go out as strings, u64 does not survive javascript
+    pub(crate) fn set_deck_effect(
+        &mut self,
+        channel: &str,
+        effect: &str,
+        enabled: bool,
+    ) -> Result<(), String> {
+        let id: u64 = effect.parse().map_err(|_| "bad effect id")?;
+        if !self.virtual_states().any(|s| s.id == channel) {
+            return Err("Effects change live on virtual channels only".into());
+        }
+        self.virtual_rack(channel, crate::plugins::RackCommand::SetEnabled(id, enabled))?;
+        if let Some(saved) = self.config.virtual_racks.get_mut(channel)
+            && let Some(e) = saved.iter_mut().find(|e| e.id == id)
+        {
+            e.enabled = enabled;
+        }
+        Ok(())
     }
 
     fn apply_deck_change(

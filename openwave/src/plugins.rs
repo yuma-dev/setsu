@@ -126,6 +126,13 @@ impl SavedEffect {
             .max(epoch);
     }
 
+    // what the rack shows before its plugin is loaded
+    pub fn label(&self) -> String {
+        self.alias.clone().unwrap_or_else(|| {
+            self.path.file_stem().map_or_else(String::new, |s| s.to_string_lossy().into_owned())
+        })
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }

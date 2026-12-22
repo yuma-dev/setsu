@@ -2,7 +2,7 @@
   "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
   "UUID": "com.setsu.mix",
   "Name": "Setsu Mix",
-  "Version": "0.2.0.0",
+  "Version": "0.3.0.0",
   "Author": "Setsu",
   "Description": "Channel and mix controls for Setsu Mix.",
   "Icon": "imgs/plugin",
@@ -26,7 +26,7 @@
   "Actions": [
     {
       "UUID": "com.setsu.mix.channel",
-      "Name": "Channel",
+      "Name": "Channel Level",
       "Tooltip": "Mute, step or set one channel, in one mix or in all of them",
       "Icon": "imgs/actions/channel",
       "Controllers": [
@@ -42,7 +42,7 @@
     },
     {
       "UUID": "com.setsu.mix.mix",
-      "Name": "Mix",
+      "Name": "Mix Level",
       "Tooltip": "Mute, step or set a whole mix",
       "Icon": "imgs/actions/mix",
       "Controllers": [
@@ -58,8 +58,8 @@
     },
     {
       "UUID": "com.setsu.mix.mic-mute",
-      "Name": "Mic mute",
-      "Tooltip": "Mute or unmute the microphone",
+      "Name": "Mic Mute",
+      "Tooltip": "Mute the mic itself, or a mic channel in every mix",
       "Icon": "imgs/actions/mic-mute",
       "Controllers": [
         "Keypad"
@@ -73,8 +73,56 @@
       ]
     },
     {
+      "UUID": "com.setsu.mix.wave",
+      "Name": "Wave Control",
+      "Tooltip": "Mute, gain, headphone volume, mic and pc balance and clipguard of the Wave mic",
+      "Icon": "imgs/actions/wave",
+      "Controllers": [
+        "Keypad"
+      ],
+      "SupportedInMultiActions": true,
+      "States": [
+        {
+          "Image": "imgs/actions/wave-key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "com.setsu.mix.effect",
+      "Name": "Channel Audio Effect",
+      "Tooltip": "Turn one effect of a channel, or all of them, on and off",
+      "Icon": "imgs/actions/effect",
+      "Controllers": [
+        "Keypad"
+      ],
+      "SupportedInMultiActions": true,
+      "States": [
+        {
+          "Image": "imgs/actions/effect-key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "com.setsu.mix.output",
+      "Name": "Output Device",
+      "Tooltip": "Pick where a mix plays, or switch between two devices",
+      "Icon": "imgs/actions/output",
+      "Controllers": [
+        "Keypad"
+      ],
+      "SupportedInMultiActions": true,
+      "States": [
+        {
+          "Image": "imgs/actions/output-key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
       "UUID": "com.setsu.mix.add-app",
-      "Name": "Add app to channel",
+      "Name": "Add to Channel",
       "Tooltip": "Move the app in front into a channel",
       "Icon": "imgs/actions/add-app",
       "Controllers": [

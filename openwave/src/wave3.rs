@@ -1529,6 +1529,28 @@ fn load_driver_api() -> Result<Library, String> {
     }))
 }
 
+// the mic's own control block (mute, gain, headphones, pc mix) and nothing of the driver mix,
+// so the headless engine can use it on the wl3 driver layout too
+pub(crate) struct Hid(Device);
+
+impl Hid {
+    pub(crate) fn open() -> Result<Self, String> {
+        Device::open().map(Self)
+    }
+
+    pub(crate) fn model(&self) -> DeviceModel {
+        self.0.model
+    }
+
+    pub(crate) fn read(&self) -> Result<Settings, String> {
+        self.0.read()
+    }
+
+    pub(crate) fn apply(&self, mut changes: Vec<Control>) -> Result<Settings, String> {
+        self.0.update_batch(&mut changes)
+    }
+}
+
 pub(crate) struct Device {
     handle: u32,
     index: u32,

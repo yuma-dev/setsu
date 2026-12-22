@@ -13,8 +13,13 @@
 </style>
 </head>
 <body>
+<div class="row" id="micRow"><label for="mic">Microphone</label><select id="mic"></select></div>
+<div class="row" id="controlRow"><label for="control">Control</label><select id="control"><option value="mute">mic mute</option><option value="gain">mic gain</option><option value="output">headphone volume</option><option value="pcmix">mic / pc balance</option><option value="clipguard">clipguard</option></select></div>
 <div class="row" id="channelRow"><label for="channel">Channel</label><select id="channel"></select></div>
 <div class="row" id="mixRow"><label for="mix">Mix</label><select id="mix"></select></div>
+<div class="row" id="effectRow"><label for="effect">Effect</label><select id="effect"></select></div>
+<div class="row" id="deviceRow"><label for="device">Device</label><select id="device"></select></div>
+<div class="row" id="device2Row"><label for="device2">Switch with</label><select id="device2"></select></div>
 <div class="row" id="pressRow"><label for="press">Press</label><select id="press"><option value="toggle">toggles mute</option><option value="adjust">adjusts the level</option><option value="set">sets the level</option></select></div>
 <div class="row" id="stepRow"><label for="step">Step</label><input id="step" type="number" min="-100" max="100" step="1"></div>
 <div class="row" id="valueRow"><label for="value">Level</label><input id="value" type="number" min="0" max="100" step="1"></div>
@@ -27,28 +32,49 @@ const kind = () => action.slice(action.lastIndexOf('.') + 1)
 
 function show() {
   const k = kind()
-  const level = k === 'channel' || k === 'mix'
-  $('channelRow').hidden = !(k === 'channel' || k === 'add-app')
-  $('mixRow').hidden = !level
+  const control = settings.control || 'mute'
+  const waveLevel = k === 'wave' && ['gain', 'output', 'pcmix'].includes(control)
+  const level = k === 'channel' || k === 'mix' || waveLevel
+  const press = settings.press || (k === 'wave' ? 'adjust' : 'toggle')
+  $('micRow').hidden = k !== 'mic-mute'
+  $('controlRow').hidden = k !== 'wave'
+  $('channelRow').hidden = !['channel', 'add-app', 'effect'].includes(k)
+  $('mixRow').hidden = !['channel', 'mix', 'output'].includes(k)
+  $('effectRow').hidden = k !== 'effect'
+  $('deviceRow').hidden = $('device2Row').hidden = k !== 'output'
   $('pressRow').hidden = !level
   $('styleRow').hidden = !level
-  $('stepRow').hidden = !level || settings.press !== 'adjust'
-  $('valueRow').hidden = !level || settings.press !== 'set'
+  $('stepRow').hidden = !level || press !== 'adjust'
+  $('valueRow').hidden = !level || press !== 'set'
+  // the balance has no mute, and only some waves have a headphone mute
+  $('press').options[0].hidden = control === 'pcmix' || (control === 'output' && !model.wave?.canMuteOutput && k === 'wave')
   // routing a microphone into a playback channel means nothing to windows
-  const channels = k === 'add-app' ? model.channels.filter(c => !c.id.includes('Mic In')) : model.channels
+  let channels = model.channels
+  if (k === 'add-app') channels = channels.filter(c => !c.id.includes('Mic In'))
+  if (k === 'effect') channels = model.effectChannels || []
   fill($('channel'), channels, settings.channel)
   const mixes = k === 'channel' ? [{id: 'all', name: 'All mixes'}, ...model.mixes] : model.mixes
   fill($('mix'), mixes, settings.mix)
-  $('press').value = settings.press || 'toggle'
+  fill($('mic'), model.mics || [], settings.mic)
+  fill($('effect'), model.effects || [], settings.effect)
+  fill($('device'), model.outputs || [], settings.device)
+  fill($('device2'), [{id: '-', name: 'nothing, only pick the device'}, ...(model.outputs || [])], settings.device2 ?? '-')
+  $('control').value = control
+  $('press').value = press
   $('step').value = settings.step ?? 5
-  $('value').value = settings.value ?? 100
+  $('value').value = settings.value ?? (k === 'wave' ? 50 : 100)
   $('style').value = settings.style || 'static'
   let note = ''
-  if (level && settings.press === 'adjust') note = 'A negative step turns it down. Put the up key above the down key, or right of it, and with a slider look the two show one slider.'
-  else if (level && settings.press === 'set') note = 'Pressing again goes back to the level from before.'
+  if (level && press === 'adjust') note = 'A negative step turns it down. Put the up key above the down key, or right of it, and with a slider look the two show one slider.'
+  else if (level && press === 'set') note = 'Pressing again goes back to the level from before.'
   else if (k === 'channel') note = 'All mixes mutes every mix the channel plays in and unmutes the same ones again.'
-  else if (k === 'mic-mute') note = 'Mutes the microphone in every mix.'
+  else if (k === 'mic-mute') note = (settings.mic || 'wave') === 'wave' ? 'Mutes the mic itself, its ring goes red. Nothing of it reaches any mix.' : 'Mutes the channel in every mix it plays in and unmutes the same ones again.'
+  else if (k === 'wave' && control === 'mute') note = 'Mutes the mic itself, its ring goes red.'
+  else if (k === 'wave' && waveLevel && press === 'toggle') note = control === 'gain' ? 'Toggle mutes the mic.' : 'Toggle mutes the headphones.'
+  else if (k === 'effect') note = 'All effects turns the whole effect chain of the channel on and off. Effects on the mic cannot be switched from here yet.'
+  else if (k === 'output') note = 'With a second device the key switches between the two.'
   else if (k === 'add-app') note = 'Press while the app is in front. It stays in that channel from then on.'
+  if (k === 'wave' && !model.wave) note = 'No Wave microphone found.'
   $('note').textContent = note
   if (!online) $('note').innerHTML = '<span class="off">Setsu Mix is not running.</span> ' + $('note').textContent
 }
@@ -63,7 +89,15 @@ function save() {
   socket.send(JSON.stringify({event: 'setSettings', context: uuid, payload: settings}))
 }
 
-for (const id of ['channel', 'mix', 'press', 'style']) $(id).addEventListener('change', e => { settings[id] = e.target.value; save(); show() })
+for (const id of ['channel', 'mix', 'press', 'style', 'mic', 'control', 'effect', 'device', 'device2']) $(id).addEventListener('change', e => {
+  settings[id] = e.target.value
+  if (id === 'device2' && e.target.value === '-') delete settings.device2
+  // another channel has other effects, another mix other devices
+  if (id === 'channel' && kind() === 'effect') settings.effect = 'all'
+  if (id === 'mix' && kind() === 'output') { delete settings.device; delete settings.device2 }
+  save()
+  show()
+})
 for (const id of ['step', 'value']) $(id).addEventListener('change', e => {
   const n = Math.round(Number(e.target.value))
   if (!Number.isFinite(n)) return

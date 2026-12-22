@@ -10,11 +10,16 @@ const SOURCES = {
 const MIXES = {
   'Monitor Mix': ['headphones', '#70b5ff'], 'Personal Mix': ['headphones', '#70b5ff'], 'Stream Mix': ['radio', '#cc86eb'],
   'Microphone FX': ['mic', '#ffc64f'], 'TV ONLY': ['tv', '#57d6ad'], 'Voice Chat Normalized': ['chat', '#ff83bf'],
+  Headphones: ['headphones', '#70b5ff'], Stream: ['radio', '#cc86eb'],
 }
+const WAVE = {gain: ['mic', '#cd83ed'], output: ['headphones', '#70b5ff'], pcmix: ['sliders', '#afa3ff'], clipguard: ['gauge', '#ffc55d']}
 
 export function look(t) {
   if (!t) return ['lines', '#8b8b98']
   if (t.kind === 'mix') return MIXES[t.name] ?? ['lines', '#afa3ff']
+  if (t.kind === 'output') return MIXES[t.mix] ?? ['lines', '#afa3ff']
+  if (t.kind === 'wave') return WAVE[t.control] ?? ['mic', '#cd83ed']
+  if (t.kind === 'effect') return [t.all ? 'sparkles' : 'wave', look({name: t.channel, type: t.type})[1]]
   if (SOURCES[t.name]) return SOURCES[t.name]
   if (t.type === 'microphone' || /mic|xlr/i.test(t.name)) return ['mic', /arctis/i.test(t.name) ? '#eb8eca' : '#cd83ed']
   return ['lines', '#cd83ed']
@@ -109,6 +114,7 @@ function peaksH(left, right, y, meter) {
 
 function value(t, x, y, size, anchor = 'start') {
   if (t.muted) return text('Muted', x, y - size * 0.12, size * 0.72, PINK, {anchor, weight: 600})
+  if (t.display) return text(t.display, x, y - size * 0.12, size * 0.72, INK, {anchor, weight: 650})
   return `<text x="${x}" y="${y}" text-anchor="${anchor}" ${FONT} font-size="${size}" font-weight="650" fill="${INK}" style="font-variant-numeric:tabular-nums">${t.level}<tspan font-size="${size * 0.5}" font-weight="500" fill="${DIM}" dx="2">%</tspan></text>`
 }
 
@@ -172,9 +178,36 @@ export function badge(t, opts) {
   return frame(defs(glow, [72, 144, 100]) + `<rect width="144" height="144" fill="${BG}"/><rect width="144" height="144" fill="url(#g)"/>${middle}${lines}`)
 }
 
-export function micKey(muted) {
+// muted turns the whole key red, like the ring on the mic
+export function micKey(t) {
   const color = '#eb8eca'
-  return frame(defs(muted ? PINK_BG : color, [72, 144, 100]) + `<rect width="144" height="144" fill="${BG}"/><rect width="144" height="144" fill="url(#g)"/>${tile(muted ? 'micOff' : 'mic', 40, 14, 64, color, muted)}${text('Microphone', 72, 104, 15, INK, {anchor: 'middle'})}${text(muted ? 'Muted' : 'Live', 72, 124, 12, muted ? PINK : DIM, {anchor: 'middle', weight: 500})}`)
+  if (t.muted) {
+    return frame(`<defs><radialGradient id="r" cx="72" cy="150" r="130" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ff3b55" stop-opacity=".75"/><stop offset="1" stop-color="#ff3b55" stop-opacity=".18"/></radialGradient></defs><rect width="144" height="144" fill="#1a0509"/><rect width="144" height="144" fill="url(#r)"/><rect x="40.5" y="14.5" width="63" height="63" rx="17" fill="#ff3b55" fill-opacity=".35" stroke="#ffb3bf" stroke-opacity=".55"/>${icon('micOff', 54, 28, 36, '#fff')}${text(t.name, 72, 104, 15, '#fff', {anchor: 'middle', width: 128})}${text('Muted', 72, 124, 12.5, '#ffd0d7', {anchor: 'middle', weight: 600})}`)
+  }
+  return frame(defs(color, [72, 144, 100]) + `<rect width="144" height="144" fill="${BG}"/><rect width="144" height="144" fill="url(#g)"/>${tile('mic', 40, 14, 64, color, false)}${text(t.name, 72, 104, 15, t.available === false ? DIM : INK, {anchor: 'middle', width: 128})}${text('Live', 72, 124, 12, DIM, {anchor: 'middle', weight: 500})}`)
+}
+
+// effects and clipguard: tinted when on, grey when off
+export function switchKey(t, name, caption) {
+  const [glyph, color] = look(t)
+  const tint = t.on ? color : '#6b6b76'
+  const state = t.missing ? 'Not found' : t.on ? 'On' : 'Off'
+  return frame(defs(tint, [72, 144, 100]) + `<rect width="144" height="144" fill="${BG}"/>${t.on ? '<rect width="144" height="144" fill="url(#g)"/>' : ''}${tile(glyph, 14, 14, 30, tint, false)}${text(caption || '', 52, 34, 11.5, DIM, {weight: 500, width: 80})}${text(name, 14, 84, 16, t.on ? INK : DIM, {width: 118})}<rect x="14" y="102" width="${t.on ? 40 : 44}" height="23" rx="11.5" fill="${t.on ? color : '#ffffff'}" fill-opacity="${t.on ? '.2' : '.08'}"/>${text(state, t.on ? 34 : 36, 118.5, 13, t.on ? color : DIM, {anchor: 'middle', weight: 600})}`)
+}
+
+export function outputKey(t, swaps) {
+  const [glyph, color] = look(t)
+  return frame(defs(color, [72, 144, 100]) + `<rect width="144" height="144" fill="${BG}"/><rect width="144" height="144" fill="url(#g)"/>${tile(glyph, 14, 14, 30, color, false)}${text(t.mix, 52, 34, 12, DIM, {weight: 500, width: 80})}${icon(swaps ? 'swap' : 'speaker', 14, 62, 18, DIM)}${wrap(t.name, 14, 100, 14.5, INK, 118)}`)
+}
+
+// device names are long, two lines and then cut
+function wrap(value, x, y, size, fill, width) {
+  const max = Math.max(3, Math.floor(width / (size * 0.55)))
+  const words = String(value).split(/\s+/)
+  let first = ''
+  while (words.length && (first + ' ' + words[0]).trim().length <= max) first = (first + ' ' + words.shift()).trim()
+  if (!first) first = words.shift() || ''
+  return text(first, x, y, size, fill, {width}) + (words.length ? text(words.join(' '), x, y + size + 4, size, DIM, {width, weight: 500}) : '')
 }
 
 export function addAppKey(t) {
