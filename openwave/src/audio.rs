@@ -47,6 +47,8 @@ const MAX_TARGET_MS: usize = 20;
 const JITTER_MARGIN_MS: usize = 2;
 // packets from another process come up to 2 ms late on a normal day
 const ARRIVAL_MARGIN_MS: usize = 4;
+// to the headphones, their clock and our 2 ms rounds never line up. 2 ran dry about once a minute
+const OUTPUT_MARGIN_MS: usize = 5;
 const MIN_QUEUE_FRAMES: usize = 16;
 const MIN_POLL_DELAY: Duration = Duration::from_micros(250);
 
@@ -1459,6 +1461,13 @@ pub(crate) struct DriftBuffer {
     slack: Option<usize>,
     spare: usize,
     spare_for: usize,
+    // frames still to lose, or to gain below 0, a little faster or slower instead of a cut.
+    // part is how far the last one played sits behind before[1], in 1/GLIDE_STEP of a frame
+    bend: isize,
+    bent: usize,
+    part: usize,
+    before: [[f32; 2]; 2],
+    glided: Vec<[f32; 2]>,
     // which path, for glitches.jsonl. fill and want at the moment it ran dry
     label: Option<Arc<str>>,
     starved_fill: usize,
@@ -1473,7 +1482,11 @@ const MAX_CUSHION_STEP_MS: usize = 20;
 const MAX_CUSHION_MS: usize = 40;
 const ADAPTIVE_CAPACITY_MS: usize = 160;
 const UNUSED_AFTER_MS: usize = 1_000;
-const UNUSED_FADE_FRAMES: usize = 192;
+// one frame in this many, 0.4 % or 7 cents. a cut can be heard even when it is faded
+const GLIDE_STEP: usize = 240;
+// more than this at once is cut, the pc stood still
+const MAX_GLIDE_MS: usize = 40;
+const CUT_FADE_FRAMES: usize = 192;
 const CUSHION_DECAY: Duration = Duration::from_secs(600);
 // a pc that needs the cushion again and again would hear every try to take it away
 const MAX_CUSHION_DECAY: Duration = Duration::from_secs(4 * 3600);
@@ -1521,7 +1534,7 @@ impl DriftBuffer {
                 &openwave::health::MAX_CUSHION_MS,
                 (self.cushion * 1000 / SAMPLE_RATE) as u64,
             );
-            self.set_prime_frames(self.base_prime);
+            self.fit_cushion();
         }
         if std::mem::take(&mut self.shrunk) {
             self.decay_after = (self.decay_after * 2).min(MAX_CUSHION_DECAY);
@@ -1536,8 +1549,11 @@ impl DriftBuffer {
         self.cushion = self.cushion.saturating_sub(frames_for_ms(SAMPLE_RATE, CUSHION_STEP_MS));
         self.shrunk = true;
         self.grown = Some(Instant::now());
-        self.set_prime_frames(self.base_prime);
-        // catch_up crossfades, the extra latency goes now instead of whenever it drains
+        self.fit_cushion();
+        if self.slack.is_some() {
+            return;
+        }
+        // the extra latency goes now instead of whenever it drains
         let keep = self.prime_frames + self.soft_low;
         if !self.priming && self.frames.len() > keep {
             self.catch_up(keep);
@@ -1568,18 +1584,29 @@ impl DriftBuffer {
     fn set_prime_frames(&mut self, frames: usize) {
         self.slack = None;
         self.base_prime = frames;
-        self.prime_frames = (frames + self.cushion).min(self.hard_limit / 2);
-        self.soft_low = self.prime_frames / 3;
+        self.fit_cushion();
     }
 
+    fn fit_cushion(&mut self) {
+        self.prime_frames = (self.base_prime + self.cushion).min(self.hard_limit / 2);
+        // with a known reader the glide keeps it filled
+        self.soft_low = if self.slack.is_some() { 0 } else { self.prime_frames / 3 };
+    }
+
+    /// for a reader that takes `period` at once
     pub(crate) fn set_virtual_target(&mut self, rate: usize, period: Option<usize>) {
+        let margin = if self.adaptive { OUTPUT_MARGIN_MS } else { JITTER_MARGIN_MS };
+        self.set_target(rate, period, margin);
+    }
+
+    fn set_target(&mut self, rate: usize, period: Option<usize>, margin_ms: usize) {
         let minimum = frames_for_ms(rate, LOW_LATENCY_TARGET_MS);
         let maximum = frames_for_ms(rate, MAX_TARGET_MS);
-        let target =
-            period.map_or(maximum, |frames| frames + frames_for_ms(rate, JITTER_MARGIN_MS));
+        let target = period.map_or(maximum, |frames| frames + frames_for_ms(rate, margin_ms));
         self.set_prime_frames(target.clamp(minimum, maximum));
         if self.adaptive {
             self.slack = period.map(|frames| self.base_prime.saturating_sub(frames));
+            self.fit_cushion();
         }
     }
 
@@ -1609,31 +1636,130 @@ impl DriftBuffer {
 
     fn mix_virtual(&mut self, mix: &mut [[f32; 2]], gain: f32) {
         let keep = self.prime_frames.max(mix.len());
-        if self.frames.len() > 2 * keep {
+        if self.frames.len() > self.most(keep, keep) {
             self.catch_up(keep);
         }
+        self.glide(mix.len());
         self.mix_into(mix, gain);
-        self.drop_unused(mix.len());
+        self.watch_spare(mix.len());
+    }
+
+    fn most(&self, keep: usize, over: usize) -> usize {
+        match self.slack {
+            Some(_) if !self.priming => keep + over.max(frames_for_ms(SAMPLE_RATE, MAX_GLIDE_MS)),
+            _ => keep + over,
+        }
     }
 
     // what is left over after every read for a while was never needed and is only delay: windows sends
-    // two packets at once when a source starts, or the output runs a bit slower than we do
-    fn drop_unused(&mut self, read: usize) {
+    // two packets at once when a source starts, or the output runs a bit slower than we do. too little
+    // left over is the same with an output that runs faster
+    fn watch_spare(&mut self, read: usize) {
         let Some(slack) = self.slack.filter(|_| !self.priming) else {
-            (self.spare, self.spare_for) = (usize::MAX, 0);
+            self.stop_glide();
             return;
         };
+        if self.bend != 0 {
+            return;
+        }
         self.spare = self.spare.min(self.frames.len());
         self.spare_for += read;
         if self.spare_for < frames_for_ms(SAMPLE_RATE, UNUSED_AFTER_MS) {
             return;
         }
-        let extra = self.spare.saturating_sub(slack + self.cushion);
+        let want = slack + self.cushion;
+        if self.spare >= want + frames_for_ms(SAMPLE_RATE, 2) || self.spare + frames_for_ms(SAMPLE_RATE, 1) < want {
+            self.bend = self.spare as isize - want as isize;
+        }
         (self.spare, self.spare_for) = (usize::MAX, 0);
-        if extra < frames_for_ms(SAMPLE_RATE, 2) {
+    }
+
+    fn stop_glide(&mut self) {
+        (self.spare, self.spare_for) = (usize::MAX, 0);
+        (self.bend, self.bent, self.part) = (0, 0, 0);
+    }
+
+    // swaps what the next read takes for the same sound a touch faster or slower
+    fn glide(&mut self, read: usize) {
+        if self.bend == 0 {
             return;
         }
-        let fade = UNUSED_FADE_FRAMES.min(self.frames.len() - extra);
+        if self.priming || self.frames.len() < read + read / GLIDE_STEP + 3 {
+            self.stop_glide();
+            return;
+        }
+        if self.part == 0 {
+            let (last, next) = (self.last_frame, self.frames[0]);
+            self.before = [[2.0 * last[0] - next[0], 2.0 * last[1] - next[1]], last];
+        }
+        let mut out = std::mem::take(&mut self.glided);
+        out.clear();
+        let mut at = self.part;
+        for _ in 0..read {
+            let way = self.bend.signum();
+            at = (at + GLIDE_STEP).wrapping_add_signed(way);
+            if way != 0 {
+                self.bent += 1;
+                if self.bent == GLIDE_STEP {
+                    self.bent = 0;
+                    self.bend -= way;
+                }
+            }
+            // before[0], before[1], frames[0] ... and at counts from before[1]
+            let frame = |i: usize| if i < 2 { self.before[i] } else { self.frames[i - 2] };
+            let (i, part) = (at / GLIDE_STEP, at % GLIDE_STEP);
+            out.push(if part == 0 {
+                frame(i + 1)
+            } else {
+                let near = [frame(i), frame(i + 1), frame(i + 2), frame(i + 3)];
+                let t = part as f32 / GLIDE_STEP as f32;
+                [0, 1].map(|side| openwave::glide::between(near.map(|frame| frame[side]), t))
+            });
+        }
+        let taken = at / GLIDE_STEP;
+        self.part = at % GLIDE_STEP;
+        for frame in self.frames.drain(..taken) {
+            self.before = [self.before[1], frame];
+        }
+        for &frame in out.iter().rev() {
+            self.frames.push_front(frame);
+        }
+        self.glided = out;
+    }
+
+    fn catch_up(&mut self, keep: usize) {
+        let extra = self.frames.len() - keep;
+        self.trim_phase = 0;
+        self.stretch_phase = 0;
+        self.stop_glide();
+        if self.priming {
+            self.frames.drain(..extra);
+            self.start_playback();
+            return;
+        }
+        if let Some(label) = &self.label {
+            openwave::health::record(openwave::health::Glitch {
+                unix_ms: openwave::health::unix_ms(),
+                path: label.clone(),
+                kind: "cut",
+                gap_ms: Some((extra * 1000 / SAMPLE_RATE) as u32),
+                fill: self.frames.len() as u32,
+                target: self.prime_frames as u32,
+                want: keep as u32,
+            });
+        }
+        if self.slack.is_none() {
+            // direct paths are after the shortest way back
+            self.frames.drain(..extra);
+            for (i, frame) in self.frames.iter_mut().take(FADE_FRAMES).enumerate() {
+                let weight = (i + 1) as f32 / FADE_FRAMES as f32;
+                for (sample, last) in frame.iter_mut().zip(self.last_frame) {
+                    *sample = last * (1.0 - weight) + *sample * weight;
+                }
+            }
+            return;
+        }
+        let fade = CUT_FADE_FRAMES.min(keep);
         for i in (0..fade).rev() {
             let weight = (i + 1) as f32 / (fade + 1) as f32;
             let from = self.frames[i];
@@ -1644,22 +1770,6 @@ impl DriftBuffer {
         self.frames.drain(..extra);
     }
 
-    fn catch_up(&mut self, keep: usize) {
-        self.frames.drain(..self.frames.len() - keep);
-        self.trim_phase = 0;
-        self.stretch_phase = 0;
-        if self.priming {
-            self.start_playback();
-            return;
-        }
-        for (i, frame) in self.frames.iter_mut().take(FADE_FRAMES).enumerate() {
-            let weight = (i + 1) as f32 / FADE_FRAMES as f32;
-            for (sample, last) in frame.iter_mut().zip(self.last_frame) {
-                *sample = last * (1.0 - weight) + *sample * weight;
-            }
-        }
-    }
-
     pub(crate) fn prepare_virtual_input(
         &mut self,
         rate: usize,
@@ -1667,10 +1777,7 @@ impl DriftBuffer {
         shortfall: usize,
     ) -> usize {
         let previous = self.prime_frames;
-        // two margins that add up to ours
-        let late = if self.adaptive { ARRIVAL_MARGIN_MS - JITTER_MARGIN_MS } else { 0 };
-        self.set_virtual_target(rate, period.map(|frames| frames + frames_for_ms(rate, late)));
-        self.slack = self.slack.map(|slack| slack + frames_for_ms(rate, late));
+        self.set_target(rate, period, if self.adaptive { ARRIVAL_MARGIN_MS } else { JITTER_MARGIN_MS });
         self.soft_high = self.hard_limit * 3 / 4;
         let keep = self.prime_frames + shortfall;
         if self.prime_frames < previous && self.frames.len() > keep {
@@ -1719,6 +1826,11 @@ impl DriftBuffer {
             slack: None,
             spare: usize::MAX,
             spare_for: 0,
+            bend: 0,
+            bent: 0,
+            part: 0,
+            before: [[0.0; 2]; 2],
+            glided: Vec::new(),
             label: None,
             starved_fill: 0,
             starved_want: 0,
@@ -1746,6 +1858,7 @@ impl DriftBuffer {
         self.head = 0;
         self.fade_in_remaining = 0;
         self.last_frame = [0.0; 2];
+        self.stop_glide();
     }
 
     pub(crate) fn push(&mut self, frame: [f32; 2]) {
@@ -1828,7 +1941,7 @@ impl DriftBuffer {
 
     pub(crate) fn read_virtual_input(&mut self, output: &mut [[f32; 2]], delay: &mut usize) {
         let keep = self.prime_frames + output.len();
-        if self.frames.len() > keep + self.prime_frames {
+        if self.frames.len() > self.most(keep, self.prime_frames) {
             if self.head > 0 {
                 *delay = 0;
             }
@@ -1839,8 +1952,9 @@ impl DriftBuffer {
             let packet = self.prime_frames.saturating_sub(self.head);
             *delay = delay.saturating_sub(self.frames.len().saturating_sub(packet));
         }
+        self.glide(output.len());
         self.read_delayed(output, delay);
-        self.drop_unused(output.len());
+        self.watch_spare(output.len());
     }
 
     fn read_delayed(&mut self, output: &mut [[f32; 2]], delay: &mut usize) {

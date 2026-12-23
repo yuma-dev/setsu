@@ -2034,3 +2034,62 @@ fn a_source_that_starts_with_two_packets_loses_the_extra_one_softly() {
     }
     assert!(most <= 14 * ms, "{most}");
 }
+
+// a clean 1 khz tone follows from its last two samples, this is how far off the worst one is
+fn roughness(heard: &[f64]) -> f64 {
+    let turn = std::f64::consts::TAU / 48.0;
+    heard.windows(3).map(|w| (w[2] - 2.0 * turn.cos() * w[1] + w[0]).abs() / 0.5).fold(0.0, f64::max)
+}
+
+fn tone(from: usize, frames: usize) -> Vec<[f32; 2]> {
+    let turn = std::f64::consts::TAU / 48.0;
+    (from..from + frames).map(|i| [(i as f64 * turn).sin() as f32 * 0.5; 2]).collect()
+}
+
+#[test]
+fn a_tone_to_headphones_with_another_clock_stays_whole() {
+    let ms = SAMPLE_RATE / 1000;
+    for ppm in [-300_i64, -40, 0, 40, 300] {
+        let mut queue = DriftBuffer::new(queue_capacity(SAMPLE_RATE)).adaptive();
+        queue.set_virtual_target(SAMPLE_RATE, Some(10 * ms));
+        let (mut sent, mut heard, mut due) = (0, Vec::new(), 0_i64);
+        for tick in 0..30_000_i64 {
+            queue.queue_playback(&tone(sent, 2 * ms), true);
+            sent += 2 * ms;
+            // now and then a busy pc gets there a tick later
+            let held = tick % 235 == 0;
+            due += 2_000_000 + 2 * ppm;
+            if due >= 10_000_000 && !held {
+                due -= 10_000_000;
+                let mut out = vec![[0.0; 2]; 10 * ms];
+                queue.mix_virtual(&mut out, 1.0);
+                heard.extend(out.iter().map(|f| f64::from(f[0])));
+            }
+        }
+        let worst = roughness(&heard[SAMPLE_RATE / 5..]);
+        assert!(worst < 0.002, "{ppm} ppm: {worst}");
+        assert!(queue.len() < 25 * ms, "{ppm} ppm: {}", queue.len());
+    }
+}
+
+#[test]
+fn a_tone_that_starts_with_two_packets_stays_whole() {
+    let ms = SAMPLE_RATE / 1000;
+    let mut queue = DriftBuffer::new(queue_capacity(SAMPLE_RATE)).adaptive();
+    let mut out = vec![[0.0; 2]; 2 * ms];
+    let mut delay = queue.prepare_virtual_input(SAMPLE_RATE, Some(10 * ms), 0);
+    queue.queue_playback(&tone(0, 10 * ms), true);
+    let (mut sent, mut heard) = (10 * ms, Vec::new());
+    for tick in 0..5_000 {
+        if tick % 5 == 0 {
+            queue.queue_playback(&tone(sent, 10 * ms), true);
+            sent += 10 * ms;
+        }
+        queue.prepare_virtual_input(SAMPLE_RATE, Some(10 * ms), 0);
+        queue.read_virtual_input(&mut out, &mut delay);
+        heard.extend(out.iter().map(|f| f64::from(f[0])));
+    }
+    let worst = roughness(&heard[20 * ms..]);
+    assert!(worst < 0.002, "{worst}");
+    assert!(queue.len() <= 14 * ms, "{}", queue.len());
+}

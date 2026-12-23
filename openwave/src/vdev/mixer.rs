@@ -764,7 +764,10 @@ mod tests {
                 input.capture(block * ms, ratio, Some(ms));
                 let samples = &input.samples[..block * ms];
                 assert!(samples.iter().all(|s| s[0] > 0.0 && s[1] == -s[0]));
-                assert_eq!(samples.last().unwrap()[0], 768.0 / 32768.0);
+                // the shorter block is still in the fade
+                if block == 10 {
+                    assert_eq!(samples.last().unwrap()[0], 768.0 / 32768.0);
+                }
                 pcm.push_frames([[1000, -1000]; 48]);
                 input.capture(ms, ratio, None);
                 assert!(input.samples[..ms].iter().all(|s| s[0] > 0.0));
