@@ -45,9 +45,15 @@ function devices() {
   return list;
 }
 
-/** { "music": "#57d6ad", "microphone fx": "#ffc64f", ... }, empty when mix was never set up */
+// clips from before eval.28 have the mixes under these names
+const OLD_NAMES = { 'my mix': ['personal mix', 'headphones mix'], 'mic fx': ['microphone fx'] };
+
+/** { "music": "#57d6ad", "mic fx": "#ffc64f", ... }, empty when mix was never set up */
 function colorsByDevice() {
   const colors = {};
+  for (const d of devices()) {
+    for (const old of d.color ? OLD_NAMES[d.name.toLowerCase()] ?? [] : []) colors[old] = d.color;
+  }
   for (const d of devices()) if (d.color) colors[d.name.toLowerCase()] = d.color;
   return colors;
 }

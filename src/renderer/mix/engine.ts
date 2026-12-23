@@ -150,6 +150,24 @@ function drawMic(node: HTMLElement, mics: Record<string, { gateOpen: boolean; ga
   else if (what === "cpu" && m.cpu) text(node, ((m.cpu[id] ?? 0) / navigator.hardwareConcurrency).toFixed(1) + "% cpu");
 }
 
+// -80 dB, an open stream has noise below that
+const QUIET = 0.0001;
+type Peaks = Map<string, [number, number]>;
+export type AppPeak = { path: string; source: string | null; device: string; peak: number };
+// the flow page draws things the engine has no meter for, it adds them to the map before it is drawn
+let more: ((peaks: Peaks, apps: AppPeak[]) => void) | null = null;
+export const addMeters = (fn: typeof more) => void (more = fn);
+// data-live-of is on or off and not a level, held a moment so speech does not flicker
+const heardAt = new WeakMap<Element, number>();
+function drawLive(root: HTMLElement, peaks: Peaks) {
+  const now = performance.now();
+  for (const node of root.querySelectorAll<HTMLElement>("[data-live-of]")) {
+    if (Math.max(...(peaks.get(node.dataset.liveOf!) ?? [0])) > QUIET) heardAt.set(node, now);
+    const live = String(now - (heardAt.get(node) ?? -1e9) < 500);
+    if (node.dataset.live !== live) node.dataset.live = live;
+  }
+}
+
 // ~30 hz while visible and online, nothing when hidden or minimised. peaks go straight onto
 // elements with data-meter="<source id>" as --l / --r, react never renders for a meter
 export function useMeters(root: React.RefObject<HTMLElement | null>, online: boolean) {
@@ -162,11 +180,12 @@ export function useMeters(root: React.RefObject<HTMLElement | null>, online: boo
       if (document.visibilityState === "visible" && root.current?.querySelector("[data-meter]")) {
         try {
           const live = root.current.querySelectorAll<HTMLElement>("[data-mic]");
-          const reply = await call({ cmd: "meters", reader, ...(live.length ? { mics: true } : {}) }, true);
+          const reply = await call({ cmd: "meters", reader, ...(live.length ? { mics: true } : {}), ...(more ? { apps: true } : {}) }, true);
           for (const node of live) drawMic(node, reply.mics ?? {});
-          const map = new Map<string, [number, number]>();
+          const map: Peaks = new Map();
           for (const s of reply.sources ?? []) if (s.id) map.set(s.id, s.peak);
           for (const m of reply.mixes ?? []) map.set(m.id, m.peak);
+          if (more && root.current) more(map, reply.apps ?? []), drawLive(root.current, map);
           for (const node of root.current?.querySelectorAll<HTMLElement>("[data-meter]") ?? []) {
             const p = map.get(node.dataset.meter!) ?? [0, 0];
             node.style.setProperty("--l", loud(p[0]).toFixed(3));

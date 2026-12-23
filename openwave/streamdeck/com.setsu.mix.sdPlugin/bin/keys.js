@@ -9,9 +9,8 @@ const SOURCES = {
   Effects: ['zap', '#ffc55d'], Speaker: ['volume', '#5ce0ba'], Laggy: ['radio', '#f88b7b'],
 }
 const MIXES = {
-  'Monitor Mix': ['headphones', '#70b5ff'], 'Personal Mix': ['headphones', '#70b5ff'], 'Stream Mix': ['radio', '#cc86eb'],
-  'Microphone FX': ['mic', '#ffc64f'], 'TV ONLY': ['tv', '#57d6ad'], 'Voice Chat Normalized': ['chat', '#ff83bf'],
-  Headphones: ['headphones', '#70b5ff'], Stream: ['radio', '#cc86eb'],
+  'My Mix': ['headphones', '#70b5ff'], 'Stream Mix': ['radio', '#cc86eb'], 'Mic FX': ['mic', '#ffc64f'],
+  'TV ONLY': ['tv', '#57d6ad'], 'Voice Chat Normalized': ['chat', '#ff83bf'],
 }
 const WAVE = {gain: ['mic', '#cd83ed'], output: ['headphones', '#70b5ff'], pcmix: ['sliders', '#afa3ff'], clipguard: ['gauge', '#ffc55d']}
 

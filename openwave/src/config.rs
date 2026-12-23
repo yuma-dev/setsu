@@ -56,6 +56,9 @@ pub struct Settings {
     pub virtual_racks: HashMap<String, Vec<crate::plugins::SavedEffect>>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub virtual_channel_mix: HashMap<String, crate::vdev_mixer::ChannelMix>,
+    /// a source's own volume, windows has it on the device. one that is missing is from before eval.28
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub source_volumes: HashMap<String, crate::level::Level>,
     #[serde(default = "default_true")]
     pub restore_virtual_default: bool,
     #[serde(default)]
@@ -113,6 +116,9 @@ pub struct Settings {
     // the volumes from windows' own mixer moved to our devices (app_volumes.rs)
     #[serde(default)]
     pub app_volumes_carried: bool,
+    /// the mixes got the names from eval.28. once, someone may call theirs "Personal Mix" on purpose
+    #[serde(default)]
+    pub mixes_renamed: bool,
     #[serde(default = "default_sfx_send")]
     pub sfx_send: Level,
     #[serde(default, skip_serializing)]
@@ -231,6 +237,7 @@ impl Default for Settings {
             virtual_mixer: Default::default(),
             virtual_racks: Default::default(),
             virtual_channel_mix: Default::default(),
+            source_volumes: Default::default(),
             restore_virtual_default: true,
             daily_backups: false,
             strips: std::array::from_fn(|index| Strip {
@@ -268,6 +275,7 @@ impl Default for Settings {
             lock_capture: None,
             lock_defaults: true,
             app_volumes_carried: false,
+            mixes_renamed: false,
             sfx_send: default_sfx_send(),
             mic_effect: None,
             mic_rack: Vec::new(),
@@ -437,6 +445,29 @@ impl Settings {
         std::fs::rename(tmp, path)
     }
 
+    // only the names we gave them ourselves
+    fn rename_old_mixes(&mut self) {
+        let taken: Vec<_> = self.virtual_mixer.devices.iter().map(|d| d.spec.name.clone()).collect();
+        for device in &mut self.virtual_mixer.devices {
+            if device.spec.direction != openwave::vdev::VirtualDirection::Output {
+                continue;
+            }
+            let name = &mut device.spec.name;
+            let next = match (device.bus, name.as_str()) {
+                (Some(Bus::Monitor), "Personal Mix" | "Headphones Mix" | "Monitor Mix") => crate::starter::MY_MIX,
+                (None, "Microphone FX") => crate::starter::MIC_MIX,
+                _ => continue,
+            };
+            if taken.iter().any(|other| other == next) {
+                continue;
+            }
+            if self.lock_capture.as_ref() == Some(name) {
+                self.lock_capture = Some(next.into());
+            }
+            *name = next.into();
+        }
+    }
+
     pub fn upgrade(&mut self) {
         for (channel, old) in ["Aux 1", "Aux 2"].into_iter().zip(&mut self.aux_inputs) {
             let strip = &mut self.strips[driver_mix::channel(channel).unwrap()];
@@ -467,6 +498,9 @@ impl Settings {
             if let Some(name) = self.mix_names[bus as usize].take() {
                 self.rename_mix(bus, &name);
             }
+        }
+        if !std::mem::replace(&mut self.mixes_renamed, true) {
+            self.rename_old_mixes();
         }
         for master in &mut self.masters {
             *master = master.sanitize();
@@ -1141,6 +1175,26 @@ mod tests {
         invalid["wave3"]["headphone_db"] = serde_json::json!(12.0);
         std::fs::write(&path, serde_json::to_vec(&invalid).unwrap()).unwrap();
         assert!(super::open_backup(&path).is_err());
+    }
+
+    #[test]
+    fn old_mixes_get_the_new_names_once() {
+        let output = |name: &str, bus| {
+            let mut device = crate::vdev_controller::new_endpoint(name, openwave::vdev::VirtualDirection::Output, bus).unwrap();
+            device.spec.id = name.into();
+            device
+        };
+        let mut config = MixerConfig::default();
+        config.virtual_mixer.devices = vec![output("Personal Mix", Some(crate::driver_mix::Bus::Monitor)), output("Microphone FX", None), output("TV ONLY", None)];
+        config.lock_capture = Some("Microphone FX".into());
+        config.upgrade();
+        let names = |config: &MixerConfig| config.virtual_mixer.devices.iter().map(|d| (d.spec.id.clone(), d.spec.name.clone())).collect::<Vec<_>>();
+        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+        assert_eq!(names(&config), [pair("Personal Mix", "My Mix"), pair("Microphone FX", "Mic FX"), pair("TV ONLY", "TV ONLY")]);
+        assert_eq!(config.lock_capture.as_deref(), Some("Mic FX"));
+        config.virtual_mixer.devices[0].spec.name = "Personal Mix".into();
+        config.upgrade();
+        assert_eq!(config.virtual_mixer.devices[0].spec.name, "Personal Mix");
     }
 
     #[test]

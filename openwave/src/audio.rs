@@ -45,6 +45,8 @@ const QUEUE_CAPACITY_MS: usize = 40;
 const LOW_LATENCY_TARGET_MS: usize = 4;
 const MAX_TARGET_MS: usize = 20;
 const JITTER_MARGIN_MS: usize = 2;
+// packets from another process come up to 2 ms late on a normal day
+const ARRIVAL_MARGIN_MS: usize = 4;
 const MIN_QUEUE_FRAMES: usize = 16;
 const MIN_POLL_DELAY: Duration = Duration::from_micros(250);
 
@@ -801,7 +803,7 @@ fn run_audio_session(
                     {
                         output
                             .playback_buf
-                            .set_virtual_target(buffers.sample_rate, Some(render.target_frames));
+                            .set_virtual_target(buffers.sample_rate, Some(render.pull_frames));
                         custom_playback.insert(output.id.clone(), (dev_id.to_owned(), render));
                     }
                 }
@@ -867,15 +869,9 @@ fn run_audio_session(
                     }
                 }
             }
-            let monitor_target = monitor
-                .as_ref()
-                .or(virtual_headphones.as_ref())
-                .filter(|_| ultra_low_latency)
-                .map(|render| render.target_frames);
-            let stream_target = stream_playback
-                .as_ref()
-                .filter(|_| ultra_low_latency)
-                .map(|(_, render)| render.target_frames);
+            let monitor_target =
+                monitor.as_ref().or(virtual_headphones.as_ref()).map(|render| render.pull_frames);
+            let stream_target = stream_playback.as_ref().map(|(_, render)| render.pull_frames);
             for input in &mut mixer.inputs {
                 if reopen {
                     input.monitor.clear();
@@ -973,7 +969,6 @@ fn run_audio_session(
                 &mut held_mix_peak,
                 monitoring,
                 stream_playback.is_some(),
-                ultra_low_latency,
             );
             for output in &mut mixer.outputs {
                 if let Some((_, render)) = custom_playback.get_mut(&output.id)
@@ -1086,7 +1081,7 @@ fn run_audio_session(
             if take_render.is_none() {
                 match open_monitor(false, current_target, buffers, None) {
                     (Some(render), _) => {
-                        take.out.set_virtual_target(buffers.sample_rate, Some(render.target_frames));
+                        take.out.set_virtual_target(buffers.sample_rate, Some(render.pull_frames));
                         take_render = Some(render);
                     }
                     (None, MonitorStatus::Unavailable(error)) => take.fail(&error),
@@ -1456,6 +1451,14 @@ pub(crate) struct DriftBuffer {
     base_prime: usize,
     starved: Option<Instant>,
     grown: Option<Instant>,
+    decay_after: Duration,
+    shrunk: bool,
+    // what the first packet waits before it plays, counts as filled until then
+    head: usize,
+    // what a reader needs left over, None when nothing is known about its size
+    slack: Option<usize>,
+    spare: usize,
+    spare_for: usize,
     // which path, for glitches.jsonl. fill and want at the moment it ran dry
     label: Option<Arc<str>>,
     starved_fill: usize,
@@ -1465,10 +1468,15 @@ pub(crate) struct DriftBuffer {
 // a source that is back within this long after running dry was late, not stopped
 const STARVED_WINDOW: Duration = Duration::from_millis(300);
 const CUSHION_STEP_MS: usize = 5;
+const MAX_CUSHION_STEP_MS: usize = 20;
 // 20 ms target plus this tops out near 60 ms, wave link sits around there too
 const MAX_CUSHION_MS: usize = 40;
 const ADAPTIVE_CAPACITY_MS: usize = 160;
+const UNUSED_AFTER_MS: usize = 1_000;
+const UNUSED_FADE_FRAMES: usize = 192;
 const CUSHION_DECAY: Duration = Duration::from_secs(600);
+// a pc that needs the cushion again and again would hear every try to take it away
+const MAX_CUSHION_DECAY: Duration = Duration::from_secs(4 * 3600);
 
 impl DriftBuffer {
     pub(crate) fn labeled(mut self, label: String) -> Self {
@@ -1507,21 +1515,26 @@ impl DriftBuffer {
         openwave::health::bump(&openwave::health::PLAYBACK_GLITCHES);
         let max = frames_for_ms(SAMPLE_RATE, MAX_CUSHION_MS);
         if self.cushion < max {
-            self.cushion = (self.cushion + frames_for_ms(SAMPLE_RATE, CUSHION_STEP_MS)).min(max);
+            let step = (gap.as_millis() as usize + 2).clamp(CUSHION_STEP_MS, MAX_CUSHION_STEP_MS);
+            self.cushion = (self.cushion + frames_for_ms(SAMPLE_RATE, step)).min(max);
             openwave::health::raise(
                 &openwave::health::MAX_CUSHION_MS,
                 (self.cushion * 1000 / SAMPLE_RATE) as u64,
             );
             self.set_prime_frames(self.base_prime);
         }
+        if std::mem::take(&mut self.shrunk) {
+            self.decay_after = (self.decay_after * 2).min(MAX_CUSHION_DECAY);
+        }
         self.grown = Some(Instant::now());
     }
 
     fn decay_cushion(&mut self) {
-        if self.cushion == 0 || self.grown.is_some_and(|at| at.elapsed() < CUSHION_DECAY) {
+        if self.cushion == 0 || self.grown.is_some_and(|at| at.elapsed() < self.decay_after) {
             return;
         }
         self.cushion = self.cushion.saturating_sub(frames_for_ms(SAMPLE_RATE, CUSHION_STEP_MS));
+        self.shrunk = true;
         self.grown = Some(Instant::now());
         self.set_prime_frames(self.base_prime);
         // catch_up crossfades, the extra latency goes now instead of whenever it drains
@@ -1553,6 +1566,7 @@ impl DriftBuffer {
     }
 
     fn set_prime_frames(&mut self, frames: usize) {
+        self.slack = None;
         self.base_prime = frames;
         self.prime_frames = (frames + self.cushion).min(self.hard_limit / 2);
         self.soft_low = self.prime_frames / 3;
@@ -1564,6 +1578,9 @@ impl DriftBuffer {
         let target =
             period.map_or(maximum, |frames| frames + frames_for_ms(rate, JITTER_MARGIN_MS));
         self.set_prime_frames(target.clamp(minimum, maximum));
+        if self.adaptive {
+            self.slack = period.map(|frames| self.base_prime.saturating_sub(frames));
+        }
     }
 
     fn reset_forward(&mut self, rate: usize, capture: Option<usize>, render: usize) {
@@ -1596,6 +1613,35 @@ impl DriftBuffer {
             self.catch_up(keep);
         }
         self.mix_into(mix, gain);
+        self.drop_unused(mix.len());
+    }
+
+    // what is left over after every read for a while was never needed and is only delay: windows sends
+    // two packets at once when a source starts, or the output runs a bit slower than we do
+    fn drop_unused(&mut self, read: usize) {
+        let Some(slack) = self.slack.filter(|_| !self.priming) else {
+            (self.spare, self.spare_for) = (usize::MAX, 0);
+            return;
+        };
+        self.spare = self.spare.min(self.frames.len());
+        self.spare_for += read;
+        if self.spare_for < frames_for_ms(SAMPLE_RATE, UNUSED_AFTER_MS) {
+            return;
+        }
+        let extra = self.spare.saturating_sub(slack + self.cushion);
+        (self.spare, self.spare_for) = (usize::MAX, 0);
+        if extra < frames_for_ms(SAMPLE_RATE, 2) {
+            return;
+        }
+        let fade = UNUSED_FADE_FRAMES.min(self.frames.len() - extra);
+        for i in (0..fade).rev() {
+            let weight = (i + 1) as f32 / (fade + 1) as f32;
+            let from = self.frames[i];
+            for (sample, old) in self.frames[extra + i].iter_mut().zip(from) {
+                *sample = old * (1.0 - weight) + *sample * weight;
+            }
+        }
+        self.frames.drain(..extra);
     }
 
     fn catch_up(&mut self, keep: usize) {
@@ -1621,7 +1667,10 @@ impl DriftBuffer {
         shortfall: usize,
     ) -> usize {
         let previous = self.prime_frames;
-        self.set_virtual_target(rate, period);
+        // two margins that add up to ours
+        let late = if self.adaptive { ARRIVAL_MARGIN_MS - JITTER_MARGIN_MS } else { 0 };
+        self.set_virtual_target(rate, period.map(|frames| frames + frames_for_ms(rate, late)));
+        self.slack = self.slack.map(|slack| slack + frames_for_ms(rate, late));
         self.soft_high = self.hard_limit * 3 / 4;
         let keep = self.prime_frames + shortfall;
         if self.prime_frames < previous && self.frames.len() > keep {
@@ -1635,6 +1684,12 @@ impl DriftBuffer {
             if self.priming {
                 return margin;
             }
+        } else if let Some(packet) = period
+            && self.needs_priming()
+        {
+            // waiting for a second packet would keep a whole period of delay for good
+            self.head = self.prime_frames - packet;
+            return self.head;
         }
         0
     }
@@ -1658,6 +1713,12 @@ impl DriftBuffer {
             base_prime: prime_frames,
             starved: None,
             grown: None,
+            decay_after: CUSHION_DECAY,
+            shrunk: false,
+            head: 0,
+            slack: None,
+            spare: usize::MAX,
+            spare_for: 0,
             label: None,
             starved_fill: 0,
             starved_want: 0,
@@ -1682,6 +1743,7 @@ impl DriftBuffer {
         self.trim_phase = 0;
         self.stretch_phase = 0;
         self.priming = true;
+        self.head = 0;
         self.fade_in_remaining = 0;
         self.last_frame = [0.0; 2];
     }
@@ -1767,9 +1829,18 @@ impl DriftBuffer {
     pub(crate) fn read_virtual_input(&mut self, output: &mut [[f32; 2]], delay: &mut usize) {
         let keep = self.prime_frames + output.len();
         if self.frames.len() > keep + self.prime_frames {
+            if self.head > 0 {
+                *delay = 0;
+            }
             self.catch_up(keep);
         }
+        // more than one packet at once needs that much less of a wait
+        if self.priming && self.head > 0 && *delay == self.head {
+            let packet = self.prime_frames.saturating_sub(self.head);
+            *delay = delay.saturating_sub(self.frames.len().saturating_sub(packet));
+        }
         self.read_delayed(output, delay);
+        self.drop_unused(output.len());
     }
 
     fn read_delayed(&mut self, output: &mut [[f32; 2]], delay: &mut usize) {
@@ -1785,6 +1856,7 @@ impl DriftBuffer {
 
     fn start_playback(&mut self) {
         self.priming = false;
+        self.head = 0;
         self.fade_in_remaining = FADE_FRAMES;
         self.stretch_phase = 0;
     }
@@ -1819,7 +1891,7 @@ impl DriftBuffer {
             1.0
         });
         if self.priming {
-            if available < self.prime_frames {
+            if available + self.head < self.prime_frames {
                 return;
             }
             if available > 2 * self.prime_frames && mix.len() <= available {
@@ -2290,6 +2362,8 @@ struct Render {
     exclusive: bool,
     mode_label: &'static str,
     target_frames: usize,
+    // what the device takes in one go, a shared stream empties by a whole device period
+    pull_frames: usize,
     preview_cursor: usize,
     mix: Vec<[f32; 2]>,
     // writes so far, the first few can see an empty device legitimately
@@ -2325,6 +2399,7 @@ impl Render {
             client.start_stream()?;
             Ok((client, render, target_frames))
         })?;
+        let pull_frames = device_period_frames(&client, buffers.sample_rate).min(target_frames);
         Ok(Self {
             render,
             client,
@@ -2332,6 +2407,7 @@ impl Render {
             exclusive: false,
             mode_label: "Shared",
             target_frames,
+            pull_frames,
             preview_cursor: target_frames,
             writes: 0,
             mix,
@@ -2370,6 +2446,7 @@ impl Render {
                 exclusive: false,
                 mode_label: if raw { "ULL IAudioClient3 Raw" } else { "ULL IAudioClient3" },
                 target_frames,
+                pull_frames: target_frames,
                 preview_cursor: target_frames,
                 writes: 0,
                 mix,
@@ -2432,6 +2509,7 @@ impl Render {
                 exclusive: true,
                 mode_label: if ultra_low_latency { "ULL Exclusive" } else { "Exclusive" },
                 target_frames,
+                pull_frames: target_frames,
                 preview_cursor: target_frames,
                 writes: 0,
                 mix,

@@ -1991,3 +1991,46 @@ fn what_the_engine_plays_is_hidden_from_a_screen_share() -> Result<(), Box<dyn s
     assert!(hidden < 0.00001, "and not the engine: {hidden}");
     Ok(())
 }
+
+#[test]
+fn a_source_plays_one_packet_and_a_margin_after_it_arrived() {
+    let ms = SAMPLE_RATE / 1000;
+    let mut queue = DriftBuffer::new(queue_capacity(SAMPLE_RATE)).adaptive();
+    let packet = vec![[0.5; 2]; 10 * ms];
+    let mut out = vec![[0.0; 2]; 2 * ms];
+    let mut delay = queue.prepare_virtual_input(SAMPLE_RATE, Some(packet.len()), 0);
+    for tick in 0..500 {
+        if tick % 5 == 0 {
+            queue.queue_playback(&packet, true);
+        }
+        queue.read_virtual_input(&mut out, &mut delay);
+        assert_eq!(out[ms][0] > 0.0, tick >= 2, "{tick}");
+        assert!(queue.len() <= 14 * ms);
+    }
+}
+
+#[test]
+fn a_source_that_starts_with_two_packets_loses_the_extra_one_softly() {
+    let ms = SAMPLE_RATE / 1000;
+    let mut queue = DriftBuffer::new(queue_capacity(SAMPLE_RATE)).adaptive();
+    let tone = |from: usize, n: usize| (from..from + n).map(|i| [(i as f32 * 0.05).sin(); 2]).collect::<Vec<_>>();
+    let mut out = vec![[0.0; 2]; 2 * ms];
+    let mut delay = queue.prepare_virtual_input(SAMPLE_RATE, Some(10 * ms), 0);
+    queue.queue_playback(&tone(0, 10 * ms), true);
+    let (mut sent, mut last, mut most) = (10 * ms, 0.0_f32, 0);
+    for tick in 0..2000 {
+        if tick % 5 == 0 {
+            queue.queue_playback(&tone(sent, 10 * ms), true);
+            sent += 10 * ms;
+        }
+        queue.read_virtual_input(&mut out, &mut delay);
+        for sample in &out {
+            assert!((sample[0] - last).abs() < 0.12, "click at {tick}");
+            last = sample[0];
+        }
+        if tick > 1500 {
+            most = most.max(queue.len());
+        }
+    }
+    assert!(most <= 14 * ms, "{most}");
+}

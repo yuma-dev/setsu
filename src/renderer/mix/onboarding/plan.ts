@@ -66,9 +66,9 @@ export const SOURCES: Record<SourceKey, Card> = {
 };
 /** windows is what a dropdown lists, openwave/src/starter.rs creates them */
 export const MIXES: Record<MixKey, Card & { who: string; windows: string }> = {
-  headphones: { name: "Your mix", icon: "headphones", color: "#70b5ff", who: "You", windows: "Headphones Mix" },
-  stream: { name: "Stream", icon: "radio", color: "#cc86eb", who: "Your viewers", windows: "Stream Mix" },
-  fx: { name: "Microphone FX", icon: "mic", color: "#ffc64f", who: "Your friends", windows: "Microphone FX" },
+  headphones: { name: "My Mix", icon: "headphones", color: "#70b5ff", who: "You", windows: "My Mix" },
+  stream: { name: "Stream Mix", icon: "radio", color: "#cc86eb", who: "Your viewers", windows: "Stream Mix" },
+  fx: { name: "Mic FX", icon: "mic", color: "#ffc64f", who: "Your friends", windows: "Mic FX" },
 };
 export const GROUPS: Group[] = ["games", "voice", "music", "browser"];
 export const ORDER: SourceKey[] = ["system", ...GROUPS, "effects", "mic"];

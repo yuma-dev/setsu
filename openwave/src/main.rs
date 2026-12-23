@@ -4,6 +4,7 @@
 #![allow(dead_code)]
 
 mod app_icons;
+mod app_levels;
 mod app_routing;
 mod app_volumes;
 mod asio;
@@ -31,6 +32,7 @@ mod preset;
 mod profiles;
 mod setup;
 mod sound_check;
+mod source_volumes;
 mod speech;
 mod starter;
 mod stream_deck;
@@ -507,6 +509,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         virtual_requested,
         direct_headphones_requested: None,
         pending_effects_restore: false,
+        source_volumes: source_volumes::SourceVolumes::start().inspect_err(|error| eprintln!("source volumes: {error}")).ok(),
     };
     wave_endpoints::hold_mix_volumes();
     headless::run(mixer, devices)
@@ -602,6 +605,7 @@ pub(crate) struct Mixer {
     pub(crate) virtual_requested: [bool; Bus::ALL.len()],
     pub(crate) direct_headphones_requested: Option<Bus>,
     pub(crate) pending_effects_restore: bool,
+    pub(crate) source_volumes: Option<source_volumes::SourceVolumes>,
 }
 
 fn edit_virtual_channel(
@@ -1345,6 +1349,7 @@ impl Mixer {
                 loaded.mix_names = self.config.mix_names.clone();
                 loaded.virtual_mixer = self.config.virtual_mixer.clone();
                 loaded.virtual_channel_mix = self.config.virtual_channel_mix.clone();
+                loaded.source_volumes = self.config.source_volumes.clone();
                 loaded.virtual_racks = self.config.virtual_racks.clone();
                 loaded.daily_backups = self.config.daily_backups;
                 self.config = loaded;

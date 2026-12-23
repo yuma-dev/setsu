@@ -3,7 +3,7 @@ import { Plus, VolumeX, X } from "lucide-react";
 import Icon from "./Icon";
 import { MicArt } from "./mics";
 import type { Mix, MixState, Source } from "./model";
-import { AppIcon, LinkButton, Tile, addSend, moveSource, setSend, tint, useLevel, useReorder, useWheel } from "./parts";
+import { AppIcon, LinkButton, OwnVolume, Tile, addSend, moveSource, setSend, tint, useLevel, useReorder, useWheel } from "./parts";
 
 // rows are sources, columns are mixes. a click on an empty box sends the source there, a filled box
 // shows how loud: drag across it or scroll on it, right-click or its x takes the source out again.
@@ -21,6 +21,7 @@ export default function Routing({ state, onMix, onSource, onAddMix, onAddSource 
     <div
       className="sm-routing"
       data-hover={!!hover}
+      data-own={state.sources.some((s) => s.level !== undefined)}
       style={{ "--cols": state.mixes.length } as CSSProperties}
       onPointerLeave={() => setHover(null)}
     >
@@ -65,7 +66,7 @@ function Row({ source: s, mixes, hover, setHover, onSource, rowRef, grip, draggi
   const sent = mixes.filter((m) => s.sends[m.id] && !s.sends[m.id].muted).length;
   return (
     <>
-      <div ref={rowRef} className="sm-rt-source" title="Drag to move" data-dragging={dragging} {...grip} data-lit={hover?.row === s.id} style={tint(s.color)}>
+      <div ref={rowRef} className="sm-rt-source" title="Drag to move" data-dragging={dragging} data-off={s.muted} {...grip} data-lit={hover?.row === s.id} style={tint(s.color)}>
         {s.kind === "mic" ? (
           <button className="sm-micart sm-micart-sm" onClick={() => onSource(s)} aria-label={s.name + " settings"}>
             <MicArt look={s.mic} />
@@ -88,6 +89,7 @@ function Row({ source: s, mixes, hover, setHover, onSource, rowRef, grip, draggi
             <small>{sent ? `in ${sent} of ${mixes.length}` : "not in any mix"}</small>
           )}
         </div>
+        <OwnVolume source={s} />
         {sent ? <LinkButton source={s} /> : null}
       </div>
       {mixes.map((m) => (
@@ -130,7 +132,7 @@ function Cell({ source: s, mix: m, lit, onHover }: { source: Source; mix: Mix; l
       data-on={on}
       data-lit={lit}
       data-drag={volume.moving}
-      data-mix-muted={m.muted}
+      data-mix-muted={m.muted || s.muted}
       style={{ ...tint(s.color), "--fill": pct + "%" } as CSSProperties}
       aria-label={`${s.name} in ${m.name}`}
       aria-valuenow={on ? pct : undefined}

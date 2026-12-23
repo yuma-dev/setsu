@@ -207,6 +207,9 @@ fn event_loop(
                     if request.body["mics"] == true {
                         reply["mics"] = mixer.mic_meters();
                     }
+                    if request.body["apps"] == true {
+                        reply["apps"] = crate::app_levels::now();
+                    }
                     if !request.body["spectrum"].is_null() {
                         reply["spectrum"] = json!(mixer.chain_spectrum(&request.body["spectrum"]));
                     }
@@ -268,6 +271,7 @@ fn event_loop(
             wave.set_fast(!waiters.is_empty());
         }
         devices.poll(mixer);
+        mixer.follow_source_volumes();
         adopt_groups(mixer);
         write_glitches();
         mixer.tick_backend();
@@ -1217,6 +1221,9 @@ impl VirtualDevices {
                         });
                         m.config
                             .virtual_racks
+                            .retain(|id, _| graph.config.devices.iter().any(|d| &d.spec.id == id));
+                        m.config
+                            .source_volumes
                             .retain(|id, _| graph.config.devices.iter().any(|d| &d.spec.id == id));
                         m.virtual_hosts.retain(|id, _| graph.pcm.iter().any(|(key, _)| key == id));
                     } else {

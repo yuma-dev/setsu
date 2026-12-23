@@ -374,7 +374,43 @@ pub fn rename_virtual_endpoint(
 ) -> Result<(), String> {
     let enumerator = DeviceEnumerator::new().map_err(|error| error.to_string())?;
     let device = virtual_endpoint(&enumerator, spec)?;
-    set_description(&device.get_id().map_err(|error| error.to_string())?, name)
+    brand_label(&device, name)?;
+    restore_kind(&device, spec.direction)
+}
+
+// the part before the bracket in "Speakers (Music (Setsu Mix))". renames up to eval.27 wrote the name
+// there too, "Games (Games (Setsu Mix))". windows has the word in its own language, so take it from a
+// device of ours that still has it
+fn restore_kind(
+    device: &Device,
+    direction: openwave::vdev::VirtualDirection,
+) -> Result<(), String> {
+    let (flow, english) = match direction {
+        openwave::vdev::VirtualDirection::Input => (Direction::Render, "Speakers"),
+        openwave::vdev::VirtualDirection::Output => (Direction::Capture, "Microphone"),
+    };
+    let devices = DeviceEnumerator::new()
+        .and_then(|e| e.get_device_collection(flow))
+        .map_err(|error| error.to_string())?;
+    let kind = (&devices)
+        .into_iter()
+        .flatten()
+        .filter(|other| virtual_serial(other).is_some())
+        .filter_map(|other| Some((other.get_description().ok()?, other.get_interface_friendlyname().ok()?)))
+        .find(|(kind, label)| !label.starts_with(kind.as_str()))
+        .map_or_else(|| english.to_owned(), |(kind, _)| kind);
+    if device.get_description().ok().as_deref() == Some(kind.as_str()) {
+        return Ok(());
+    }
+    set_description(&device.get_id().map_err(|error| error.to_string())?, &kind)
+}
+
+pub fn repair_label(spec: &openwave::vdev::VirtualDeviceSpec, device: &Device) -> Result<(), String> {
+    brand_label(device, &spec.name)?;
+    if device.get_description().is_ok_and(|kind| kind == spec.name) {
+        restore_kind(device, spec.direction)?;
+    }
+    Ok(())
 }
 
 // the "(Setsu Mix)" in "Speakers (Music (Setsu Mix))". the service names the

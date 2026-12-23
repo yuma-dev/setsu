@@ -11,16 +11,17 @@ import MicPicker from "./MicPicker";
 import Onboarding, { TestRun } from "./onboarding/Onboarding";
 import { useSetup } from "./starter";
 import RecordRow from "./RecordRow";
+import Flow from "./Flow";
 import Routing from "./Routing";
 import SourcePage from "./SourcePage";
 import { NotRunning, SetupCard, UpdateBanner, useMixStatus } from "./Setup";
 import { call, clearError, refresh, showMix, useMeters, useMixStore } from "./engine";
 import { MicArt } from "./mics";
 import { PALETTE, STREAM, appName, type Mix, type MixState, type Source } from "./model";
-import { APP_DRAG, AppIcon, HSlider, LinkButton, SOURCE_DRAG, Tile, VFader, addSend, moveSource, setLook, setMix, setSend, tint, useDismiss, useLevel, useReorder, useThrottle, useWheel } from "./parts";
+import { APP_DRAG, AppIcon, HSlider, LinkButton, SOURCE_DRAG, Tile, VFader, addSend, moveSource, muteSource, setLook, setMix, setSend, tint, useDismiss, useLevel, useReorder, useThrottle, useWheel } from "./parts";
 import "./mix.css";
 
-type View = { page: "mixer" | "routing" } | { page: "source"; id: string; fresh?: boolean };
+type View = { page: "mixer" | "routing" | "flow" } | { page: "source"; id: string; fresh?: boolean };
 const remember = (key: string, value?: string) => {
   try {
     if (value === undefined) return localStorage.getItem(key) ?? "";
@@ -126,7 +127,7 @@ export default function MixPage({ dev = false }: { dev?: boolean }) {
               onAddStream={addStream}
             />
           ) : (
-            <p className="sm-help">Click an empty box to send a source to that mix. Drag or scroll to set how loud, right-click to take it out.</p>
+            <p className="sm-help">{view.page === "routing" ? "Click an empty box to send a source to that mix. Drag or scroll to set how loud, right-click to take it out." : ""}</p>
           )}
           {view.page === "mixer" ? (
             <div className="sm-seg" role="group" aria-label="Strip size">
@@ -144,9 +145,9 @@ export default function MixPage({ dev = false }: { dev?: boolean }) {
             <CircleHelp />
           </button>
           <div className="sm-seg sm-tabs" role="tablist">
-            {(["mixer", "routing"] as const).map((p) => (
+            {(["mixer", "routing", "flow"] as const).map((p) => (
               <button key={p} role="tab" aria-selected={view.page === p} onClick={() => (setView({ page: p }), setPanel(null))}>
-                {p === "mixer" ? "Mixer" : "Routing"}
+                {{ mixer: "Mixer", routing: "Routing", flow: "Flow" }[p]}
               </button>
             ))}
           </div>
@@ -162,6 +163,8 @@ export default function MixPage({ dev = false }: { dev?: boolean }) {
             onAddMix={() => void addMix().then(() => setView({ page: "mixer" }))}
             onAddSource={() => void addSource()}
           />
+        ) : view.page === "flow" ? (
+          <Flow state={state} onSource={(s) => openSource(s.id)} onMix={(m) => (choose(m.id), setView({ page: "mixer" }))} />
         ) : mix ? (
           <Strips
             state={state}
@@ -534,12 +537,21 @@ function Strip({ source: s, mix, dense, open, rowRef, grip, dragging }: {
           </button>
         </div>
       </div>
-      <VFader label={s.name + " in " + mix.name} value={send.level} muted={mix.muted} onChange={(v) => void setSend(s, mix.id, { level: v })} beside={(level) => <LinkButton source={s} level={level} />}>
+      <VFader label={s.name + " in " + mix.name} value={send.level} muted={mix.muted || s.muted} onChange={(v) => void setSend(s, mix.id, { level: v })} beside={(level) => <LinkButton source={s} level={level} />}>
         <div className="sm-peak" data-meter={s.id} aria-hidden>
           <i />
           <i />
         </div>
       </VFader>
+      {s.muted ? (
+        <button className="sm-unmute" title={`Turn ${s.name} back on`} onClick={() => void muteSource(s, false)}>
+          <VolumeX /> Muted
+        </button>
+      ) : s.level !== undefined && s.level < 0.995 ? (
+        <button className="sm-unmute sm-ownhint" title={`${s.name} itself is at ${Math.round(s.level * 100)}%, that counts in every mix. Click to change it`} onClick={open}>
+          <Volume2 /> {Math.round(s.level * 100)}%
+        </button>
+      ) : null}
       <div className="sm-apps">
         {s.apps.slice(0, dense ? 2 : 4).map((p) => (
           <AppIcon key={p} path={p} size={dense ? 18 : 24} />

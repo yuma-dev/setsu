@@ -10,7 +10,7 @@ import MicPicker from "./MicPicker";
 import RecordRow from "./RecordRow";
 import { MicArt } from "./mics";
 import { GROUPS, LOCAL, type Group, type MixState, type Source } from "./model";
-import { APP_DRAG, AppIcon, HSlider, Toggle, addSend, setLinked, setLook, setSend, tint, useDismiss, useThrottle } from "./parts";
+import { APP_DRAG, AppIcon, HSlider, OwnVolume, Toggle, addSend, setLinked, setLook, setSend, tint, useDismiss, useThrottle } from "./parts";
 
 // one page per source, reached from its settings button. identity on the left (look, name, level), the
 // chain on the right top to bottom in processing order, then the mixes it goes to. mics have their
@@ -136,6 +136,12 @@ export default function SourcePage({ state, id, fresh, back, open, add, notice }
             <div className="sm-row">
               <span>Hear yourself</span>
               <Toggle on={!!hear && !hear.muted} label="Hear yourself" onChange={(on) => void setSend(source, LOCAL, { muted: !on })} />
+            </div>
+          ) : null}
+          {source.level !== undefined ? (
+            <div className="sm-row" title="Counts in every mix, in OBS and in your clips. It is the volume Windows shows for it">
+              <span>Volume</span>
+              <OwnVolume source={source} number />
             </div>
           ) : null}
           <div className="sm-row">

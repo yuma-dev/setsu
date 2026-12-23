@@ -354,17 +354,17 @@ fn the_defaults_are_attached_first() {
     let mut specs = [
         spec("Stream Mix", Output),
         spec("Voice Chat Mix", Output),
-        spec("Microphone FX", Output),
+        spec("Mic FX", Output),
         spec("Music", Input),
         spec("Voice Chat", Input),
         spec("System", Input),
     ];
-    let lock = [Some("System".into()), Some("Microphone FX".into())];
+    let lock = [Some("System".into()), Some("Mic FX".into())];
     specs.sort_by_key(|spec| rank(spec, &lock));
     let names: Vec<_> = specs.iter().map(|spec| spec.name.as_str()).collect();
     assert_eq!(
         names,
-        ["System", "Microphone FX", "Voice Chat Mix", "Voice Chat", "Stream Mix", "Music"]
+        ["System", "Mic FX", "Voice Chat Mix", "Voice Chat", "Stream Mix", "Music"]
     );
 }
 
@@ -378,7 +378,7 @@ fn brand_labels(specs: Vec<VirtualDeviceSpec>) {
         }
         for spec in specs {
             let result = crate::wave_endpoints::wait_virtual_endpoint(&spec)
-                .and_then(|device| crate::wave_endpoints::brand_label(&device, &spec.name));
+                .and_then(|device| crate::wave_endpoints::repair_label(&spec, &device));
             if let Err(error) = result {
                 eprintln!("{}: label stays ({error})", spec.name);
             }

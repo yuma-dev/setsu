@@ -147,7 +147,7 @@ impl crate::config::MixerConfig {
         let (id, fallback) = if bus == Bus::Stream {
             (DECK_STREAM, "Stream Mix")
         } else {
-            (DECK_LOCAL, "Monitor Mix")
+            (DECK_LOCAL, crate::starter::MY_MIX)
         };
         (id, self.mix_names[bus as usize].as_deref().unwrap_or(fallback))
     }
@@ -261,11 +261,11 @@ impl Bridge {
                         continue;
                     }
                     let id = name.map_or_else(String::new, |name| deck_id(name));
-                    let level = (current.gain * 100.0).round() as u32;
+                    let level = current.percent();
                     if current.gain != older.gain {
                         self.notify(
                             if name.is_some() { "inputVolumeChanged" } else { "outputVolumeChanged" },
-                            json!({"identifier": id, "mixerID": mix, "value": (current.gain * 100.0).round()}),
+                            json!({"identifier": id, "mixerID": mix, "value": level}),
                         );
                     }
                     if current.muted != older.muted {
@@ -736,7 +736,7 @@ enum LevelChange {
 }
 
 fn deck_level(level: Level) -> [Value; 2] {
-    [json!(level.muted), json!((level.gain * 100.0).round() as u32)]
+    [json!(level.muted), json!(level.percent())]
 }
 
 pub(crate) fn deck_id(name: &str) -> String {
@@ -766,7 +766,7 @@ const BAD_PARAMS: (i32, &str) = (-32602, "Invalid mixer parameters");
 
 fn wl3_gain(params: &Value) -> Result<Option<f32>, (i32, &'static str)> {
     match params["level"].as_f64() {
-        Some(value) if (0.0..=100.0).contains(&value) => Ok(Some((value / 100.0) as f32)),
+        Some(value) if (0.0..=100.0).contains(&value) => Ok(Some(crate::level::gain_at((value / 100.0) as f32))),
         Some(_) => Err(BAD_PARAMS),
         None => Ok(None),
     }
@@ -785,16 +785,20 @@ pub(crate) struct VirtualState {
     id: String,
     name: String,
     available: bool,
+    own: Level,
     levels: [Level; 2],
     bypass: bool,
 }
 
 impl VirtualState {
     fn json(&self) -> Value {
-        let level = |bus: Bus| (self.levels[bus as usize].gain * 100.0).round() as u32;
+        let level = |bus: Bus| self.levels[bus as usize].percent();
         json!({
             "id": self.id, "name": self.name, "type": "virtual", "isAvailable": self.available,
-            "level": level(Bus::Monitor), "isMuted": self.levels[Bus::Monitor as usize].muted,
+            "level": self.own.percent(), "isMuted": self.own.muted,
+            // level and isMuted are the source's own. before eval.28 they were the first mix, this tells
+            // them apart
+            "canMute": true,
             "isBypassed": self.bypass,
             "mixes": ([(Bus::Monitor, DECK_LOCAL), (Bus::Stream, DECK_STREAM)].map(|(bus,id)| json!({
                 "id": id, "level": level(bus), "isMuted": self.levels[bus as usize].muted
@@ -819,7 +823,7 @@ fn changed_level(mut level: Level, params: &Value) -> Result<Level, (i32, &'stat
 }
 
 fn custom_mix_json(id: &str, name: &str, level: Level) -> Value {
-    json!({"id": id, "name": name, "level": (level.gain * 100.).round() as u32, "isMuted": level.muted, "isSelected": false})
+    json!({"id": id, "name": name, "level": level.percent(), "isMuted": level.muted, "isSelected": false})
 }
 
 // the level in a change to one mix, for all of them. mutes stay with the mix they were for, that is
@@ -1370,7 +1374,7 @@ impl super::Mixer {
                     Some("Volume" | "Output Level") => params["value"]
                         .as_f64()
                         .filter(|value| (0.0..=100.0).contains(value))
-                        .map(|value| LevelChange::Gain((value / 100.0) as f32)),
+                        .map(|value| LevelChange::Gain(crate::level::gain_at((value / 100.0) as f32))),
                     Some("Mute" | "Output Mute") => {
                         params["value"].as_bool().map(LevelChange::Mute)
                     }
@@ -1416,6 +1420,7 @@ impl super::Mixer {
                         .virtual_graph
                         .as_ref()
                         .is_some_and(|graph| graph.pcm.iter().any(|(key, _)| key == id)),
+                    own: self.source_volume(id),
                     levels: mix.levels,
                     bypass: mix.dsp.bypass,
                 }
@@ -1428,7 +1433,7 @@ impl super::Mixer {
             for output in config.custom_outputs() {
                 let id = &output.spec.id;
                 if let Some(level) = config.custom_level(id, input) {
-                    mixes.push(json!({"id":id, "level": (level.gain*100.).round() as u32, "isMuted": level.muted}));
+                    mixes.push(json!({"id":id, "level": level.percent(), "isMuted": level.muted}));
                 }
             }
         }
@@ -1438,7 +1443,7 @@ impl super::Mixer {
     pub(super) fn notify_custom_level(&self, output: &str, input: &str, level: Level) {
         let Some(deck) = &self.deck else { return };
         let mut params =
-            json!({"id":output,"level": (level.gain*100.).round() as u32, "isMuted": level.muted});
+            json!({"id":output,"level": level.percent(), "isMuted": level.muted});
         if input.is_empty() {
             deck.notify_wl3(Wl3Topic::Mixes, "mixChanged", params);
         } else {
@@ -1515,6 +1520,24 @@ impl super::Mixer {
             return Err(BAD_PARAMS);
         }
         let input = canonical.unwrap_or(id);
+        let mut own = None;
+        if canonical.is_none() {
+            let (rest, volume) = crate::source_volumes::for_source(params);
+            if let Some(gain) = wl3_gain(&volume)? {
+                self.edit_source_volume(id, |own| own.gain = gain);
+            }
+            if let Some(muted) = volume["isMuted"].as_bool() {
+                self.edit_source_volume(id, |own| own.muted = muted);
+            }
+            if volume.as_object().is_some_and(|fields| !fields.is_empty())
+                && crate::source_volumes::is_empty(&rest)
+            {
+                let channel = self.virtual_states().find(|state| state.id == id).ok_or(BAD_PARAMS)?.json();
+                return Ok(self.with_custom_sends(channel, input));
+            }
+            own = Some(rest);
+        }
+        let params = own.as_ref().unwrap_or(params);
         // in here and not in the page, so a stream deck dial keeps them together too
         let linked = self.config.looks.get(&deck_id(input)).is_some_and(|look| look.linked);
         let spread = linked.then(|| {
@@ -1567,8 +1590,8 @@ impl super::Mixer {
         let canonical = driver_mix::CHANNELS[index];
         let strip = &self.config.strips[index];
         let (display_name, available) = self.deck_input(index);
-        let monitor_level = (strip.monitor.gain * 100.0).round() as u32;
-        let stream_level = (strip.stream.gain * 100.0).round() as u32;
+        let monitor_level = strip.monitor.percent();
+        let stream_level = strip.stream.percent();
         json!({
             "id": deck_id(canonical),
             "name": display_name,
@@ -1600,7 +1623,7 @@ impl super::Mixer {
         json!({
             "id": id,
             "name": name,
-            "level": (master.gain * 100.0).round() as u32,
+            "level": master.percent(),
             "isMuted": master.muted,
             "isSelected": self.config.audition() == bus,
         })
@@ -1926,14 +1949,14 @@ impl super::Mixer {
             self.update_deck_level(Bus::Stream, channel, change);
             return;
         };
-        let previous = self.deck_level(bus, channel).gain;
+        let previous = *self.deck_level(bus, channel);
         self.update_deck_level(bus, channel, change);
         if linked {
             let other = if bus == Bus::Monitor { Bus::Stream } else { Bus::Monitor };
             let follow = match change {
-                LevelChange::Gain(gain) => {
-                    LevelChange::Gain(self.deck_level(other, channel).gain + (gain - previous))
-                }
+                LevelChange::Gain(gain) => LevelChange::Gain(
+                    self.deck_level(other, channel).follow(previous, Level { gain, ..previous }).gain,
+                ),
                 LevelChange::Mute(_) => change,
             };
             self.update_deck_level(other, channel, follow);
@@ -1971,7 +1994,7 @@ mod tests {
     #[test]
     fn named_mixes_keep_their_protocol_ids_across_backups() {
         let mut config = crate::config::MixerConfig::default();
-        assert_eq!(config.deck_mix(Bus::Monitor), (DECK_LOCAL, "Monitor Mix"));
+        assert_eq!(config.deck_mix(Bus::Monitor), (DECK_LOCAL, "My Mix"));
         assert_eq!(config.deck_mix(Bus::Stream), (DECK_STREAM, "Stream Mix"));
         config.rename_mix(Bus::Stream, "  Broadcast  ");
         config.rename_mix(Bus::Monitor, "Headphones");
@@ -2238,7 +2261,7 @@ mod tests {
     fn wl3_gain_accepts_percentages_and_rejects_out_of_range_values() {
         assert_eq!(wl3_gain(&json!({})), Ok(None));
         for value in [0.0, 37.5, 100.0] {
-            assert_eq!(wl3_gain(&json!({"level": value})), Ok(Some((value / 100.0) as f32)));
+            assert_eq!(wl3_gain(&json!({"level": value})), Ok(Some(crate::level::gain_at((value / 100.0) as f32))));
         }
         for value in [-0.1, 100.1] {
             assert_eq!(wl3_gain(&json!({"level": value})), Err(BAD_PARAMS));
@@ -2266,11 +2289,11 @@ mod tests {
     fn virtual_changes_distinguish_linked_faders_from_explicit_mix_levels() {
         let mix = crate::vdev_mixer::ChannelMix { linked: true, ..Default::default() };
         let mix = virtual_changes(mix, &json!({"level":50})).unwrap();
-        assert_eq!(mix.levels, [Level::new(0.5); 2]);
+        assert_eq!(mix.levels.map(Level::percent), [50, 50]);
         let mix =
             virtual_changes(mix, &json!({"mixes":[{"id":"stream","level":20}], "isBypassed":true}))
                 .unwrap();
-        assert_eq!(mix.levels, [Level::new(0.2), Level::new(0.5)]);
+        assert_eq!(mix.levels.map(Level::percent), [20, 50]);
         assert!(mix.dsp.bypass);
         assert!(virtual_changes(mix, &json!({"mixId":"unknown","level":50})).is_err());
     }

@@ -587,7 +587,7 @@ impl Outputs {
     }
 }
 
-fn process_path(pid: u32) -> Option<String> {
+pub(crate) fn process_path(pid: u32) -> Option<String> {
     let process = unsafe { OpenProcess(0x1000, 0, pid) };
     if process.is_null() {
         return None;

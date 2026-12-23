@@ -237,7 +237,7 @@ export default function Scene({ c, id, state, demo, change, nudge }: { c: Ctx; i
     }
   } else if (id === "you") {
     title = "All your sources together are a mix";
-    sub = `This one is your mix. It goes to your ${ears}, so it's what you hear.`;
+    sub = `This one is called My Mix. It goes to your ${ears}, so it's what you hear.`;
     strips("headphones", 0.5);
     card("headphones", 0.5);
     places.headset = { x: 0.5, y: 0.12, s: 0.95 };
@@ -250,11 +250,11 @@ export default function Scene({ c, id, state, demo, change, nudge }: { c: Ctx; i
       "Now you're muted in every app at once."
     ) : task ? (
       <>
-        It's called <b>Microphone FX</b> and it's what your friends hear. Only your mic is in it so far. Drag Effects in, that's your soundboard.
+        It's called <b>Mic FX</b> and it's what your friends hear. Only your mic is in it so far. Drag Effects in, that's your soundboard.
       </>
     ) : !sounds ? (
       <>
-        It's called <b>Microphone FX</b>. It's your mic with your effects on it, and it's what your friends hear.
+        It's called <b>Mic FX</b>. It's your mic with your effects on it, and it's what your friends hear.
       </>
     ) : (
       "A mix can have anything in it. Setsu starts you off with this one, you can change it any time."

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKey, type ReactNode } from "react";
-import { Link2, Unlink2 } from "lucide-react";
+import { Link2, Unlink2, Volume2, VolumeX } from "lucide-react";
 import Icon from "./Icon";
 import { call, deck, refresh, wantSend } from "./engine";
 import type { Mix, Source } from "./model";
@@ -48,6 +48,8 @@ export const setSend = (source: { id: string }, mixId: string, patch: { level?: 
     ],
   });
 };
+export const muteSource = (source: { id: string }, muted: boolean) => deck("setChannel", { id: source.id, isMuted: muted });
+export const setSource = (source: { id: string }, level: number) => deck("setChannel", { id: source.id, level: level100(level) });
 // a send left at 0 would look broken right after it was added. a linked one joins at the level of the others
 export const addSend = (source: Source, mixId: string) => {
   const others = Object.values(source.sends).filter((s) => !s.muted);
@@ -208,6 +210,24 @@ export function HSlider({ label, value, number, onChange }: { label: string; val
       />
       {number ? <span className="sm-v">{pos}</span> : null}
     </>
+  );
+}
+
+/** the source's own volume and mute. it can sit in a row that drags, so it keeps the pointer to itself */
+export function OwnVolume({ source: s, number }: { source: Source; number?: boolean }) {
+  if (s.level === undefined) return null;
+  const stop = (e: { stopPropagation(): void }) => e.stopPropagation();
+  return (
+    <span className="sm-own" onPointerDown={stop} onKeyDown={stop} title={`Volume of ${s.name}`}>
+      <button aria-pressed={s.muted} aria-label={(s.muted ? "Unmute " : "Mute ") + s.name} title={s.muted ? "Unmute" : "Mute it everywhere"} onClick={() => void muteSource(s, !s.muted)}>
+        {s.muted ? <VolumeX /> : <Volume2 />}
+      </button>
+      <span className="sm-own-level" data-off={s.muted}>
+        <HSlider label={"Volume of " + s.name} value={s.level} onChange={(v) => void setSource(s, v)} />
+        <i className="sm-beat" data-meter={s.id} aria-hidden />
+      </span>
+      {number ? <span className="sm-v">{Math.round(s.level * 100)}</span> : null}
+    </span>
   );
 }
 

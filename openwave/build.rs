@@ -5,7 +5,7 @@ use std::process::Command;
 
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
-    println!("cargo::rerun-if-changed=assets/openwave.ico");
+    println!("cargo::rerun-if-changed=assets/mix.ico");
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
@@ -13,7 +13,7 @@ fn main() {
 
     let manifest_dir =
         PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
-    let icon_path = manifest_dir.join("assets").join("openwave.ico");
+    let icon_path = manifest_dir.join("assets").join("mix.ico");
     assert!(icon_path.is_file(), "missing application icon at {}", icon_path.display());
 
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
@@ -36,13 +36,13 @@ fn main() {
         ("openwave", "Setsu Mix Audio Mixer", "Setsu Audio", true),
         ("openwave-vdev", "Setsu Mix Virtual Audio Device Helper", "Setsu Mix Devices", false),
         ("openwave-vdev-svc", "Setsu Mix Virtual Audio Service", "Setsu Mix Service", false),
-        ("openwave-vst-worker", "Setsu Mix VST Audio Worker", "Setsu Mix VST", false),
+        ("openwave-vst-worker", "Setsu Mix VST Audio Worker", "Setsu Mix VST", true),
     ];
 
     for (bin_name, description, shipped, include_icon) in bins {
         let rc_path = out_dir.join(format!("{bin_name}.rc"));
         let res_path = out_dir.join(format!("{bin_name}.res"));
-        let icon_line = if include_icon { "1 ICON \"assets\\\\openwave.ico\"\r\n\r\n" } else { "" };
+        let icon_line = if include_icon { "1 ICON \"assets\\\\mix.ico\"\r\n\r\n" } else { "" };
         let revision_line = if bin_name.starts_with("openwave-vdev") {
             format!("            VALUE \"ServiceRevision\", \"{SERVICE_REVISION}\\0\"\r\n")
         } else {

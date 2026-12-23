@@ -1,8 +1,8 @@
 // the setup a new user starts with, from what they picked in the onboarding (src/renderer/mix/onboarding)
 //
-//   Headphones Mix   system, voice chat, music, games
+//   My Mix           system, voice chat, music, games
 //   Stream Mix       the same plus effects and the mic, not for someone who does not stream
-//   Microphone FX    the mic plus effects, the windows default mic
+//   Mic FX           the mic plus effects, the windows default mic
 //
 // everything goes to the system source until something moves it. what is there already under the same
 // name is kept as it is, so a second run adds what is missing and changes no level
@@ -19,7 +19,8 @@ use crate::vdev_mixer::Route;
 
 const SYSTEM: &str = "System";
 const EFFECTS: &str = "Effects";
-const MIC_MIX: &str = "Microphone FX";
+pub(crate) const MY_MIX: &str = "My Mix";
+pub(crate) const MIC_MIX: &str = "Mic FX";
 
 const ON: Level = Level { gain: 1.0, muted: false };
 const OFF: Level = Level { gain: 1.0, muted: true };
@@ -65,7 +66,7 @@ pub fn apply(config: &mut Settings, body: &Value) -> Result<(), String> {
         true => Some(source(config, EFFECTS, OFF)?),
         false => None,
     };
-    for (bus, name) in [(Bus::Monitor, "Headphones Mix"), (Bus::Stream, "Stream Mix")] {
+    for (bus, name) in [(Bus::Monitor, MY_MIX), (Bus::Stream, "Stream Mix")] {
         // the sends into it are set either way, for when it gets added later
         let wanted = bus != Bus::Stream || body["stream"] != false;
         if wanted && !config.virtual_mixer.devices.iter().any(|d| d.bus == Some(bus)) {
@@ -137,11 +138,11 @@ mod tests {
     }
 
     #[test]
-    fn a_new_pc_gets_headphones_stream_and_microphone_fx() {
+    fn a_new_pc_gets_the_three_mixes() {
         let mut config = Settings::default();
         apply(&mut config, &plan()).unwrap();
         let names: Vec<_> = config.virtual_mixer.devices.iter().map(|d| d.spec.name.as_str()).collect();
-        assert_eq!(names, ["System", "Voice Chat", "Music", "Games", "Effects", "Headphones Mix", "Stream Mix", "Microphone FX"]);
+        assert_eq!(names, ["System", "Voice Chat", "Music", "Games", "Effects", "My Mix", "Stream Mix", "Mic FX"]);
         for name in ["System", "Voice Chat", "Music", "Games"] {
             assert_eq!(sends(&config, name), (true, true), "{name}");
         }
@@ -149,12 +150,12 @@ mod tests {
         assert_eq!(sends(&config, "Effects"), (false, true));
         let mic = &config.strips[0];
         assert_eq!((mic.monitor.muted, mic.stream.muted), (true, false));
-        let mix = find(&config, "Microphone FX", VirtualDirection::Output).unwrap();
+        let mix = find(&config, "Mic FX", VirtualDirection::Output).unwrap();
         let into: Vec<_> = config.virtual_mixer.routes.iter().map(|r| (r.input.clone(), r.output == mix, r.level.muted)).collect();
         let effects = find(&config, "Effects", VirtualDirection::Input).unwrap();
         assert_eq!(into, [(effects, true, false), ("Mic In".into(), true, false)]);
         assert_eq!(config.lock_playback.as_deref(), Some("System"));
-        assert_eq!(config.lock_capture.as_deref(), Some("Microphone FX"));
+        assert_eq!(config.lock_capture.as_deref(), Some("Mic FX"));
         let autos: Vec<_> = config.auto_apps.iter().map(|a| (a.group, a.on)).collect();
         assert_eq!(autos, [(Group::Voice, true), (Group::Music, false), (Group::Games, true)]);
     }
@@ -195,7 +196,7 @@ mod tests {
         let mut plan = plan();
         plan["mic"] = Value::Null;
         apply(&mut config, &plan).unwrap();
-        assert!(find(&config, "Microphone FX", VirtualDirection::Output).is_none());
+        assert!(find(&config, "Mic FX", VirtualDirection::Output).is_none());
         assert_eq!(config.lock_capture, None);
     }
 }

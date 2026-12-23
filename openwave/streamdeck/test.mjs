@@ -61,6 +61,23 @@ function logic() {
   L.apply(model, 'channel', down.request)
   assert.equal(L.press(model, 'channel', {channel: 'music', mix: 'all', press: 'adjust', step: -4}), null)
 
+  // an engine that can mute the whole source: the mixes stay as they are
+  const whole = {...sample()}
+  whole.channels[2] = {...whole.channels[2], canMute: true, isMuted: false, level: 27}
+  const quiet = L.press(whole, 'channel', s)
+  assert.deepEqual(quiet, {request: {id: 'music', isMuted: true}})
+  L.apply(whole, 'channel', quiet.request)
+  assert.equal(L.target(whole, 'channel', {channel: 'music', mix: LOCAL}).muted, true)
+  assert.deepEqual(L.press(whole, 'channel', s).request, {id: 'music', isMuted: false})
+  whole.channels[2].isMuted = false
+  // all mixes is the source's own volume, one mix stays its own
+  assert.equal(L.target(whole, 'channel', s).level, 27)
+  assert.deepEqual(L.press(whole, 'channel', {...s, press: 'adjust', step: 5}), {request: {id: 'music', level: 32}})
+  L.apply(whole, 'channel', {id: 'music', level: 32})
+  assert.equal(L.target(whole, 'channel', s).level, 32)
+  assert.equal(L.target(whole, 'channel', {...s, mix: LOCAL}).level, 12)
+  assert.deepEqual(L.press(whole, 'channel', {...s, mix: LOCAL}).request.mixes, [{id: LOCAL, isMuted: true}])
+
   // set goes back to the level from before on the second press
   const set = {channel: 'music', mix: LOCAL, press: 'set', value: 40}
   const first = L.press(model, 'channel', set)
@@ -94,7 +111,7 @@ function logic() {
   const meters = {mixes: [{id: 'music', peak: [1, 0.5]}], sources: [], master: [[0, 0], [0.1, 0.1]]}
   const pct = pair => pair.map(v => Math.round(v * 100))
   assert.deepEqual(pct(L.meterOf(meters, {...t, level: 100})), [100, 90])
-  assert.deepEqual(pct(L.meterOf(meters, {...t, level: 10})), [67, 57])
+  assert.deepEqual(pct(L.meterOf(meters, {...t, level: 10})), [42, 32], 'the slider curve, not a straight line')
   assert.deepEqual(L.meterOf(meters, {...t, muted: true}), [0, 0])
   assert.deepEqual(pct(L.meterOf(meters, {kind: 'mix', id: LOCAL, level: 100})), [67, 67])
   assert.equal(L.meterOf(meters, {kind: 'mix', id: TV, level: 100}), null)
@@ -112,7 +129,7 @@ function logic() {
   assert.match(L.withHead('bottom', () => L.render(t, {style: 'vertical', part: 'down'}, '', null)), /A&amp;B/)
 
   assert.deepEqual(L.defaults('channel', model, {}), {channel: 'music', mix: 'all', press: 'toggle', step: 5, value: 100, style: 'static'})
-  assert.equal(L.pickable(model, {}).mixes[0].name, 'Headphones')
+  assert.equal(L.pickable(model, {}).mixes[0].name, 'My Mix')
 
   // mic mute: the wave by default, its own mute. a mic channel mutes only what is open
   assert.equal(L.defaults('mic-mute', model, {}).mic, L.WAVE)
@@ -367,10 +384,9 @@ async function plugin() {
     // a slider key starts the meter loop, a loud peak fills its meter and it falls off after
     appear('k6', 'channel', {channel: 'music', mix: 'all', press: 'adjust', step: 5, style: 'vertical'})
     engine.state.meters.mixes[0].peak = [1, 1]
-    // the meter bar is drawn from its top edge, at 22 percent send level -60 db scale gives 0.78
-    // the left peak bar is drawn from its top edge, 22 percent send level on the 60 db scale gives 0.78
+    // the left peak bar is drawn from its top edge, 22 percent on the slider is -23 db, 0.62 of the 60 db scale
     const meterTop = svg => Number(svg.match(/<rect x="42" y="([\d.]+)"[^>]*url\(#p\)/)?.[1] ?? 999)
-    await settled('k6', svg => meterTop(svg) < 160, 'meter up')
+    await settled('k6', svg => meterTop(svg) < 190, 'meter up')
     engine.state.meters.mixes[0].peak = [0, 0]
     await settled('k6', svg => meterTop(svg) === 999, 'meter fell')
     const reads = engine.state.meterReads

@@ -55,6 +55,10 @@ export interface Source {
   sends: Record<string, Send>;
   /** the same level in every mix, the engine keeps them together */
   linked: boolean;
+  /** in every mix and for what records it, engines from eval.28 on */
+  muted: boolean;
+  /** its own volume, windows has it on the device. missing on mics and on engines before eval.28 */
+  level?: number;
   /** exe paths that play here, moved by hand or sorted by their group */
   apps: string[];
   /** the ones their group brought here */
@@ -139,9 +143,11 @@ const SOURCE_DEFAULTS: Record<string, [string, string]> = {
 };
 const MIX_DEFAULTS: Record<string, [string, string, string]> = {
   // not "Headphones", that is the thing it plays on
-  "Headphones Mix": ["headphones", "#70b5ff", "Your mix"],
-  "Monitor Mix": ["headphones", "#70b5ff", "Your mix"], "Personal Mix": ["headphones", "#70b5ff", "Your mix"],
-  "Stream Mix": ["radio", "#cc86eb", "Stream"], "Microphone FX": ["mic", "#ffc64f", "Microphone FX"],
+  "My Mix": ["headphones", "#70b5ff", "My Mix"],
+  "Stream Mix": ["radio", "#cc86eb", "Stream Mix"], "Mic FX": ["mic", "#ffc64f", "Mic FX"],
+  // what engines before eval.28 call them
+  "Headphones Mix": ["headphones", "#70b5ff", "My Mix"], "Monitor Mix": ["headphones", "#70b5ff", "My Mix"],
+  "Personal Mix": ["headphones", "#70b5ff", "My Mix"], "Microphone FX": ["mic", "#ffc64f", "Mic FX"],
   "TV ONLY": ["tv", "#57d6ad", "TV only"], "Voice Chat Nomalized": ["chat", "#ff83bf", "Voice chat"],
   "Voice Chat Normalized": ["chat", "#ff83bf", "Voice chat"],
 };
@@ -233,6 +239,8 @@ export function derive(model: Raw, settings: Raw): MixState {
       bypassed: !!c.isBypassed,
       sends,
       linked: !!look.linked,
+      muted: !!c.canMute && !!c.isMuted,
+      level: c.canMute ? pct(c.level) : undefined,
       apps: hardware ? [] : [...new Set([...here(routes, c.id), ...here(moved, c.id)])],
       sorted: hardware ? [] : here(moved, c.id),
       groups: (autos ?? []).filter((a) => a.on && a.channel === c.id).map((a) => a.group),

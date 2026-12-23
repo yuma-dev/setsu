@@ -148,8 +148,13 @@ pub fn convert(path: &Path) -> Result<Report, String> {
             None
         };
         let id = alloc();
+        let ours = match (bus, name) {
+            (Some(Bus::Monitor), _) => crate::starter::MY_MIX,
+            (None, "Microphone FX") => crate::starter::MIC_MIX,
+            _ => name,
+        };
         let mut endpoint = Endpoint {
-            spec: spec(id.clone(), name, VirtualDirection::Output),
+            spec: spec(id.clone(), ours, VirtualDirection::Output),
             bus,
             master: None,
             playback: None,
@@ -212,6 +217,9 @@ pub fn convert(path: &Path) -> Result<Report, String> {
                 master: None,
                 playback: None,
             });
+            // a mute there did not reach obs, here it does. it was still meant for the whole source
+            let own = Level { gain: master.clamp(0.0, 1.0), muted: master_mute };
+            config.source_volumes.insert(route_id.clone(), own);
             let effects = rack(input, &mut lines, name);
             if !effects.is_empty() {
                 config.virtual_racks.insert(route_id.clone(), effects);
@@ -242,10 +250,11 @@ pub fn convert(path: &Path) -> Result<Report, String> {
         let listed: Vec<&str> =
             input["MixerIds"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
         let mut sends = Vec::new();
+        let (share, share_mute) = if software { (1.0, false) } else { (master, master_mute) };
         for (mix, (output, bus)) in &outputs {
             let on = listed.contains(&mix.as_str());
-            let gain = (f(&volumes[mix]) * master).clamp(0.0, 1.0);
-            let muted = !on || master_mute || mutes[mix].as_bool() == Some(true);
+            let gain = (f(&volumes[mix]) * share).clamp(0.0, 1.0);
+            let muted = !on || share_mute || mutes[mix].as_bool() == Some(true);
             let level = Level { gain: if on { gain } else { 1.0 }, muted };
             // The headphone renderer reads the channel faders directly. A route
             // override here would bypass future fader changes on the virtual bus.
@@ -407,7 +416,9 @@ mod tests {
         assert!(cfg.listen);
         assert_eq!(cfg.monitor_output.as_deref(), Some("headset"));
         let channel = cfg.virtual_channel_mix.values().next().unwrap();
-        assert!((channel.gain(Bus::Monitor) - 0.122507).abs() < 0.00001);
+        assert_eq!(channel.gain(Bus::Monitor), 1.0);
+        let own = cfg.source_volumes.values().next().unwrap();
+        assert!((own.gain - 0.122507).abs() < 0.00001);
         assert_eq!(channel.gain(Bus::Stream), 0.0);
         assert!(cfg.virtual_mixer.routes.is_empty());
     }
@@ -437,7 +448,7 @@ mod tests {
         let id =
             |name: &str| cfg.devices.iter().find(|d| d.spec.name == name).unwrap().spec.id.clone();
         let (mic, tv, fx, speaker) =
-            (id("Microphone FX"), id("TV ONLY"), id("Effects"), id("Speaker"));
+            (id("Mic FX"), id("TV ONLY"), id("Effects"), id("Speaker"));
         assert_eq!(cfg.custom_level(&mic, "Mic In").unwrap().effective(), 0.69);
         assert_eq!(cfg.custom_level(&mic, "Aux 1").unwrap().effective(), 1.);
         assert_eq!(cfg.custom_level(&mic, &fx).unwrap().effective(), 0.5);
