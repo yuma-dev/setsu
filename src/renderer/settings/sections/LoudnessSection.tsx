@@ -213,7 +213,7 @@ export default function LoudnessSection({ lib }: { lib: UseClips }) {
   }, []);
 
   // tracks: per-track matching and the ones matching never touches (match:false in trackPreferences.json)
-  const perTrack = settings.loudness?.perTrack ?? false;
+  const perTrack = settings.loudness?.perTrack ?? true;
   const [trackNames, setTrackNames] = useState<string[]>([]);
   const [leftAlone, setLeftAlone] = useState<Set<string>>(() => new Set());
   const newest = useMemo(() => lib.clips.slice(0, TRACK_NAME_CLIPS).map((c) => c.originalName).join("\n"), [lib.clips]);
@@ -375,20 +375,20 @@ export default function LoudnessSection({ lib }: { lib: UseClips }) {
             <div className="loud-tracks">
               <div className="loud-target-row">
                 <div className="loud-target-info">
-                  <div className="set-row-title">Match tracks to each other</div>
+                  <div className="set-row-title">Balance the tracks</div>
                   <div className="set-row-desc">
-                    Each track gets its own level, so a quiet voice chat comes up next to a loud game. Off, the whole clip moves as one.
+                    Voices come out equally loud, the game sits under them and music under that. Off, the whole clip moves as one.
                   </div>
                 </div>
                 <Toggle
                   checked={perTrack}
                   disabled={!enabled}
                   onChange={(v) => void set("loudness.perTrack", v)}
-                  aria-label="Match tracks to each other"
+                  aria-label="Balance the tracks"
                 />
               </div>
               <div className="loud-track-pick">
-                <div className="set-row-desc">Tracks that get matched. Click one to leave it alone, like music you keep quiet on purpose.</div>
+                <div className="set-row-desc">Tracks that get balanced. Click one to leave it exactly as it was recorded.</div>
                 <div className="loud-track-chips">
                   {trackNames.map((name) => (
                     <button

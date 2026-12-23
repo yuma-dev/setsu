@@ -36,7 +36,7 @@ export interface LoudnessSettings {
   perTrack: boolean;
 }
 
-export const LOUDNESS_DEFAULTS: LoudnessSettings = { enabled: true, targetLufs: null, perTrack: false };
+export const LOUDNESS_DEFAULTS: LoudnessSettings = { enabled: true, targetLufs: null, perTrack: true };
 
 export interface AppSettings {
   enableDiscordRPC: boolean;

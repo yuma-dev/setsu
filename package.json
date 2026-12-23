@@ -48,7 +48,8 @@
     "postinstall": "node scripts/fetch-ffmpeg.mjs",
     "test:ffmpeg": "node --test test/ffmpeg/",
     "test:mix": "node --test \"test/mix/*.test.mjs\"",
-    "test": "npm run test:ffmpeg && npm run test:mix"
+    "test:clips": "node --test \"test/clips/*.test.mjs\"",
+    "test": "npm run test:ffmpeg && npm run test:mix && npm run test:clips"
   },
   "build": {
     "appId": "com.yuma-dev.clips",

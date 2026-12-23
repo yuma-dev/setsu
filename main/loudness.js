@@ -13,6 +13,7 @@ const freshClips = require('./fresh-clips');
 const logger = require('../utils/logger');
 const telemetry = require('./telemetry');
 const { readFileRetry } = require('./read-retry');
+const { roleOf, balance } = require('./track-balance');
 
 const INDEX_FILE = 'loudness_v1.json';
 const INDEX_VERSION = 3;
@@ -43,8 +44,8 @@ const SAVE_MAX_WAIT_MS = 10000;
 let getSettings = null;
 let analysis = null;
 let send = null;
-// clipName -> ordinals the mixer never matches: hidden tracks (the Mix) and ones left alone
-let getSkippedTracks = null;
+// clipName -> ordinal -> { name, skipped }; skipped are hidden tracks (the Mix) and ones left alone
+let getTracks = null;
 
 // { location, clips: { [name]: { v, av, mtimeMs, size, lufs, peak, mode } } }; av is the analysis
 // sidecar version the entry came from
@@ -58,7 +59,7 @@ function init(deps) {
   getSettings = deps.getSettings;
   analysis = deps.analysis;
   send = deps.send;
-  getSkippedTracks = deps.getSkippedTracks || null;
+  getTracks = deps.getTracks || null;
 }
 
 function isEnabled(settings) {
@@ -218,14 +219,14 @@ function quietLimit() {
 }
 
 /** gain for one measured entry at a target; capped by peak headroom, +MAX_BOOST_DB and -MAX_GAIN_DB.
- * quiet clips are never raised; tracks skip that rule, leaving one alone is the user's call */
-function gainFromEntry(entry, targetLufs, isTrack = false) {
+ * quiet clips are never raised */
+function gainFromEntry(entry, targetLufs) {
   if (!entry || !audible(entry.lufs)) return { gain: 1, gainDb: 0, capped: false, silent: true };
   const wanted = targetLufs - entry.lufs;
   let gainDb = wanted;
   if (Number.isFinite(entry.peak)) gainDb = Math.min(gainDb, HEADROOM_DBTP - SAMPLE_PEAK_MARGIN_DB - entry.peak);
   gainDb = Math.max(-MAX_GAIN_DB, Math.min(MAX_BOOST_DB, gainDb));
-  const quiet = !isTrack && entry.lufs < quietLimit();
+  const quiet = entry.lufs < quietLimit();
   if (quiet) gainDb = Math.min(gainDb, 0);
   return { gain: Math.pow(10, gainDb / 20), gainDb, capped: !quiet && gainDb < wanted - 0.05, silent: false, quiet };
 }
@@ -256,37 +257,35 @@ function envelopeLufs(rms) {
   return n ? 10 * Math.log10(sum / n) + ENVELOPE_TO_LUFS_DB : NaN;
 }
 
-/** per-track gains from a sidecar, ordinal -> linear gain. every audible track is pulled to the
- * same level, set so their sum lands near the target; silent and skipped tracks are left out.
- * cutOnly is for a clip that is quiet on purpose: its tracks may come down, never up */
-function trackGainsFromSidecar(sidecar, targetLufs, skipped, cutOnly) {
+/** per-track gains from a sidecar, ordinal -> linear gain, by what each track is (track-balance.js).
+ * silent and skipped tracks are left out. null when the names give nothing to go by, the clip gain
+ * is used for all of them then */
+function trackGainsFromSidecar(sidecar, targetLufs, known, quiet) {
   const tracks = Array.isArray(sidecar?.tracks) ? sidecar.tracks : [];
   if (tracks.length < 2) return null;
   const measured = [];
   for (const t of tracks) {
-    if (skipped && skipped.has(t.ordinal)) continue;
+    const info = known?.get(t.ordinal);
+    if (info?.skipped) continue;
     const lufs = envelopeLufs(t.rms);
     if (!audible(lufs)) continue;
     let peak = -Infinity;
     for (const db of t.peak || []) if (db > peak) peak = db;
-    measured.push({ ordinal: t.ordinal, lufs, peak: Number.isFinite(peak) ? peak : null });
+    measured.push({ ordinal: t.ordinal, role: roleOf(info?.name), lufs, peak: Number.isFinite(peak) ? peak : null, rms: t.rms });
   }
-  if (measured.length === 0) return null;
-  // uncorrelated tracks add in power, so n tracks at the same level sit 10 log n above one
-  const each = targetLufs - 10 * Math.log10(Math.max(1, measured.length));
-  const out = {};
-  for (const m of measured) {
-    const gain = gainFromEntry(m, each, true).gain;
-    out[m.ordinal] = cutOnly ? Math.min(1, gain) : gain;
-  }
-  return out;
+  return balance(measured, targetLufs, {
+    rate: sidecar.rate || 10,
+    maxBoostDb: MAX_BOOST_DB,
+    peakDb: HEADROOM_DBTP - SAMPLE_PEAK_MARGIN_DB,
+    quiet
+  });
 }
 
-async function trackGainsFor(clipName, settings, sidecar, cutOnly) {
+async function trackGainsFor(clipName, settings, sidecar, quiet) {
   if (!settings?.loudness?.perTrack || !analysis) return null;
   const entry = sidecar || await analysis.getEntry(clipName).catch(() => null);
-  const skipped = getSkippedTracks ? await getSkippedTracks(clipName).catch(() => null) : null;
-  return trackGainsFromSidecar(entry, targetFor(settings), skipped, cutOnly);
+  const known = getTracks ? await getTracks(clipName).catch(() => null) : null;
+  return trackGainsFromSidecar(entry, targetFor(settings), known, quiet);
 }
 
 /**

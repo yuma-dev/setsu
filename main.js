@@ -561,19 +561,19 @@ loudnessModule.init({
   analysis: analysisModule,
   send: sendToRenderer,
   // same rule as the mixer: hidden by global pref (Mix by default) or match:false
-  getSkippedTracks: async (clipName) => {
+  getTracks: async (clipName) => {
     const [info, prefs] = await Promise.all([
       ffmpegModule.getClipInfo(clipName, getSettings, thumbnailsModule),
       metadataModule.getTrackPreferences(app.getPath.bind(app))
     ]);
-    const skipped = new Set();
+    const tracks = new Map();
     for (const t of Array.isArray(info?.audioTracks) ? info.audioTracks : []) {
       const name = t.name || `Track ${t.ordinal + 1}`;
       const pref = (prefs && prefs[name]) || {};
       const hidden = pref.hidden !== undefined ? !!pref.hidden : name === 'Mix';
-      if (hidden || pref.match === false) skipped.add(t.ordinal);
+      tracks.set(t.ordinal, { name, skipped: hidden || pref.match === false });
     }
-    return skipped;
+    return tracks;
   }
 });
 analysisModule.init({

@@ -55,8 +55,10 @@ const DEFAULT_SETTINGS = {
     enabled: true,
     targetLufs: null,
     // each track gets its own gain instead of one for the clip
-    perTrack: false
+    perTrack: true
   },
+  // perTrack was off for everybody at first and is saved that way, turned on once
+  trackBalanceOn: true,
   // green lines + group styling for new clips
   showNewClipsIndicators: true,
   // mirrors CARD_GLOW_DEFAULTS in glowConfig.ts; must exist here too for type
@@ -225,6 +227,11 @@ async function loadSettings() {
     }
     if (unknownKeys.length) {
       logger.info(`Preserved ${unknownKeys.length} unknown settings key(s): ${unknownKeys.join(', ')}`);
+    }
+
+    if (!('trackBalanceOn' in settings)) {
+      mergedSettings.loudness = { ...mergedSettings.loudness, perTrack: true };
+      needsSave = true;
     }
 
     // discord's free upload limit went from 10 to 20 MB (aug 2026), the goal's id followed
