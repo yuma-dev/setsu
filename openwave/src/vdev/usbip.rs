@@ -227,23 +227,87 @@ impl Pcm {
         count * N
     }
 
-    fn read_capture<const N: usize>(&self, cursor: &mut u32, out: &mut [[u8; N]], rate: u32) {
+    fn read_capture<const N: usize>(
+        &self,
+        capture: &mut CaptureCursor,
+        out: &mut [[u8; N]],
+        rate: u32,
+    ) {
         let end = self.cursor();
         let block = if self.low_latency.load(Ordering::Relaxed) != 0 { rate / 250 } else { rate / 100 };
         let requested = out.len() as u32;
-        let mut available = end.wrapping_sub(*cursor);
+        let mut available = end.wrapping_sub(capture.next);
         if available > requested + 4 * block {
             available = requested + block;
         }
         available = available.min(RING_FRAMES);
-        let start = end.wrapping_sub(available);
+        let mut start = end.wrapping_sub(available);
         let count = available.min(requested);
+        let skip = capture.unused(available, requested, rate);
         for (frame, i) in out.iter_mut().zip(0..count) {
-            let packed = self.frame(start.wrapping_add(i)).unwrap_or_default();
+            let at = start.wrapping_add(i);
+            let mut packed = self.frame(at).unwrap_or_default();
+            if skip > 0 {
+                let ahead = self.frame(at.wrapping_add(skip)).unwrap_or_default();
+                packed = crossfade(packed, ahead, i + 1, count);
+            }
             frame.copy_from_slice(&packed.to_le_bytes()[..N]);
         }
-        *cursor = start.wrapping_add(count);
+        start = start.wrapping_add(count + skip);
+        capture.next = start;
     }
+}
+
+// where a recording app reads. every late block leaves some sound standing behind for good, that is
+// delay, so what was not needed for a while is faded over
+struct CaptureCursor {
+    next: u32,
+    spare: u32,
+    seen: u32,
+    wait: u32,
+    running: bool,
+}
+
+const CAPTURE_SPARE_US: u32 = 1500;
+const CAPTURE_SETTLE_SECS: u32 = 5;
+// it ran dry, so the spare was needed. trying again soon would be a gap every time
+const CAPTURE_HOLD_SECS: u32 = 1800;
+
+impl CaptureCursor {
+    fn new(next: u32) -> Self {
+        Self { next, spare: u32::MAX, seen: 0, wait: CAPTURE_SETTLE_SECS, running: false }
+    }
+
+    fn unused(&mut self, available: u32, requested: u32, rate: u32) -> u32 {
+        if available < requested {
+            // the first ones after the start always come up short
+            if self.running {
+                self.wait = CAPTURE_HOLD_SECS;
+            }
+            (self.spare, self.seen) = (u32::MAX, 0);
+            return 0;
+        }
+        self.spare = self.spare.min(available - requested);
+        self.seen = self.seen.saturating_add(requested);
+        self.running |= self.seen > rate;
+        if self.seen / rate < self.wait {
+            return 0;
+        }
+        let keep = rate / 1000 * CAPTURE_SPARE_US / 1000;
+        let skip = self.spare.saturating_sub(keep);
+        (self.spare, self.seen) = (u32::MAX, 0);
+        // under half a millisecond is not worth a fade
+        if skip < rate / 2000 { 0 } else { skip }
+    }
+}
+
+fn crossfade(from: u32, to: u32, step: u32, steps: u32) -> u32 {
+    let side = |shift: u32| {
+        let (a, b) = ((from >> shift) as i16 as i64, (to >> shift) as i16 as i64);
+        let mixed = (a * i64::from(steps - step) + b * i64::from(step)) / i64::from(steps);
+        u32::from(mixed as i16 as u16) << shift
+    };
+    side(0) | side(16)
 }
 
 pub(crate) struct Export {
@@ -408,7 +472,10 @@ fn serve(mut socket: TcpStream, exports: &Exports) -> io::Result<()> {
                 socket.write_all(&reply)?;
                 let spec =
                     export.spec.lock().map_err(|_| invalid("USB/IP device unavailable"))?.clone();
-                transfers(&mut socket, &spec, &export.pcm)
+                let requests = socket.try_clone()?;
+                transfers(requests, &mut socket, &spec, &export.pcm, |socket| {
+                    let _ = socket.shutdown(Shutdown::Both);
+                })
             })();
             if let Ok(mut connection) = export.connection.lock() {
                 connection.take();
@@ -442,28 +509,72 @@ fn export_descriptor(export: &Export) -> [u8; 312] {
     bytes
 }
 
-fn transfers(
-    socket: &mut (impl Read + Write),
+struct Reply {
+    bytes: Vec<u8>,
+    packets: Vec<u8>,
+    kind: ReplyKind,
+}
+
+enum ReplyKind {
+    Now,
+    // the streaming interface went on or off
+    Streaming(bool),
+    // answered when a real device would be done with it
+    Playback(Duration),
+    Capture(Duration),
+}
+
+// windows keeps the next urb queued while one is still playing. its sound is already in there, so
+// it goes into the ring as it arrives and only the answer waits for its time
+const MAX_WAITING: usize = 256;
+
+fn transfers<W: Write>(
+    requests: impl Read + Send,
+    socket: &mut W,
     spec: &VirtualDeviceSpec,
     pcm: &Pcm,
+    hang_up: impl FnOnce(&mut W),
+) -> io::Result<()> {
+    let (send, waiting) = std::sync::mpsc::sync_channel(MAX_WAITING);
+    thread::scope(|scope| {
+        let reader = thread::Builder::new().name("openwave-usbip-requests".into()).spawn_scoped(
+            scope,
+            move || {
+                let _audio = crate::realtime::AudioThreadGuard::enter();
+                read_requests(requests, spec, pcm, &send)
+            },
+        )?;
+        let sent = send_replies(socket, spec, pcm, waiting);
+        if sent.is_err() {
+            hang_up(socket);
+        }
+        let read = reader.join().map_err(|_| invalid("USB/IP request thread panicked"))?;
+        sent.and(read)
+    })
+}
+
+fn read_requests(
+    mut socket: impl Read,
+    spec: &VirtualDeviceSpec,
+    pcm: &Pcm,
+    replies: &std::sync::mpsc::SyncSender<Reply>,
 ) -> io::Result<()> {
     let mut device = uac2::Device::new(spec.clone());
-    let mut cursor = pcm.cursor();
-    let mut deadline = None;
-    let timer = crate::realtime::HighResTimer::new();
     let mut buffer = Vec::new();
-    let mut packets = Vec::new();
-    let mut reply = Vec::new();
     loop {
         let mut request = [0; HEADER_BYTES];
         socket.read_exact(&mut request)?;
-        reply.clear();
-        reply.resize(HEADER_BYTES, 0);
+        let mut reply = vec![0; HEADER_BYTES];
         reply[4..8].copy_from_slice(&request[4..8]);
+        let mut packets = Vec::new();
+        let mut kind = ReplyKind::Now;
         match get_u32(&request) {
+            // answers go out in order, so the urb it is about is done by then
             UNLINK => {
                 put_u32(&mut reply, 4);
-                socket.write_all(&reply)?;
+                if replies.send(Reply { bytes: reply, packets, kind }).is_err() {
+                    return Ok(());
+                }
                 continue;
             }
             SUBMIT => put_u32(&mut reply, 3),
@@ -488,10 +599,8 @@ fn transfers(
             setup.copy_from_slice(&request[40..48]);
             let control =
                 (u32::from(setup[0] >> 7) == direction).then(|| device.control(&setup, &buffer)).flatten();
-            if !device.is_streaming() {
-                deadline = None;
-            } else if !streaming {
-                cursor = pcm.cursor();
+            if device.is_streaming() != streaming {
+                kind = ReplyKind::Streaming(!streaming);
             }
             if let Some(mut control) = control {
                 control.truncate(transfer_len);
@@ -512,8 +621,6 @@ fn transfers(
             && (direction == 1) == (spec.direction == VirtualDirection::Output)
         {
             let period = Duration::from_micros(u64::from(packet_count) * 125);
-            let next = next_iso_deadline(deadline, Instant::now(), period, Some(pcm));
-            deadline = Some(next);
             let bytes = usize::from(spec.channels) * 2;
             let nominal = spec.sample_rate as usize / 8000 * bytes;
             let mut actual = 0;
@@ -545,17 +652,10 @@ fn transfers(
                         if bytes == 4 { i16::from_le_bytes([frame[2], frame[3]]) } else { left };
                     [left, right]
                 }));
-                timer.sleep(next.saturating_duration_since(Instant::now()));
+                kind = ReplyKind::Playback(period);
             } else {
-                reply.reserve(actual + packet_bytes);
                 reply.resize(HEADER_BYTES + actual, 0);
-                timer.sleep(next.saturating_duration_since(Instant::now()));
-                let data = &mut reply[HEADER_BYTES..];
-                if bytes == 4 {
-                    pcm.read_capture(&mut cursor, data.as_chunks_mut::<4>().0, spec.sample_rate);
-                } else {
-                    pcm.read_capture(&mut cursor, data.as_chunks_mut::<2>().0, spec.sample_rate);
-                }
+                kind = ReplyKind::Capture(period);
             }
         } else {
             put_u32(&mut reply[20..], (-32_i32) as u32);
@@ -565,9 +665,48 @@ fn transfers(
                 put_u32(&mut packet[12..], (-32_i32) as u32);
             }
         }
-        reply.extend_from_slice(&packets);
-        socket.write_all(&reply)?;
+        if replies.send(Reply { bytes: reply, packets, kind }).is_err() {
+            return Ok(());
+        }
     }
+}
+
+fn send_replies(
+    socket: &mut impl Write,
+    spec: &VirtualDeviceSpec,
+    pcm: &Pcm,
+    waiting: std::sync::mpsc::Receiver<Reply>,
+) -> io::Result<()> {
+    let mut capture = CaptureCursor::new(pcm.cursor());
+    let mut deadline = None;
+    let timer = crate::realtime::HighResTimer::new();
+    for Reply { mut bytes, packets, kind } in waiting {
+        match kind {
+            ReplyKind::Now => {}
+            ReplyKind::Streaming(on) => {
+                deadline = None;
+                if on {
+                    capture = CaptureCursor::new(pcm.cursor());
+                }
+            }
+            ReplyKind::Playback(period) | ReplyKind::Capture(period) => {
+                let next = next_iso_deadline(deadline, Instant::now(), period, Some(pcm));
+                deadline = Some(next);
+                timer.sleep(next.saturating_duration_since(Instant::now()));
+                if matches!(kind, ReplyKind::Capture(_)) {
+                    let data = &mut bytes[HEADER_BYTES..];
+                    if spec.channels == 2 {
+                        pcm.read_capture(&mut capture, data.as_chunks_mut::<4>().0, spec.sample_rate);
+                    } else {
+                        pcm.read_capture(&mut capture, data.as_chunks_mut::<2>().0, spec.sample_rate);
+                    }
+                }
+            }
+        }
+        bytes.extend_from_slice(&packets);
+        socket.write_all(&bytes)?;
+    }
+    Ok(())
 }
 
 fn get_u32(bytes: &[u8]) -> u32 {
@@ -671,17 +810,11 @@ mod tests {
         Ok(())
     }
 
-    struct Stream<F>(io::Cursor<Vec<u8>>, F);
-
-    impl<F> Read for Stream<F> {
-        fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
-            self.0.read(data)
-        }
-    }
+    struct Stream<F>(F);
 
     impl<F: FnMut(&[u8])> Write for Stream<F> {
         fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-            (self.1)(data);
+            (self.0)(data);
             Ok(data.len())
         }
         fn flush(&mut self) -> io::Result<()> {
@@ -724,7 +857,7 @@ mod tests {
         requests.extend(capture);
         requests.extend(capture);
         let mut replies = 0;
-        let mut stream = Stream(io::Cursor::new(requests), |reply: &[u8]| {
+        let mut stream = Stream(|reply: &[u8]| {
             replies += 1;
             match replies {
                 1 | 4 => pcm.push([-1, -1]),
@@ -754,7 +887,7 @@ mod tests {
             }
         });
         assert_eq!(
-            transfers(&mut stream, &spec, &pcm).unwrap_err().kind(),
+            transfers(io::Cursor::new(requests), &mut stream, &spec, &pcm, |_| {}).unwrap_err().kind(),
             io::ErrorKind::UnexpectedEof
         );
         assert_eq!(replies, 7);
@@ -770,11 +903,11 @@ mod tests {
                 pcm.set_low_latency(low);
                 let reserve = if low { 4 * ms } else { 10 * ms };
                 for excess in [0, 1] {
-                    let mut cursor = pcm.cursor() - (ms + 4 * reserve + excess);
-                    let first = if excess == 0 { cursor } else { pcm.cursor() - ms - reserve };
+                    let mut cursor = CaptureCursor::new(pcm.cursor() - (ms + 4 * reserve + excess));
+                    let first = if excess == 0 { cursor.next } else { pcm.cursor() - ms - reserve };
                     let mut out = vec![[0; 2]; ms as usize];
                     pcm.read_capture(&mut cursor, &mut out, rate);
-                    assert_eq!(cursor, first + ms);
+                    assert_eq!(cursor.next, first + ms);
                     assert_eq!(i16::from_le_bytes(out[0]), first as i16);
                 }
             }
@@ -785,8 +918,8 @@ mod tests {
     fn capture_reads_complete_frames_and_preserves_late_samples() {
         let pcm = Pcm::default();
         pcm.published.store(u32::MAX, Ordering::Relaxed);
-        let mut cursor = pcm.cursor();
-        let mut mono = cursor;
+        let mut cursor = CaptureCursor::new(pcm.cursor());
+        let mut mono = CaptureCursor::new(pcm.cursor());
         pcm.push_frames([[i16::MIN, i16::MAX], [-1, 2]]);
         let mut stereo = [[0; 4]; 3];
         pcm.read_capture(&mut cursor, &mut stereo, 48_000);
@@ -794,11 +927,36 @@ mod tests {
         let mut left = [[0; 2]; 3];
         pcm.read_capture(&mut mono, &mut left, 48_000);
         assert_eq!(left, [[0, 128], [255, 255], [0; 2]]);
-        assert_eq!((cursor, mono), (1, 1));
+        assert_eq!((cursor.next, mono.next), (1, 1));
         pcm.push([3, -4]);
         pcm.read_capture(&mut cursor, &mut stereo[..1], 48_000);
         assert_eq!(stereo[0], [3, 0, 252, 255]);
-        assert_eq!(cursor, pcm.cursor());
+        assert_eq!(cursor.next, pcm.cursor());
+    }
+
+    #[test]
+    fn capture_drops_the_sound_that_only_stands_behind_and_not_after_a_gap() {
+        let pcm = Pcm::default();
+        let mut capture = CaptureCursor::new(pcm.cursor());
+        let mut out = [[0; 4]; 480];
+        let mut last = 0;
+        pcm.push_frames((0..384).map(|_| [1000, -1000]));
+        let mut step = |frames: i32, capture: &mut CaptureCursor| {
+            pcm.push_frames((0..frames).map(|_| [1000, -1000]));
+            pcm.read_capture(capture, &mut out, 48_000);
+            assert!(out.iter().all(|f| i16::from_le_bytes([f[0], f[1]]) == 1000 || frames < 480));
+            last = pcm.cursor().wrapping_sub(capture.next);
+            last
+        };
+        for _ in 0..499 {
+            assert_eq!(step(480, &mut capture), 384);
+        }
+        assert_eq!(step(480, &mut capture), 72);
+        assert_eq!(step(0, &mut capture), 0);
+        step(480 + 384, &mut capture);
+        for _ in 0..10_000 {
+            assert_eq!(step(480, &mut capture), 384);
+        }
     }
 
     #[test]
@@ -824,7 +982,7 @@ mod tests {
         requests.extend(packet);
         let mut replies = Vec::new();
         let mut stream =
-            Stream(io::Cursor::new(requests), |data: &[u8]| replies.extend_from_slice(data));
+            Stream(|data: &[u8]| replies.extend_from_slice(data));
         let pcm = Pcm::default();
         let spec = VirtualDeviceSpec {
             id: "2a5e0147-f90f-4bb3-96f8-34f299603f4f".into(),
@@ -833,7 +991,7 @@ mod tests {
             sample_rate: 48_000,
             channels: 2,
         };
-        let result = transfers(&mut stream, &spec, &pcm);
+        let result = transfers(io::Cursor::new(requests), &mut stream, &spec, &pcm, |_| {});
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
         assert_eq!(replies.len(), 3 * HEADER_BYTES + 32);
         assert_eq!(get_u32(&replies[2 * HEADER_BYTES + 24..]), 48);
