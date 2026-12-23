@@ -4,6 +4,7 @@ import Icon from "./Icon";
 import LookEditor from "./LookEditor";
 import { call, refresh } from "./engine";
 import { MicBackup, type Notice } from "./Backup";
+import { DefaultStar } from "./Defaults";
 import Effects from "./Effects";
 import MicPicker from "./MicPicker";
 import RecordRow from "./RecordRow";
@@ -120,7 +121,9 @@ export default function SourcePage({ state, id, fresh, back, open, add, notice }
               <Pencil />
             </button>
           </h2>
-          <p className="sm-sub">{source.device} in Windows</p>
+          <p className="sm-sub">
+            {source.device} in Windows{source.isDefault ? <>, <DefaultStar what="speaker" /> the default speaker</> : null}
+          </p>
           <div className="sm-level" data-meter={source.id} aria-label="Input level">
             {Array.from({ length: 24 }, (_, i) => (
               <i key={i} style={{ "--i": i / 24 } as CSSProperties} />

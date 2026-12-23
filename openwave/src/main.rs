@@ -5,6 +5,7 @@
 
 mod app_icons;
 mod app_routing;
+mod app_volumes;
 mod asio;
 mod auto_apps;
 mod audio;
@@ -438,6 +439,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if std::env::var_os("OW_CAPTURES").is_none() {
             std::env::set_var("OW_CAPTURES", captures);
         }
+    }
+    // before our devices are up, an app that starts now already has its volume
+    if config.virtual_mixer.setup_finished && !config.app_volumes_carried {
+        config.app_volumes_carried = true;
+        println!("{} app volumes from the old speaker", app_volumes::bring_over(vdev_failsafe::old_speaker().as_ref()));
     }
     let devices = headless::VirtualDevices::start(&config)?;
     plugins::set_sandbox_enabled(config.vst_sandbox);

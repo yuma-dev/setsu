@@ -39,6 +39,8 @@ export interface Plan {
   phones?: { look?: string; color?: string };
   /** wants a mix for viewers */
   stream?: boolean;
+  /** ours become the windows defaults and stay it */
+  defaults?: boolean;
   sources: { games: boolean; voice: boolean; music: boolean; browser: boolean; effects: boolean };
   /** fill it with recognised apps */
   auto: Record<Group, boolean>;
@@ -89,6 +91,7 @@ export interface Draft {
   output?: { id: string; name: string };
   phones: NonNullable<Plan["phones"]>;
   stream?: boolean;
+  defaults?: boolean;
   sources: Plan["sources"];
 }
 export const fresh = (from?: Plan): Draft => ({
@@ -105,6 +108,7 @@ export const planOf = (d: Draft): Plan => ({
   output: d.output?.id ?? null,
   phones: d.phones,
   stream: !!d.stream,
+  defaults: d.defaults !== false,
   sources: d.sources,
   auto: Object.fromEntries(GROUPS.map((g) => [g, d.sources[g]])) as Plan["auto"],
 });

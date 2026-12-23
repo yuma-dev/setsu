@@ -15,6 +15,9 @@ pub(crate) struct Request {
     pub restore_default: bool,
     // playback and capture device names to hold as the windows defaults
     pub lock: [Option<String>; 2],
+    pub keep: bool,
+    // same devices, only what the defaults are changed. gets no reply
+    pub only_lock: bool,
 }
 
 pub(crate) enum Response {
@@ -61,6 +64,17 @@ impl Controller {
                     let mut lock = None;
                     let mut pcm = Vec::new();
                     for request in requests {
+                        if request.only_lock {
+                            drop(lock.take());
+                            if request.restore_default && backend.is_some() {
+                                lock = crate::vdev_failsafe::DefaultLock::start(
+                                    &request.config,
+                                    request.lock,
+                                    request.keep,
+                                );
+                            }
+                            continue;
+                        }
                         if let Some(defaults) = &mut defaults {
                             crate::vdev_failsafe::SessionDefaults::set_restore(
                                 defaults,
@@ -131,10 +145,13 @@ impl Controller {
                                     return Err(error);
                                 }
                             }
-                            if request.restore_default {
+                            // without keep they are set as each device comes up, and a user who
+                            // picked something else since is left alone
+                            if request.restore_default && request.keep {
                                 lock = crate::vdev_failsafe::DefaultLock::start(
                                     &config,
                                     request.lock.clone(),
+                                    true,
                                 );
                             }
                             Ok(Response::Active(Graph {
@@ -190,6 +207,8 @@ fn each_virtual_device_reply_is_ready_when_the_ui_is_notified() {
                 config: Config { setup_finished, ..Default::default() },
                 restore_default: false,
                 lock: [None, None],
+                keep: true,
+                only_lock: false,
             })
             .unwrap();
         notifications.recv_timeout(std::time::Duration::from_secs(2)).unwrap();

@@ -1,13 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { CircleHelp, Columns3, Plus, Rows3, Settings2, Star, Trash2, Volume2, VolumeX, X } from "lucide-react";
+import { CircleHelp, Columns3, Plus, Rows3, Settings2, Trash2, Volume2, VolumeX, X } from "lucide-react";
 import UpdateView from "./UpdateView";
 import { clearUpdateError, useUpdate } from "./update";
 import AddMic from "./AddMic";
 import BackupMenu, { NoticeBar, type Notice } from "./Backup";
+import Defaults, { DefaultStar } from "./Defaults";
 import Icon from "./Icon";
 import LookEditor from "./LookEditor";
 import MicPicker from "./MicPicker";
-import Onboarding from "./onboarding/Onboarding";
+import Onboarding, { TestRun } from "./onboarding/Onboarding";
 import { useSetup } from "./starter";
 import RecordRow from "./RecordRow";
 import Routing from "./Routing";
@@ -30,7 +31,8 @@ const remember = (key: string, value?: string) => {
   return value ?? "";
 };
 
-export default function MixPage() {
+/** dev: the ? shows the whole first setup and not only the part that explains */
+export default function MixPage({ dev = false }: { dev?: boolean }) {
   const { online, state, error } = useMixStore();
   const root = useRef<HTMLElement>(null);
   const [view, setView] = useState<View>({ page: "mixer" });
@@ -102,6 +104,7 @@ export default function MixPage() {
   let body;
   if (!window.setsuMix) body = <p className="sm-status">Turn on Setsu Mix in Settings, Experimental.</p>;
   else if (updating) body = <UpdateView update={update} />;
+  else if (guide === "replay" && dev) body = <TestRun setup={setup} close={() => setGuide("closed")} />;
   else if (guiding) body = <Onboarding setup={setup} replay={guide === "replay"} close={() => (setGuide("closed"), reloadStatus())} />;
   else if (fresh) body = <Unfinished open={() => setGuide("setup")} />;
   else if (!installed) body = <SetupCard status={status} reload={reloadStatus} />;
@@ -135,6 +138,7 @@ export default function MixPage() {
               </button>
             </div>
           ) : null}
+          <Defaults state={state} />
           <BackupMenu notice={setNotice} />
           <button className="sm-help-btn" aria-label="How this works" title="How this works" onClick={() => setGuide("replay")}>
             <CircleHelp />
@@ -289,7 +293,7 @@ function Card({ mix, selected, open, onClick, onMenu }: { mix: Mix; selected: bo
       </span>
       <span className="sm-card-name">{mix.name}</span>
       {plays ? <Volume2 className="sm-badge" aria-label="plays on a device" /> : null}
-      {mix.isDefault ? <Star className="sm-badge sm-badge-star" aria-label="Windows default mic" /> : null}
+      {mix.isDefault ? <DefaultStar what="mic" /> : null}
       {mix.muted ? <VolumeX className="sm-badge sm-badge-mute" aria-label="muted" /> : null}
       {selected ? <span className="sm-card-value">{pos}</span> : null}
     </button>
@@ -336,6 +340,11 @@ function MixPanel({ mix, state, fresh, close }: { mix: Mix; state: MixState; fre
         </span>
         <small>a microphone</small>
       </div>
+      {mix.isDefault ? (
+        <p className="sm-hint sm-isdefault">
+          <DefaultStar what="mic" /> The default mic in Windows. Apps use it unless you pick another one in them.
+        </p>
+      ) : null}
       <div className="sm-row">
         <span className="sm-k">Listen on</span>
         <select
@@ -510,7 +519,10 @@ function Strip({ source: s, mix, dense, open, rowRef, grip, dragging }: {
           </button>
         )}
         <div className="sm-titles">
-          <strong>{s.name}</strong>
+          <strong>
+            {s.name}
+            {s.isDefault ? <DefaultStar what="speaker" /> : null}
+          </strong>
           {!dense && subtitle ? <small>{subtitle}</small> : null}
         </div>
         <div className="sm-tools">

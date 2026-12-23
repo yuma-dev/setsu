@@ -107,6 +107,12 @@ pub struct Settings {
     pub lock_playback: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lock_capture: Option<String>,
+    // take them back when something changes them. off: they are only set when the devices come up
+    #[serde(default = "default_true")]
+    pub lock_defaults: bool,
+    // the volumes from windows' own mixer moved to our devices (app_volumes.rs)
+    #[serde(default)]
+    pub app_volumes_carried: bool,
     #[serde(default = "default_sfx_send")]
     pub sfx_send: Level,
     #[serde(default, skip_serializing)]
@@ -260,6 +266,8 @@ impl Default for Settings {
             auto_moved: Vec::new(),
             lock_playback: None,
             lock_capture: None,
+            lock_defaults: true,
+            app_volumes_carried: false,
             sfx_send: default_sfx_send(),
             mic_effect: None,
             mic_rack: Vec::new(),

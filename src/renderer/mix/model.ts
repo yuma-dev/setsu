@@ -106,6 +106,8 @@ export interface MixState {
   mixes: Mix[];
   outputs: Output[];
   micMuted: boolean;
+  /** the windows defaults are taken back when something changes them. missing on engines before eval.27 */
+  keepDefaults?: boolean;
   /** false on a new install, until the onboarding made the first sources and mixes */
   ready: boolean;
   /** missing on engines before eval.25 */
@@ -247,6 +249,7 @@ export function derive(model: Raw, settings: Raw): MixState {
     mixes,
     outputs: (model?.outputs ?? []).map((o: Raw) => ({ id: String(o.id), name: String(o.name) })),
     micMuted: !!model?.micMuted,
+    keepDefaults: settings?.lock_defaults,
     ready: settings?.virtual_mixer?.setup_finished !== false,
     autoApps: autos,
     wave: model?.wave ?? null,

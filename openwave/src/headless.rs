@@ -346,9 +346,10 @@ fn serve_client(stream: TcpStream, token: &str, tx: &Sender<Request>) {
             }
             continue;
         }
-        if ["plugins", "inputs", "auto_found"].iter().any(|cmd| body["cmd"] == *cmd) {
+        if ["plugins", "inputs", "auto_found", "defaults"].iter().any(|cmd| body["cmd"] == *cmd) {
             let mut reply = match body["cmd"].as_str() {
                 Some("inputs") => crate::mic_effects::inputs(),
+                Some("defaults") => crate::vdev_failsafe::now(),
                 Some("auto_found") => json!({ "ok": true, "found": crate::auto_apps::found(recent::paths()) }),
                 _ => crate::mic_effects::installed(),
             };
@@ -628,6 +629,42 @@ fn backup(mixer: &mut Mixer, body: &Value) -> Result<Value, String> {
 }
 
 // what the onboarding picked. a mic opens at start only, so the engine restarts after this
+/// set_defaults {speaker: source id | null, mic: mix id | null, keep}, what is not there stays.
+/// null leaves that one to windows
+fn set_defaults(config: &mut crate::config::Settings, body: &Value) -> Result<(), String> {
+    use openwave::vdev::VirtualDirection;
+    let mut next = [config.lock_playback.clone(), config.lock_capture.clone()];
+    for (slot, key, direction) in [(0, "speaker", VirtualDirection::Input), (1, "mic", VirtualDirection::Output)] {
+        let Some(id) = body.get(key) else { continue };
+        next[slot] = match id.as_str() {
+            Some(id) => {
+                let device = config.virtual_mixer.devices.iter().find(|d| d.spec.id == id && d.spec.direction == direction);
+                Some(device.ok_or(key)?.spec.name.clone())
+            }
+            None => None,
+        };
+    }
+    [config.lock_playback, config.lock_capture] = next;
+    if let Some(keep) = body["keep"].as_bool() {
+        config.lock_defaults = keep;
+    }
+    Ok(())
+}
+
+#[test]
+fn the_defaults_are_set_by_id_and_let_go_with_null() {
+    let mut config = crate::config::Settings::default();
+    crate::starter::apply(&mut config, &json!({ "mic": null, "sources": { "music": true }, "auto": {} })).unwrap();
+    let music = config.virtual_mixer.devices.iter().find(|d| d.spec.name == "Music").unwrap().spec.id.clone();
+    set_defaults(&mut config, &json!({ "speaker": music, "keep": false })).unwrap();
+    assert_eq!((config.lock_playback.as_deref(), config.lock_defaults), (Some("Music"), false));
+    // a source is no mic, and a mistake changes nothing
+    assert!(set_defaults(&mut config, &json!({ "speaker": null, "mic": music })).is_err());
+    assert_eq!(config.lock_playback.as_deref(), Some("Music"));
+    set_defaults(&mut config, &json!({ "speaker": null })).unwrap();
+    assert_eq!((config.lock_playback, config.lock_defaults), (None, false));
+}
+
 fn starter(mixer: &mut Mixer, body: &Value) -> Result<Value, String> {
     if let Some(output) = body["output"].as_str().filter(|id| !id.is_empty()) {
         // a device unplugged since the list was made leaves the windows default
@@ -753,6 +790,13 @@ fn handle(mixer: &mut Mixer, body: &Value, wave: Option<&WaveHid>) -> Value {
                 Err(error) => json!({ "error": error }),
             }
         }
+        "set_defaults" => match set_defaults(&mut mixer.config.settings, body) {
+            Ok(()) => {
+                mixer.persist_config();
+                json!({ "ok": true })
+            }
+            Err(error) => json!({ "error": error }),
+        },
         "starter" => starter(mixer, body).unwrap_or_else(|error| json!({ "error": error })),
         "look" => match set_look(&mut mixer.config.looks, body) {
             Ok(()) => {
@@ -1089,6 +1133,8 @@ pub struct VirtualDevices {
     controller: crate::vdev_controller::Controller,
     // what was sent last, a config change sends again once the worker is idle
     sent: Option<(crate::vdev_mixer::Config, bool)>,
+    // the windows defaults that go with it, those change without touching the devices
+    held: ([Option<String>; 2], bool),
     busy: bool,
     pub status: Option<String>,
     // a quick restart can race the old devices going away, so failures retry a few times
@@ -1106,6 +1152,7 @@ impl VirtualDevices {
         let mut devices = Self {
             controller,
             sent: None,
+            held: Default::default(),
             busy: false,
             status: None,
             retry_at: None,
@@ -1128,12 +1175,15 @@ impl VirtualDevices {
             self.sent = Some(want);
             return;
         }
-        let lock = [config.lock_playback.clone(), config.lock_capture.clone()];
+        let held = held(config);
         let request = crate::vdev_controller::Request {
             config: want.0.clone(),
             restore_default: want.1,
-            lock,
+            lock: held.0.clone(),
+            keep: held.1,
+            only_lock: false,
         };
+        self.held = held;
         match self.controller.send(request) {
             Ok(()) => {
                 self.busy = true;
@@ -1208,6 +1258,17 @@ impl VirtualDevices {
             if *sent != graph.config {
                 sent.clone_from(&graph.config);
             }
+            let want = held(&m.config);
+            if want != self.held {
+                let _ = self.controller.send(crate::vdev_controller::Request {
+                    config: sent.clone(),
+                    restore_default: *restore,
+                    lock: want.0.clone(),
+                    keep: want.1,
+                    only_lock: true,
+                });
+                self.held = want;
+            }
             return;
         }
         if self.retry_at.is_some_and(|at| Instant::now() < at) {
@@ -1216,6 +1277,10 @@ impl VirtualDevices {
         self.retry_at = None;
         self.send(&m.config);
     }
+}
+
+fn held(config: &crate::config::MixerConfig) -> ([Option<String>; 2], bool) {
+    ([config.lock_playback.clone(), config.lock_capture.clone()], config.lock_defaults)
 }
 
 fn install(m: &mut Mixer, mut graph: crate::vdev_mixer::Graph) {

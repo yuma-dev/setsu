@@ -44,8 +44,9 @@ fn source(config: &mut Settings, name: &str, headphones: Level) -> Result<String
     Ok(id)
 }
 
-/// starter {mic: {id, name} | null, sources: {games, voice, music, browser, effects}, auto: {games, ...}, stream}
+/// starter {mic: {id, name} | null, sources: {games, voice, music, browser, effects}, auto: {games, ...}, stream, defaults}
 pub fn apply(config: &mut Settings, body: &Value) -> Result<(), String> {
+    let defaults = body["defaults"] != false;
     source(config, SYSTEM, ON)?;
     for group in [Group::Voice, Group::Music, Group::Games, Group::Browser] {
         if body["sources"][group.key()] != true {
@@ -105,9 +106,13 @@ pub fn apply(config: &mut Settings, body: &Value) -> Result<(), String> {
                 routes.push(Route { input, output: mix.clone(), level: ON });
             }
         }
-        config.lock_capture.get_or_insert_with(|| MIC_MIX.into());
+        if defaults {
+            config.lock_capture.get_or_insert_with(|| MIC_MIX.into());
+        }
     }
-    config.lock_playback.get_or_insert_with(|| SYSTEM.into());
+    if defaults {
+        config.lock_playback.get_or_insert_with(|| SYSTEM.into());
+    }
     config.virtual_mixer.setup_finished = true;
     config.virtual_mixer.validate()
 }
@@ -173,6 +178,15 @@ mod tests {
         assert!(!config.virtual_mixer.devices.iter().any(|d| d.bus == Some(Bus::Stream)));
         assert_eq!(sends(&config, "Games"), (true, true));
         assert!(config.virtual_mixer.without_stream());
+    }
+
+    #[test]
+    fn windows_keeps_its_defaults_when_asked_to() {
+        let mut config = Settings::default();
+        let mut plan = plan();
+        plan["defaults"] = json!(false);
+        apply(&mut config, &plan).unwrap();
+        assert_eq!((config.lock_playback, config.lock_capture), (None, None));
     }
 
     #[test]

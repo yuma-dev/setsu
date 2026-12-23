@@ -67,7 +67,10 @@
 .sm-card-name { font-weight: 600; font-size: 13.5px; }
 .sm-badge { width: 13px; height: 13px; color: var(--t2); }
 .sm-badge-mute { color: #ff9eae; }
-.sm-badge-star { color: var(--tint); }
+.sm-star { display: inline-flex; vertical-align: -1px; color: var(--tint); }
+.sm-star svg { width: 12px; height: 12px; fill: currentColor; }
+.sm-titles .sm-star { margin-left: 5px; }
+.sm-isdefault { margin: 0; padding: 0 0 10px; }
 .sm-card-value { font-size: 12px; color: var(--t2); font-variant-numeric: tabular-nums; min-width: 22px; text-align: right; }
 .sm-back { color: var(--t2); padding: 0 14px; }
 .sm-sep { width: 1px; align-self: stretch; margin: 8px 4px; background: var(--b); flex: none; }
@@ -317,6 +320,14 @@
 .sm-chip b { color: var(--t2); font-weight: 500; font-variant-numeric: tabular-nums; }
 .sm-chip-dash { background: transparent; border-style: dashed; color: var(--t2); }
 .sm-addmenu { position: relative; }
+.sm-defaults { top: 46px; right: 0; left: auto; width: 330px; }
+.sm-defaults .sm-hint { margin: 0; }
+.sm-default { padding: 11px 0; display: grid; gap: 6px; }
+.sm-default label { display: flex; align-items: center; gap: 10px; }
+.sm-default .sm-hint { padding-left: 2px; }
+.sm-default .sm-hint[data-off="true"] { color: #ffcf7a; }
+.sm-defaults .sm-row { justify-content: space-between; font-size: 13px; }
+.sm-defaults .sm-row small { display: block; margin-top: 2px; line-height: 1.4; }
 .sm-menu { top: 36px; left: 0; padding: 6px; display: flex; flex-direction: column; min-width: 180px; }
 .sm-menu button { justify-content: flex-start; height: 32px; padding: 0 10px; border-radius: 8px; }
 .sm-menu button:hover { background: rgba(255, 255, 255, 0.06); }
@@ -610,7 +621,7 @@
 .sm-top[data-wrap="true"] .sm-tabs { order: 1; }
 .sm-top[data-wrap="true"] .sm-seg:not(.sm-tabs) { order: 2; margin-left: auto; }
 /* the row starts with it once wrapped */
-.sm-top[data-wrap="true"] .sm-backup { right: auto; left: 0; }
+.sm-top[data-wrap="true"] .sm-backup, .sm-top[data-wrap="true"] .sm-defaults { right: auto; left: 0; }
 .sm-top[data-wrap="true"] .sm-deck { order: 3; flex-basis: 100%; }
 .sm-top[data-wrap="true"] .sm-card { flex: 0 1 auto; min-width: 92px; }
 .sm-top[data-wrap="true"] .sm-card-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

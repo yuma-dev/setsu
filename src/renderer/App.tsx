@@ -398,7 +398,7 @@ export default function App() {
             ) : null}
           </div>
           {route === "mix" && !profileUserId && (
-            <div className="route-host"><Suspense fallback={null}><MixPage /></Suspense></div>
+            <div className="route-host"><Suspense fallback={null}><MixPage dev={import.meta.env.DEV || settings.devMode === true} /></Suspense></div>
           )}
           <div className={`route-host${profileUserId || route !== "playtime" ? " hidden" : ""}`}>
             {route === "playtime" ? (

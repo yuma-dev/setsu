@@ -35,6 +35,8 @@ export interface Ctx {
   voiceApp: string;
   /** do you stream */
   answer(yes: boolean): void;
+  /** may setsu mix be the windows default */
+  allow(yes: boolean): void;
   /** apps the user has to set up, setsu cannot */
   todo: Todo[];
   did: Todo[];
@@ -72,12 +74,31 @@ const STEPS = [
   ["voice", "Your friends"],
   ["ask", "Streaming"],
   ["obs", "OBS"],
+  ["defaults", "Default devices"],
   ["map", "Your setup"],
   ["apps", "Your other apps"],
 ] as const;
 export type StepId = (typeof STEPS)[number][0];
 
-export default function Onboarding({ setup: given, close, replay = false }: { setup: Setup; close(): void; replay?: boolean }) {
+/** dev only, the ? button with devMode in settings.json. what somebody new gets, the install and Finish are fake */
+export function TestRun({ setup, close }: { setup: Setup; close(): void }) {
+  const [installed, setInstalled] = useState(false);
+  const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+  const fake: Setup = {
+    ...setup,
+    installed,
+    current: undefined,
+    install: async () => {
+      await wait(1800);
+      setInstalled(true);
+      return { ok: true };
+    },
+    finish: () => wait(1500),
+  };
+  return <Onboarding setup={fake} close={close} test />;
+}
+
+export default function Onboarding({ setup: given, close, replay = false, test = false }: { setup: Setup; close(): void; replay?: boolean; test?: boolean }) {
   const [pictured, setPictured] = useState<ReadonlySet<string>>(new Set());
   const has = useCallback((path: string) => setPictured((all) => new Set(all).add(path)), []);
   // discord first, it is the one the pictures talk about, then what has an icon
@@ -88,7 +109,7 @@ export default function Onboarding({ setup: given, close, replay = false }: { se
     return { ...given, found };
   }, [given, pictured]);
   const dialog = useRef<HTMLDialogElement>(null);
-  const [draft, setDraft] = useState<Draft>(() => (replay ? { ...fresh(given.current), step: "pile", seen: ["pile"] } : restore()));
+  const [draft, setDraft] = useState<Draft>(() => (replay ? { ...fresh(given.current), step: "pile", seen: ["pile"] } : test ? fresh() : restore()));
   const [demo, setDemo] = useState<Demo>(START);
   const [nudge, setNudge] = useState(0);
   const [did, setDid] = useState<Todo[]>([]);
@@ -100,8 +121,8 @@ export default function Onboarding({ setup: given, close, replay = false }: { se
 
   const set = (next: Partial<Draft>) => setDraft((d) => ({ ...d, ...next }));
   useEffect(() => {
-    if (!locked) store(draft);
-  }, [draft, locked]);
+    if (!locked && !test) store(draft);
+  }, [draft, locked, test]);
   useLayoutEffect(() => {
     if (!dialog.current?.open) dialog.current?.showModal();
   }, []);
@@ -132,7 +153,7 @@ export default function Onboarding({ setup: given, close, replay = false }: { se
   const ready = setup.installed || locked;
   // the new mic is only there to pick once it is created
   const chores: Todo[] = [...(draft.mic ? (["voice"] as const) : []), ...(draft.stream ? (["obs"] as const) : [])];
-  const steps = STEPS.filter(([id]) => !(id === "voice" && draft.mic === null) && !((id === "phones" || id === "mic") && locked) && !(id === "obs" && !draft.stream) && !(id === "apps" && (!locked || !chores.length)));
+  const steps = STEPS.filter(([id]) => !(id === "voice" && draft.mic === null) && !((id === "phones" || id === "mic" || id === "defaults") && locked) && !(id === "obs" && !draft.stream) && !(id === "apps" && (!locked || !chores.length)));
   const at = Math.max(0, steps.findIndex(([id]) => id === draft.step));
   const step = steps[at][0];
   const visit = (id: StepId, more?: Partial<Draft>) => setDraft((d) => ({ ...d, ...more, step: id, seen: [...new Set([...d.seen, id])] }));
@@ -154,7 +175,8 @@ export default function Onboarding({ setup: given, close, replay = false }: { se
     todo: chores,
     did,
     tick: (app) => setDid((d) => (d.includes(app) ? d.filter((a) => a !== app) : [...d, app])),
-    answer: (stream) => visit(stream ? "obs" : "map", { stream }),
+    answer: (stream) => visit(stream ? "obs" : locked ? "map" : "defaults", { stream }),
+    allow: (defaults) => visit("map", { defaults }),
   };
   const missing = mics && draft.mic === undefined ? ["Pick your mic", "mic"] : outputs.length && !draft.output ? ["Pick your headphones", "phones"] : null;
   const busy = made === "busy";
@@ -179,7 +201,7 @@ export default function Onboarding({ setup: given, close, replay = false }: { se
     try {
       // the one on screen, picked or found by name
       await setup.finish(planOf({ ...draft, phones: { look: c.outputLook || undefined, color: draft.phones.color } }));
-      store(null);
+      if (!test) store(null);
       setMade("yes");
       if (chores.length) visit("apps");
     } catch (e) {
@@ -193,7 +215,7 @@ export default function Onboarding({ setup: given, close, replay = false }: { se
   let main: { label: string; run?(): void } = at === steps.length - 1 ? { label: "Done", run: close } : { label: "Next", run: () => go(at + 1) };
   if (step === "phones" && missing?.[1] === "phones") main = { label: missing[0] };
   else if (step === "mic" && missing?.[1] === "mic") main = { label: missing[0] };
-  else if (step === "ask" && draft.stream === undefined) main = { label: "Next" };
+  else if ((step === "ask" && draft.stream === undefined) || (step === "defaults" && draft.defaults === undefined)) main = { label: "Next" };
   else if (step === "pile" && !locked) {
     if (asks) main = start;
     else if (phase === "running") main = { label: "Turning on" };
@@ -236,7 +258,7 @@ export default function Onboarding({ setup: given, close, replay = false }: { se
     >
       {given.found ? GROUPS.flatMap((g) => (given.found![g] ?? []).slice(0, 8).map((a) => <Probe key={a.path} path={a.path} has={has} />)) : null}
       <div className="smo-bar" aria-hidden>
-        Setsu Mix
+        Setsu Mix{test ? <b>Demonstration only</b> : null}
       </div>
       <Scene c={c} id={step} state={busy ? "busy" : "live"} demo={demo} change={(next) => setDemo((d) => ({ ...d, ...next }))} nudge={nudge} />
       <nav>

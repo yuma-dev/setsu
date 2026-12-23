@@ -125,6 +125,28 @@ impl Drop for SessionDefaults {
     }
 }
 
+/// defaults: what windows uses right now, id is the device's own id when it is one of ours
+pub(crate) fn now() -> serde_json::Value {
+    let _ = wasapi::initialize_mta().ok();
+    let read = |direction| {
+        let device = DeviceEnumerator::new().ok()?.get_default_device(direction).ok()?;
+        let id = crate::wave_endpoints::virtual_serial(&device);
+        Some(serde_json::json!({ "name": device.get_friendlyname().ok()?, "id": id }))
+    };
+    serde_json::json!({ "ok": true, "speaker": read(Direction::Render), "mic": read(Direction::Capture) })
+}
+
+/// what windows plays on when it is not us, now or before this session
+pub(crate) fn old_speaker() -> Option<Device> {
+    let _ = wasapi::initialize_mta().ok();
+    let enumerator = DeviceEnumerator::new().ok()?;
+    let now = enumerator.get_default_device(Direction::Render).ok();
+    now.filter(|device| crate::wave_endpoints::virtual_serial(device).is_none()).or_else(|| {
+        let saved = std::fs::read(crate::config::config_path()?.with_file_name("active_session.json"));
+        enumerator.get_device(decode_roles(&saved.ok()?)?.render[1].as_deref()?).ok()
+    })
+}
+
 fn restore_non_openwave_defaults(enumerator: &DeviceEnumerator, saved: &SavedRoles) -> bool {
     let owned = |device: &Device| crate::wave_endpoints::virtual_serial(device).is_some();
     let render = restore_defaults(enumerator, Direction::Render, &saved.render, owned);
@@ -202,7 +224,12 @@ impl ConflictGuard {
 }
 
 impl DefaultLock {
-    pub fn start(config: &crate::vdev_mixer::Config, names: [Option<String>; 2]) -> Option<Self> {
+    /// keep: take them back whenever something changes them, else set them once now
+    pub fn start(
+        config: &crate::vdev_mixer::Config,
+        names: [Option<String>; 2],
+        keep: bool,
+    ) -> Option<Self> {
         use openwave::vdev::VirtualDirection;
         use std::sync::atomic::{AtomicBool, Ordering};
         let mut targets = Vec::new();
@@ -248,6 +275,7 @@ impl DefaultLock {
                         .register_notification_callback(events)
                         .map_err(|e| e.to_string())?;
                     loop {
+                        let mut fought = false;
                         for (flow, spec, guard) in &mut targets {
                             if stopping.load(Ordering::Acquire) {
                                 return Ok(());
@@ -275,6 +303,7 @@ impl DefaultLock {
                                         "Default device conflict on {}, backing off",
                                         spec.name
                                     );
+                                    fought = true;
                                     break;
                                 }
                                 attempted = true;
@@ -285,7 +314,14 @@ impl DefaultLock {
                                 }
                             }
                         }
-                        if rx.recv().is_err() {
+                        if !keep {
+                            break;
+                        }
+                        // whoever fights over it often stops after a moment, and then no event
+                        // comes anymore
+                        if fought {
+                            let _ = rx.recv_timeout(std::time::Duration::from_secs(12));
+                        } else if rx.recv().is_err() {
                             break;
                         }
                     }

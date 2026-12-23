@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { MicOff } from "lucide-react";
+import { MicOff, Plus, Star } from "lucide-react";
 import Icon from "../Icon";
 import { MicArt } from "../mics";
 import { Tile, Toggle, tint, useAppIcon } from "../parts";
@@ -83,6 +83,14 @@ export default function Scene({ c, id, state, demo, change, nudge }: { c: Ctx; i
   const [muted, setMuted] = useState(false);
   const [open, setOpen] = useState<MixKey>("headphones");
   const [picked, setPicked] = useState(false);
+  const [told, setTold] = useState<{ what: "mix" | "source" | "mic"; n: number }>({ what: "mix", n: 0 });
+  const [telling, setTelling] = useState(false);
+  const tell = (what: "mix" | "source" | "mic") => (setTold(({ n }) => ({ what, n: n + 1 })), setTelling(true));
+  useEffect(() => {
+    const timer = window.setTimeout(() => setTelling(false), 6000);
+    return () => clearTimeout(timer);
+  }, [told]);
+  useEffect(() => setTelling(false), [id]);
   // the ghost is gone while somebody tries it, after a miss it comes back
   const [again, setAgain] = useState(0);
   const task = todo(id, demo, have);
@@ -286,6 +294,38 @@ export default function Scene({ c, id, state, demo, change, nudge }: { c: Ctx; i
         </button>
       </div>
     );
+  } else if (id === "defaults") {
+    const talks = mixes.includes("fx") && have.includes("mic");
+    title = "Should every app use Setsu Mix on its own?";
+    sub = (
+      <>
+        Windows has a <b>default speaker</b>{talks ? <> and a <b>default mic</b></> : null}. Apps use {talks ? "them" : "it"} when nothing else is picked.
+      </>
+    );
+    // left what plays, right what listens
+    const x = talks ? [0.17, 0.34, 0.66, 0.83] : [0.4, 0.6];
+    places.browser0 = { x: x[0], y: 0.26, s: 1.1 };
+    places["s:system"] = { x: x[1], y: 0.26, w: 112, h: 0.4 };
+    places.star1 = { at: ["s:system", "b", 0, 16] };
+    cable("a:system", ["browser0", "r"], ["s:system", "l"], [sig("system", 0.85)], 300);
+    if (talks) {
+      card("fx", x[2], { y: 0.26 });
+      places.star2 = { at: ["fx", "b", 0, 16] };
+      places.voice0 = { x: x[3], y: 0.26, s: 1.1 };
+      cable("v:in", ["fx", "r"], ["voice0", "l"], mixed("fx"), 300);
+    }
+    over = (
+      <div className="smo-ask smo-allow" role="group" aria-label={title}>
+        <button aria-pressed={draft.defaults === true} onClick={() => c.allow(true)}>
+          <strong>Yes, and keep it that way</strong>
+          <small>If something changes it, Setsu Mix changes it back</small>
+        </button>
+        <button aria-pressed={draft.defaults === false} onClick={() => c.allow(false)}>
+          <strong>No, I'll set it up myself</strong>
+          <small>Windows stays how it is, you pick Setsu Mix in each app</small>
+        </button>
+      </div>
+    );
   } else if (id === "obs") {
     const what = { music: "your music", voice: "your friends", system: "Windows sounds" }[unwanted];
     title = task ? "Your viewers get their own mix" : `Your viewers don't hear ${what}, but you still do`;
@@ -305,17 +345,27 @@ export default function Scene({ c, id, state, demo, change, nudge }: { c: Ctx; i
     over = <Apps c={c} />;
   } else {
     title = c.made ? "Setsu Mix is on" : c.locked ? "This is your Mix tab" : "This will be your Mix tab";
-    sub = c.made && !c.todo.length ? "That's all. Have fun." : "Click a mix to see what's in it and how loud each part is.";
+    sub = c.made && !c.todo.length ? "That's all. Have fun." : "Click a mix to see what's in it. With + you can add more mixes, sources and mics later.";
     places.page = { x: 0.5, y: 0.5, w: 0.96, h: 1 };
     // the order the tab has them in
-    (["headphones", "stream", "fx"] as MixKey[]).filter((m) => mixes.includes(m)).forEach((m, i) => {
+    const cards = (["headphones", "stream", "fx"] as MixKey[]).filter((m) => mixes.includes(m));
+    cards.forEach((m, i) => {
       places[m] = { at: ["page", "tl", 132 + i * 242, 94], w: 224, h: 48 };
       places["t:" + m] = { at: ["page", "tl", 132 + i * 242, 34], w: 224, h: 40 };
     });
     strips(shows, 0.5);
     // no more cables, from here on it is the mix tab
     cables.length = 0;
-    inside(shows, have).forEach((s, i) => (places["s:" + s] = { at: ["page", "l", 76 + i * 122, 62], w: 112, h: 0.72 }));
+    const feed = inside(shows, have);
+    // all seven and the + have to fit the smallest window
+    const wide = feed.length > 5 ? 110 : 122;
+    const strip = (i: number): Place => ({ at: ["page", "l", 20 + (wide - 10) / 2 + i * wide, 62], w: wide - 10, h: 0.72 });
+    feed.forEach((s, i) => (places["s:" + s] = strip(i)));
+    places.adds = strip(feed.length);
+    places.addmix = { at: ["page", "tl", 20 + cards.length * 242 + 70, 94], w: 140, h: 48 };
+    places["t:own"] = { at: ["page", "tl", 20 + cards.length * 242 + 70, 34], w: 140, h: 40 };
+    // over whatever has room next to the button
+    if (telling) places.told = told.what === "mix" ? { at: ["addmix", "b", 0, 72] } : { at: ["adds", ...(feed.length > 4 ? (["l", -146] as const) : (["r", 146] as const)), told.what === "mic" ? 110 : -40] };
   }
 
   const things: Thing[] = [];
@@ -387,7 +437,7 @@ export default function Scene({ c, id, state, demo, change, nudge }: { c: Ctx; i
       m,
       <div className="smo-card" style={tint(m === "headphones" ? colors.headphones : MIXES[m].color)}>
         {id === "map" ? (
-          <button className="sm-card" data-selected={shows === m} aria-pressed={shows === m} style={{ "--amount": "100%" } as CSSProperties} onClick={() => (setOpen(m), setPicked(true))}>
+          <button className="sm-card" data-selected={shows === m} aria-pressed={shows === m} style={{ "--amount": "100%" } as CSSProperties} onClick={() => (setOpen(m), setPicked(true), setTelling(false))}>
             <span className="sm-card-tile">
               {m === "headphones" && c.outputLook ? <MicArt look={c.outputLook} /> : <Icon name={MIXES[m].icon} />}
             </span>
@@ -413,7 +463,39 @@ export default function Scene({ c, id, state, demo, change, nudge }: { c: Ctx; i
       </div>,
       3,
     );
+  thing("star1", <Default what="speaker" />, 3);
+  thing("star2", <Default what="mic" />, 3);
   thing("empty", <div className="smo-empty" />);
+  // the buttons of the mix tab, here they only say where to find them
+  thing(
+    "addmix",
+    <button className="sm-add smo-add" onClick={() => tell("mix")}>
+      <Plus /> New mix
+    </button>,
+    3,
+  );
+  thing(
+    "adds",
+    <div className="smo-adds">
+      {(["source", "mic"] as const).map((what) => (
+        <button key={what} className="sm-strip sm-ghost" onClick={() => tell(what)}>
+          <span className="sm-plus">
+            <Plus />
+          </span>
+          <strong>{what === "mic" ? "Add a mic" : "New source"}</strong>
+        </button>
+      ))}
+    </div>,
+    3,
+  );
+  thing(
+    "told",
+    <div className="smo-told" role="status" key={told.n}>
+      <strong>This is just a demo</strong>
+      {{ mix: "In the real Mix tab this button makes a new mix, as many as you want.", source: "In the real Mix tab this button makes a new source. Then you drag apps onto it.", mic: "In the real Mix tab this button adds a second mic." }[told.what]}
+    </div>,
+    7,
+  );
   thing("top", <Side name="Mix" what="all of it together" />);
   thing("low", <Side name="Sources" what="one volume each" />);
   thing("mic", <Pic look={c.look} color={colors.mic} off={draft.mic === null} />, 2);
@@ -449,6 +531,7 @@ export default function Scene({ c, id, state, demo, change, nudge }: { c: Ctx; i
   thing("t:headphones", <Note who="What you hear" how={`Plays on your ${ears}`} />, 2);
   thing("t:fx", <Note who="What your friends hear" how={`Your mic in ${c.voiceApp}`} />, 2);
   thing("t:stream", <Note who="What your viewers hear" how="Goes into OBS" />, 2);
+  thing("t:own", <Note who="Your own" how="Any mix you like" />, 2);
   thing("obs", <div className="smo-obs">OBS</div>);
   thing("pboard", <PlugBody id="pboard" label={task ? "Soundboard, not in the mix. Press to put it in" : "Soundboard, in the mix"} targets={["fx"]} go={(t) => change({ board: !!t })} tap={() => change({ board: !demo.board })} />, 6);
 
@@ -476,6 +559,15 @@ function Pic({ look, color, off }: { look: string; color: string; off?: boolean 
     <div className="smo-pic" style={tint(color)} data-off={off}>
       <i />
       {look ? <MicArt look={look} /> : <Icon name="speaker" size={64} />}
+    </div>
+  );
+}
+
+// the star of the mix tab, with its name
+function Default({ what }: { what: string }) {
+  return (
+    <div className="smo-default">
+      <Star /> Default {what}
     </div>
   );
 }

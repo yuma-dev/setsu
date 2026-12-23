@@ -2,6 +2,7 @@
    the top 38px stay free because windows draws its buttons there */
 dialog.smo { position: fixed; inset: 0; width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; border: 0; padding: 0 24px 20px; display: grid; grid-template: 38px auto minmax(0, 1fr) auto / minmax(0, 1fr); gap: 0; user-select: none; }
 .smo::backdrop { background: #050608; }
+.smo-bar b { margin-left: 10px; padding: 2px 8px; border-radius: 6px; font-weight: 600; color: #14110b; background: #ffc64f; }
 .smo-bar { display: flex; align-items: center; font-size: 12px; font-weight: 600; color: var(--t2); -webkit-app-region: drag; }
 :where(.smo) :is(h1, h2, p, ul, ol) { margin: 0; padding: 0; list-style: none; }
 .smo-words { min-height: 104px; padding-top: 14px; text-align: center; animation: smo-in 0.3s ease-out; }
@@ -49,7 +50,7 @@ dialog.smo { position: fixed; inset: 0; width: 100vw; height: 100vh; max-width: 
 .smo-app > span { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 12px; color: var(--tint); background: color-mix(in srgb, var(--tint) 9%, #15161a); border: 0.5px solid rgba(255, 255, 255, 0.1); box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45); }
 .smo-app img { border-radius: 6px; }
 .smo-app small { position: absolute; top: 100%; margin-top: 5px; }
-.smo-stage:not([data-step="pile"], [data-step="split"], [data-step="voice"]) .smo-app:not(.smo-lost) small, .smo-stage[data-step="voice"] .smo-thing:not([data-thing="voice0"]) .smo-app small { display: none; }
+.smo-stage:not([data-step="pile"], [data-step="split"], [data-step="voice"], [data-step="defaults"]) .smo-app:not(.smo-lost) small, .smo-stage[data-step="voice"] .smo-thing:not([data-thing="voice0"]) .smo-app small { display: none; }
 .smo-stage[data-step="voice"] .smo-app small { top: auto; bottom: 100%; margin: 0 0 4px; }
 .smo-lost { cursor: grab; touch-action: none; }
 .smo-lost:active { cursor: grabbing; }
@@ -93,6 +94,14 @@ dialog.smo { position: fixed; inset: 0; width: 100vw; height: 100vh; max-width: 
 .smo-note { width: 100%; display: grid; gap: 2px; padding-left: 3px; }
 .smo-note strong { font-size: 13.5px; font-weight: 650; white-space: nowrap; }
 .smo-note small { overflow: hidden; text-overflow: ellipsis; }
+:where(.sm) .smo-thing > .smo-add { width: 100%; height: 100%; gap: 8px; font-size: 13px; font-weight: 550; }
+.smo-adds { width: 100%; height: 100%; display: flex; flex-direction: column; gap: 10px; }
+:where(.sm) .smo-adds .sm-ghost { width: 100%; max-width: none; min-width: 0; min-height: 0; padding: 4px; }
+.smo-adds .sm-plus { flex: none; }
+.smo-adds strong { white-space: nowrap; }
+:where(.sm) .smo-adds .sm-ghost + .sm-ghost { flex: 0 0 27%; }
+.smo-told { width: 220px; padding: 11px 13px; border-radius: 12px; border: 0.5px solid rgba(255, 255, 255, 0.24); background: #1b1c22; box-shadow: 0 14px 40px rgba(0, 0, 0, 0.7); font-size: 13px; line-height: 1.4; color: var(--t2); animation: smo-in 0.25s ease-out; }
+.smo-told strong { display: block; margin-bottom: 2px; color: var(--t1); }
 .smo-obs { padding: 14px 26px; border-radius: 14px; border: 0.5px solid rgba(255, 255, 255, 0.24); background: #14151a; font-size: 21px; font-weight: 750; letter-spacing: -0.02em; }
 .smo-end { min-width: 96px; padding: 10px 12px; display: grid; justify-items: center; gap: 4px; border-radius: 14px; background: color-mix(in srgb, var(--tint) 10%, #0b0c0f); color: var(--tint); }
 .smo-end small { color: var(--t1); }
@@ -149,6 +158,12 @@ dialog.smo { position: fixed; inset: 0; width: 100vw; height: 100vh; max-width: 
 .smo-ask button:hover { background: rgba(255, 255, 255, 0.1); }
 .smo-ask button[aria-pressed="true"] { border-color: #fff; }
 
+.smo-allow { inset: 60% 0 auto; }
+:where(.sm) .smo-allow button { height: 92px; padding: 0 26px; display: grid; place-content: center; gap: 5px; }
+.smo-allow small { font-weight: 450; }
+.smo-default { display: flex; align-items: center; gap: 6px; padding: 5px 11px 5px 9px; border-radius: 99px; font-size: 12.5px; font-weight: 600; white-space: nowrap; color: #14110b; background: #ffd479; }
+.smo-default svg { width: 12px; height: 12px; fill: currentColor; }
+
 /* on the last page, what to set in the other apps */
 .smo-todo { position: absolute; inset: 0; z-index: 3; display: flex; justify-content: center; align-items: center; gap: 18px; padding-bottom: 5%; animation: smo-in 0.35s 0.2s ease-out backwards; }
 .smo-todo section { width: 400px; height: 330px; display: flex; flex-direction: column; padding: 20px; border-radius: 18px; border: 0.5px solid color-mix(in srgb, var(--tint) 40%, transparent); background: color-mix(in srgb, var(--tint) 7%, #0b0c0f); transition: opacity 0.3s; }
@@ -202,6 +217,7 @@ dialog.smo { position: fixed; inset: 0; width: 100vw; height: 100vh; max-width: 
   .smo-choices { gap: 4px; }
   :where(.sm) .smo-choices button { height: 40px; }
   :where(.sm) .smo-ask button { height: 72px; }
+  :where(.sm) .smo-allow button { padding: 0 16px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
