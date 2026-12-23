@@ -1,10 +1,12 @@
 import { useState, type KeyboardEvent, type ReactNode } from "react";
-import { Check } from "lucide-react";
+import { Check, Search } from "lucide-react";
+import Icon from "../Icon";
 import MicPicker from "../MicPicker";
-import { MicArt } from "../mics";
-import { micLookFor } from "../model";
-import { AppIcon, Tile, tint } from "../parts";
-import { MIXES, SOURCES, plain, type Device } from "./plan";
+import { MODELS, fullName, micFor, micOf, suggestMics } from "../micLibrary";
+import { MicArt, codeOf, micLookOf } from "../mics";
+import { PALETTE, micLookFor } from "../model";
+import { Tile, tint } from "../parts";
+import { plain, type Device } from "./plan";
 import type { Ctx } from "./Onboarding";
 
 // arrows walk through a radio group, tab leaves it
@@ -36,110 +38,107 @@ function Choices({ label, list, picked, pick, art, extra }: { label: string; lis
   );
 }
 
-export function GearLists({ c }: { c: Ctx }) {
-  const { draft, set, setup } = c;
-  const [picture, setPicture] = useState(false);
+function Colors({ color, pick }: { color: string; pick(color: string): void }) {
+  return (
+    <div className="smo-colors" role="radiogroup" aria-label="Colour" onKeyDown={arrows}>
+      {PALETTE.map((c, i) => (
+        <button key={c} role="radio" aria-checked={c === color} aria-label={`Colour ${i + 1}`} tabIndex={c === color || (!i && !PALETTE.includes(color)) ? 0 : -1} style={{ background: c }} onClick={() => pick(c)} />
+      ))}
+    </div>
+  );
+}
+
+// the pictures it could be, right under the big one. the name of the device picks one, this shows that
+// there are others. `plain` is the picture when the name says nothing
+function Pictures({ device, headset, look, plain: none, color, pick }: { device: string; headset: boolean; look: string; plain: string; color: string; pick(look: string): void }) {
+  const [all, setAll] = useState(false);
+  const known = micFor(device);
+  const found = known ? micLookOf(known) : "";
+  const fits = [...new Set([found || none, ...suggestMics(device, headset).map(micLookOf)])].slice(0, 6);
+  // one from the big list or built. it stays in the row when another is picked, so nothing jumps
+  const [own, setOwn] = useState(fits.includes(look) ? null : look);
+  const row = own === null || fits.includes(own) ? fits : [own, ...fits.slice(0, 5)];
+  const nameOf = (l: string) => (!l ? "Speakers" : codeOf(l) ? "Your own" : fullName(micOf(l)));
+  const guess = !found && !!none && look === none;
+  return (
+    <>
+      <div className="smo-shelf">
+        <p aria-live="polite">
+          {guess ? <strong>Which one is yours?</strong> : <strong>{nameOf(look)}</strong>}
+          {!look ? ", or is it a headset?" : look === found ? " found by its name" : null}
+        </p>
+        <div role="radiogroup" aria-label="Picture" onKeyDown={arrows}>
+          {row.map((l) => (
+            <button key={l} role="radio" aria-checked={l === look} aria-label={nameOf(l)} title={nameOf(l)} tabIndex={l === look ? 0 : -1} onClick={() => pick(l)}>
+              {l ? <MicArt look={l} /> : <Icon name="speaker" size={24} />}
+            </button>
+          ))}
+          <button className="smo-all" onClick={() => setAll(true)}>
+            <Search />
+            <span>All {MODELS.length}</span>
+          </button>
+        </div>
+      </div>
+      {all ? <MicPicker look={look || "headset"} name={plain(device)} device={device} color={color} pick={(l) => (setOwn(l), pick(l))} close={() => setAll(false)} /> : null}
+    </>
+  );
+}
+
+export function Phones({ c }: { c: Ctx }) {
+  const { draft, set } = c;
+  const { output, phones } = draft;
+  return (
+    <div className="smo-gear" style={tint(c.colors.headphones)}>
+      {output ? <Pictures key={output.id} device={output.name} headset look={c.outputLook} plain={c.outputPlain} color={c.colors.headphones} pick={(look) => set({ phones: { ...phones, look } })} /> : null}
+      <Colors color={c.colors.headphones} pick={(color) => set({ phones: { ...phones, color } })} />
+      {c.outputs.length ? (
+        <Choices
+          label="What you listen on"
+          list={c.outputs}
+          picked={output?.id}
+          pick={(d) => d.id !== output?.id && set({ output: { id: d.id, name: d.name }, phones: { color: phones.color } })}
+          art={(d) => {
+            const known = micFor(d.name);
+            if (!known) return <Tile icon={/speaker|lautsprecher/i.test(d.name) ? "speaker" : /nvidia|amd|display|hdmi|\btv\b/i.test(d.name) ? "tv" : "headphones"} color={c.colors.headphones} size={30} />;
+            return (
+              <span className="sm-micart sm-micart-sm">
+                <MicArt look={micLookOf(known)} />
+              </span>
+            );
+          }}
+        />
+      ) : (
+        <p>Windows shows none right now. Plug one in, or pick it later.</p>
+      )}
+    </div>
+  );
+}
+
+export function Mics({ c }: { c: Ctx }) {
+  const { draft, set } = c;
   const mic = draft.mic;
   return (
-    <div className="smo-gear">
-      <div style={tint(SOURCES.mic.color)}>
-        {setup.mics ? (
-          <Choices
-            label="Your mic"
-            list={setup.mics}
-            picked={mic && mic.id}
-            pick={(d) => d.id !== mic?.id && set({ mic: { id: d.id, name: d.name } })}
-            art={(d) => (
-              <span className="sm-micart sm-micart-sm">
-                <MicArt look={micLookFor(d.name, {})} />
-              </span>
-            )}
-            extra={
-              <button role="radio" aria-checked={mic === null} tabIndex={mic === null || !setup.mics.length ? 0 : -1} onClick={() => set({ mic: null })}>
-                <Tile icon="mic" color="#8d8d97" size={30} />
-                <span>I have no mic</span>
-                {mic === null ? <Check /> : null}
-              </button>
-            }
-          />
-        ) : (
-          <p>{setup.installed ? "Looking for your mics" : "They show up here once Setsu Mix is installed"}</p>
+    <div className="smo-gear" style={tint(c.colors.mic)}>
+      {mic ? <Pictures key={mic.id} device={mic.name} headset={/head|kopfh|ear|buds/i.test(mic.name)} look={c.look} plain={micLookFor(mic.name, {})} color={c.colors.mic} pick={(look) => set({ mic: { ...mic, look } })} /> : null}
+      <Colors color={c.colors.mic} pick={(color) => mic && set({ mic: { ...mic, color } })} />
+      <Choices
+        label="Your mic"
+        list={c.mics ?? []}
+        picked={mic && mic.id}
+        pick={(d) => d.id !== mic?.id && set({ mic: { id: d.id, name: d.name, color: mic?.color } })}
+        art={(d) => (
+          <span className="sm-micart sm-micart-sm">
+            <MicArt look={micLookFor(d.name, {})} />
+          </span>
         )}
-        {mic ? (
-          <button className="sm-link" onClick={() => setPicture(true)}>
-            Looks different?
+        extra={
+          <button role="radio" aria-checked={mic === null} tabIndex={mic === null || !c.mics?.length ? 0 : -1} onClick={() => set({ mic: null })}>
+            <Tile icon="mic" color="#8d8d97" size={30} />
+            <span>I have no mic</span>
+            {mic === null ? <Check /> : null}
           </button>
-        ) : null}
-      </div>
-      <div style={tint(MIXES.headphones.color)}>
-        {setup.outputs.length ? (
-          <Choices
-            label="Your headphones or speakers"
-            list={setup.outputs}
-            picked={draft.output}
-            pick={(d) => set({ output: d.id })}
-            art={(d) => <Tile icon={/speaker|lautsprecher/i.test(d.name) ? "speaker" : /nvidia|amd|display|hdmi|\btv\b/i.test(d.name) ? "tv" : "headphones"} color={MIXES.headphones.color} size={30} />}
-          />
-        ) : (
-          <p>{setup.installed ? "Windows has none right now. You can pick them later in the Mix tab" : "They show up here once Setsu Mix is installed"}</p>
-        )}
-      </div>
-      {picture && mic ? <MicPicker look={c.look} name={plain(mic.name)} device={mic.name} color={SOURCES.mic.color} pick={(look) => set({ mic: { ...mic, look } })} close={() => setPicture(false)} /> : null}
-    </div>
-  );
-}
-
-function Plugged({ into, device, color = "#c9c9d2", note }: { into: string; device: string; color?: string; note?: string }) {
-  return (
-    <div className="smo-plugged" style={tint(color)}>
-      <span>{into}</span>
-      <i />
-      <b>{device}</b>
-      {note ? <small>{note}</small> : null}
-    </div>
-  );
-}
-
-export function SetOnce({ c }: { c: Ctx }) {
-  const { setup } = c;
-  const voice = setup.found?.voice ?? [];
-  const fx = { device: MIXES.fx.windows, color: MIXES.fx.color };
-  const speaks = c.have.includes("mic") || c.have.includes("effects");
-  return (
-    <div className="smo-once">
-      <section>
-        <header>
-          {voice.length ? voice.slice(0, 2).map((a) => <AppIcon key={a.path} path={a.path} size={34} />) : <Tile icon="chat" color={SOURCES.voice.color} size={34} />}
-          <h2>{voice.length ? voice.slice(0, 2).map((a) => a.name).join(", ") : "Discord"}</h2>
-        </header>
-        {speaks ? <Plugged into="Input" {...fx} note="or Default" /> : null}
-        <Plugged into="Output" device="Default" note="not your headset" />
-      </section>
-      <section>
-        <header>
-          <Tile icon="game" color={SOURCES.games.color} size={34} />
-          <h2>Voice chat in games</h2>
-        </header>
-        {speaks ? <Plugged into="Mic" {...fx} note="or Default" /> : null}
-        <Plugged into="Speaker" device="Default" />
-      </section>
-      <section>
-        <header>
-          <Tile icon="radio" color={MIXES.stream.color} size={34} />
-          <h2>OBS</h2>
-        </header>
-        <Plugged into="Mic/Aux" device={MIXES.stream.windows} color={MIXES.stream.color} />
-        <Plugged into="Desktop Audio" device="Disabled" note="no other audio source" />
-      </section>
-      <section>
-        <header>
-          <Tile icon="monitor" color={SOURCES.system.color} size={34} />
-          <h2>Everything else</h2>
-        </header>
-        <Plugged into="Output" device="Default" note="wrong place? drag the app" />
-        <Plugged into="Windows" device="Already set" />
-      </section>
-      <p>Routing in the Mix tab shows all of it as one table, if you like tables.</p>
+        }
+      />
     </div>
   );
 }

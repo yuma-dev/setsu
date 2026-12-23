@@ -80,6 +80,8 @@ export interface Mix {
   look: Look;
   level: number;
   muted: boolean;
+  /** the user's headset instead of the icon, a mic look */
+  picture?: string;
   /** virtual device id, for rename and remove */
   device?: string;
   /** what windows calls it */
@@ -186,7 +188,8 @@ export function derive(model: Raw, settings: Raw): MixState {
       id: m.id, kind, device, look,
       windows: String(devices.find((d) => d.spec?.id === device)?.spec?.name ?? m.name),
       name: look.name || (kind === "custom" ? String(m.name).replace("Nomalized", "Normalized") : name),
-      icon: look.icon || icon,
+      picture: look.icon?.startsWith("mic-") ? look.icon.slice(4) : undefined,
+      icon: look.icon && !look.icon.startsWith("mic-") ? look.icon : icon,
       color: readable(look.color || color),
       level: pct(m.level), muted: !!m.isMuted,
       output: selected[key] ?? "",
@@ -202,7 +205,8 @@ export function derive(model: Raw, settings: Raw): MixState {
     if (hardware && !c.isAvailable) continue;
     const look: Look = looks[c.id] ?? {};
     const sends: Record<string, Send> = {};
-    for (const s of c.mixes ?? []) sends[s.id] = { level: pct(s.level), muted: !!s.isMuted };
+    // the engine keeps the sends into a stream mix that was never made
+    for (const s of c.mixes ?? []) if (mixes.some((m) => m.id === s.id)) sends[s.id] = { level: pct(s.level), muted: !!s.isMuted };
     const strip = hardware ? stripIndex(c.id) : undefined;
     const rack: Source["rack"] = hardware
       ? (settings?.strips?.[strip!]?.rack ?? []).map((e: Raw) => ({ name: base(String(e.path ?? e.name ?? "Effect")), enabled: !!e.enabled }))

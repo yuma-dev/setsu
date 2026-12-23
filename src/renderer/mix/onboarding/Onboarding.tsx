@@ -1,10 +1,12 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, LoaderCircle } from "lucide-react";
 import { micFor } from "../micLibrary";
 import { micLookFor } from "../model";
 import { micLookOf } from "../mics";
-import Scene from "./scenes";
-import { ORDER, fresh, plain, planOf, restore, store, type Draft, type InstallResult, type Setup, type SourceKey } from "./plan";
+import { useAppIcon } from "../parts";
+import Scene, { START, todo, type Demo } from "./scenes";
+import { GROUPS, MIXES, ORDER, SOURCES, fresh, plain, planOf, restore, store, type Device, type Draft, type Found, type Group, type InstallResult, type Setup, type SourceKey } from "./plan";
+import { useDevices } from "./useDevices";
 import "../mix.css";
 import "./onboarding.css";
 
@@ -17,13 +19,22 @@ export interface Ctx {
   set(next: Partial<Draft>): void;
   /** nothing to choose, a replay or already created */
   locked: boolean;
+  /** created just now */
+  made: boolean;
   have: SourceKey[];
+  mics: Device[] | null;
+  outputs: Device[];
   look: string;
   micName: string;
   /** picture of the headphones, empty for speakers */
   outputLook: string;
+  /** the one from the device name alone */
+  outputPlain: string;
+  colors: { mic: string; headphones: string };
   /** the voice app on this pc, Discord if there is none */
   voiceApp: string;
+  /** do you stream */
+  answer(yes: boolean): void;
 }
 
 const headset = (name: string) => {
@@ -31,31 +42,49 @@ const headset = (name: string) => {
   if (known?.kind === "headset") return micLookOf(known);
   return /head|kopfh|ear|buds/i.test(name) ? "headset" : "";
 };
+// the same device again, by id or by name
+const same = (list: Device[], d: { id: string; name: string } | null | undefined) => d && (list.find((l) => l.id === d.id) ?? list.find((l) => l.name === d.name));
+const theOne = (list: Device[]) => list.find((d) => d.isDefault) ?? (list.length === 1 ? list[0] : undefined);
+
+// says which apps have a picture, the ones without go last
+function Probe({ path, has }: { path: string; has(path: string): void }) {
+  const src = useAppIcon(path);
+  useEffect(() => {
+    if (src) has(path);
+  }, [src]);
+  return null;
+}
 
 type Phase = "idle" | "running" | "restart" | "failed";
 const STEPS = [
-  ["pile", "One sound"],
+  ["phones", "Headphones"],
+  ["mic", "Mic"],
+  ["pile", "One volume"],
   ["split", "Sources"],
-  ["listeners", "Mixes"],
-  ["install", "Install"],
-  ["gear", "Mic and headphones"],
   ["sort", "Your apps"],
   ["unknown", "Unknown apps"],
-  ["voice", "Your voice"],
-  ["stream", "OBS"],
+  ["you", "Your mix"],
+  ["voice", "Your friends"],
+  ["ask", "Streaming"],
+  ["obs", "OBS"],
   ["map", "Your setup"],
-  ["apps", "Set this once"],
 ] as const;
 export type StepId = (typeof STEPS)[number][0];
 
 export default function Onboarding({ setup: given, close, replay = false }: { setup: Setup; close(): void; replay?: boolean }) {
-  // discord first, it is the one the pictures talk about
+  const [pictured, setPictured] = useState<ReadonlySet<string>>(new Set());
+  const has = useCallback((path: string) => setPictured((all) => new Set(all).add(path)), []);
+  // discord first, it is the one the pictures talk about, then what has an icon
   const setup = useMemo(() => {
-    const discord = (a: { name: string }) => Number(/discord/i.test(a.name));
-    return given.found ? { ...given, found: { ...given.found, voice: [...given.found.voice].sort((a, b) => discord(b) - discord(a)) } } : given;
-  }, [given]);
+    if (!given.found) return given;
+    const rank = (a: Found) => Number(/discord/i.test(a.name)) * 2 + Number(pictured.has(a.path));
+    const found = Object.fromEntries(GROUPS.map((g) => [g, [...(given.found![g] ?? [])].sort((a, b) => rank(b) - rank(a))])) as Record<Group, Found[]>;
+    return { ...given, found };
+  }, [given, pictured]);
   const dialog = useRef<HTMLDialogElement>(null);
-  const [draft, setDraft] = useState<Draft>(() => (replay ? fresh(setup.current) : restore()));
+  const [draft, setDraft] = useState<Draft>(() => (replay ? { ...fresh(given.current), step: "pile", seen: ["pile"] } : restore()));
+  const [demo, setDemo] = useState<Demo>(START);
+  const [show, setShow] = useState(false);
   const [phase, setPhase] = useState<Phase>("idle");
   const [note, setNote] = useState("");
   const [made, setMade] = useState<"no" | "busy" | "yes">("no");
@@ -70,41 +99,54 @@ export default function Onboarding({ setup: given, close, replay = false }: { se
     if (!dialog.current?.open) dialog.current?.showModal();
   }, []);
 
+  const early = useDevices(!replay && (!setup.mics || !setup.outputs.length));
+  const mics = setup.mics ?? early?.mics ?? null;
+  const outputs = setup.outputs.length ? setup.outputs : early?.outputs ?? [];
   // the one windows uses, or the only one. a saved one that is gone has to be picked again
   useEffect(() => {
-    if (locked || !setup.mics) return;
-    const all = setup.mics;
-    const lost = !!draft.mic && !all.some((m) => m.id === draft.mic!.id);
-    if (draft.mic !== undefined && !lost) return;
-    const first = all.find((m) => m.isDefault) ?? (all.length === 1 ? all[0] : undefined);
-    if (first || lost) set({ mic: first && { id: first.id, name: first.name } });
-  }, [setup.mics, locked]);
+    if (locked || !mics || draft.mic === null) return;
+    const now = same(mics, draft.mic);
+    if (now && now.id === draft.mic?.id) return;
+    const next = now ?? theOne(mics);
+    if (next || draft.mic) set({ mic: next && { ...(now ? draft.mic : { color: draft.mic?.color }), id: next.id, name: next.name } });
+  }, [mics, locked]);
   useEffect(() => {
-    const all = setup.outputs;
-    if (locked || !all.length || all.some((o) => o.id === draft.output)) return;
-    set({ output: (all.find((o) => o.isDefault) ?? (all.length === 1 ? all[0] : undefined))?.id });
-  }, [setup.outputs, locked]);
+    if (locked || !outputs.length) return;
+    const now = same(outputs, draft.output);
+    if (now && now.id === draft.output?.id) return;
+    const next = now ?? theOne(outputs);
+    if (next || draft.output) set({ output: next && { id: next.id, name: next.name } });
+  }, [outputs, locked]);
 
   const have = ORDER.filter((s) => (s === "system" ? true : s === "mic" ? draft.mic !== null : draft.sources[s]));
-  const output = setup.outputs.find((o) => o.id === draft.output);
-  const c: Ctx = {
-    setup, draft, set, locked, have,
-    look: draft.mic?.look ?? micLookFor(draft.mic?.name ?? "", {}),
-    micName: draft.mic ? plain(draft.mic.name) : "Your mic",
-    outputLook: output ? headset(output.name) : "headset",
-    voiceApp: setup.found?.voice[0]?.name ?? "Discord",
-  };
+  const output = same(outputs, draft.output) ?? draft.output;
 
-  // no mic, no voice step. picking and installing are over once it is locked
+  // no mic, no friends to hear it. picking is over once it is locked
   const ready = setup.installed || locked;
-  const steps = STEPS.filter(([id]) => !(id === "voice" && draft.mic === null) && !(id === "gear" && locked) && !(id === "install" && ready && draft.step !== id));
+  const steps = STEPS.filter(([id]) => !(id === "voice" && draft.mic === null) && !((id === "phones" || id === "mic") && locked) && !(id === "obs" && !draft.stream));
   const at = Math.max(0, steps.findIndex(([id]) => id === draft.step));
   const step = steps[at][0];
-  const go = (to: number) => set({ step: steps[to][0], seen: [...new Set([...draft.seen, steps[to][0]])] });
-  useEffect(() => document.getElementById("smo-title")?.focus(), [step]);
+  const visit = (id: StepId, more?: Partial<Draft>) => setDraft((d) => ({ ...d, ...more, step: id, seen: [...new Set([...d.seen, id])] }));
+  const go = (to: number) => visit(steps[to][0]);
+  useEffect(() => {
+    setShow(false);
+    document.getElementById("smo-title")?.focus();
+  }, [step]);
 
-  const missing = setup.mics && draft.mic === undefined ? "Pick your mic" : setup.outputs.length && !draft.output ? "Pick your headphones" : "";
+  const c: Ctx = {
+    setup, draft, set, locked, have, mics, outputs,
+    made: made === "yes",
+    look: draft.mic?.look ?? micLookFor(draft.mic?.name ?? "", {}),
+    micName: draft.mic ? plain(draft.mic.name) : "Your mic",
+    outputPlain: output?.name ? headset(output.name) : "headset",
+    outputLook: draft.phones.look ?? (output?.name ? headset(output.name) : "headset"),
+    colors: { mic: draft.mic?.color ?? SOURCES.mic.color, headphones: draft.phones.color ?? MIXES.headphones.color },
+    voiceApp: setup.found?.voice[0]?.name ?? "Discord",
+    answer: (stream) => visit(stream ? "obs" : "map", { stream }),
+  };
+  const missing = mics && draft.mic === undefined ? ["Pick your mic", "mic"] : outputs.length && !draft.output ? ["Pick your headphones", "phones"] : null;
   const busy = made === "busy";
+  const task = todo(step, demo);
 
   async function install() {
     setPhase("running");
@@ -114,15 +156,17 @@ export default function Onboarding({ setup: given, close, replay = false }: { se
     else if (r.cancelled) setNote("Cancelled at the Windows prompt. Nothing changed.");
     else if (!r.ok) setNote(r.error || "The install failed.");
     setPhase(r.restartWindows ? "restart" : r.ok ? "idle" : "failed");
+    // it is on now, so the one volume comes apart. not if the user went ahead meanwhile
+    if (r.ok && !r.restartWindows) setDraft((d) => (d.step === "pile" ? { ...d, step: "split", seen: [...new Set([...d.seen, "split"])] } : d));
   }
   async function create() {
     setMade("busy");
     setFailed("");
     try {
-      await setup.finish(planOf(draft));
+      // the one on screen, picked or found by name
+      await setup.finish(planOf({ ...draft, phones: { look: c.outputLook || undefined, color: draft.phones.color } }));
       store(null);
       setMade("yes");
-      setDraft((d) => ({ ...d, step: "apps", seen: STEPS.map(([id]) => id) }));
     } catch (e) {
       setFailed((e as Error).message || "That did not work.");
       setMade("no");
@@ -130,25 +174,36 @@ export default function Onboarding({ setup: given, close, replay = false }: { se
   }
 
   const asks = !ready && (phase === "idle" || phase === "failed");
-  const start = { label: phase === "failed" ? "Try again" : "Install", run: () => void install() };
+  const start = { label: phase === "failed" ? "Try again" : "Turn on Setsu Mix", run: () => void install() };
   let main: { label: string; run?(): void } = at === steps.length - 1 ? { label: "Done", run: close } : { label: "Next", run: () => go(at + 1) };
-  if (step === "install" && asks) main = start;
-  if (step === "gear" && missing) main = { label: missing };
-  if (step === "map" && !locked) {
+  if (task) main = { label: "Show me", run: show ? undefined : () => setShow(true) };
+  else if (show) main = { label: "Next" };
+  else if (step === "phones" && missing?.[1] === "phones") main = { label: missing[0] };
+  else if (step === "mic" && missing?.[1] === "mic") main = { label: missing[0] };
+  else if (step === "ask" && draft.stream === undefined) main = { label: "Next" };
+  else if (step === "pile" && !locked) {
+    if (asks) main = start;
+    else if (phase === "running") main = { label: "Turning on" };
+    else if (ready) main = { label: "Turn on Setsu Mix", run: () => go(at + 1) };
+  } else if (step === "map" && !locked) {
     if (asks) main = start;
     else if (phase === "restart") main = { label: "Restart Windows first" };
     else if (!ready) main = { label: "Installing" };
-    else if (missing) main = { label: missing, run: () => go(steps.findIndex(([id]) => id === "gear")) };
-    else main = { label: busy ? "Creating" : failed ? "Try again" : "Create it", run: busy ? undefined : () => void create() };
+    // picked before the install, the engine has not named its devices yet
+    else if (!setup.mics && draft.mic) main = { label: "Looking for your mic" };
+    else if (missing) main = { label: missing[0], run: () => visit(missing[1] as StepId) };
+    else main = { label: busy ? "Starting" : failed ? "Try again" : "Finish", run: busy ? undefined : () => void create() };
   }
 
   let says = "";
   let bad = false;
   if (!locked) {
-    if (phase === "running") says = step === "install" ? "Installing. The Windows prompt can hide in the taskbar. You can go on meanwhile." : "Installing";
+    if (phase === "running") says = step === "pile" ? "Installing, up to a minute. The Windows prompt can hide in the taskbar." : "Installing";
     else if (note) [says, bad] = [note, phase === "failed"];
-    else if (step === "map") [says, bad] = [failed || (busy ? "Starting your sources and mixes" : ready ? "Your sound is gone for about 2 seconds while it starts" : "Not installed yet, Windows asks once"), !!failed];
+    else if (step === "pile" && asks) says = "Windows asks once, maybe it wants a restart.";
+    else if (step === "map") [says, bad] = [failed || (busy ? "Starting your sources and mixes" : ready ? "Your sound is gone for about 2 seconds" : "Not installed yet, Windows asks once"), !!failed];
   }
+  const ahead = step === "pile" && !ready ? (phase === "running" ? "Go on meanwhile" : phase === "restart" ? "" : "Look around first") : "";
 
   return (
     <dialog
@@ -162,10 +217,11 @@ export default function Onboarding({ setup: given, close, replay = false }: { se
         if (!busy) close();
       }}
     >
+      {given.found ? GROUPS.flatMap((g) => (given.found![g] ?? []).slice(0, 8).map((a) => <Probe key={a.path} path={a.path} has={has} />)) : null}
       <div className="smo-bar" aria-hidden>
         Setsu Mix
       </div>
-      <Scene c={c} id={step} state={busy ? "busy" : (step === "install" || step === "map") && !ready ? "ghost" : "live"} />
+      <Scene c={c} id={step} state={busy ? "busy" : "live"} demo={demo} change={(next) => setDemo((d) => ({ ...d, ...next }))} show={show} shown={() => setShow(false)} />
       <nav>
         <button className="smo-later" disabled={busy} style={{ visibility: locked && main.label === "Done" ? "hidden" : undefined }} onClick={close}>
           {locked ? "Close" : "Finish later"}
@@ -173,18 +229,18 @@ export default function Onboarding({ setup: given, close, replay = false }: { se
         <ol aria-label="Steps">
           {steps.map(([id, name], i) => (
             <li key={id}>
-              <button aria-label={name} title={name} aria-current={i === at ? "step" : undefined} data-done={i < at} disabled={busy || (!locked && !draft.seen.includes(id))} onClick={() => go(i)} />
+              <button aria-label={name} title={name} aria-current={i === at ? "step" : undefined} data-done={i < at} disabled={busy || !draft.seen.includes(id)} onClick={() => go(i)} />
             </li>
           ))}
         </ol>
         <div>
           {says ? (
-            <p role="status" data-bad={bad}>
+            <p role="status" data-bad={bad} data-up={step === "pile"}>
               {phase === "running" ? <LoaderCircle className="sm-spin" /> : null}
               {says}
             </p>
           ) : null}
-          {step === "install" && asks ? <button onClick={() => go(at + 1)}>Later</button> : null}
+          {ahead ? <button onClick={() => go(at + 1)}>{ahead}</button> : null}
           {at ? (
             <button aria-label="Back" title="Back" disabled={busy} onClick={() => go(at - 1)}>
               <ArrowLeft />

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { BRANDS, MICS, searchMics, micFor, micOf } from '../../src/renderer/mix/micLibrary.ts';
+import { BRANDS, MICS, searchMics, suggestMics, micFor, micOf } from '../../src/renderer/mix/micLibrary.ts';
 import { edge, parseNumber, qAt, response, toFreq, toX, PRESETS } from '../../src/renderer/mix/eq.ts';
 
 const pub = new URL('../../src/renderer/public/mics/', import.meta.url);
@@ -66,6 +66,17 @@ test('a mic is found by its name, a guess needs the whole name', () => {
   };
   for (const [device, id] of Object.entries(names)) assert.equal(micFor(device)?.id, id, device);
   for (const plain of ['Wave Link Mic In 1', 'Microphone (Realtek Audio)', 'Elgato Wave:XLR', 'Webcam', 'Headset Microphone (USB Audio Device)']) assert.equal(micFor(plain), undefined, plain);
+});
+
+test('the row of pictures starts with the right one', () => {
+  const ids = (device, headset) => suggestMics(device, headset).map((m) => m.id);
+  assert.equal(micFor('Headphones (G733 Gaming Headset)')?.id, ids('Headphones (G733 Gaming Headset)', true)[0]);
+  assert.equal(ids('Microphone (HyperX QuadCast S)', false)[0], micFor('Microphone (HyperX QuadCast S)').id);
+  for (const [device, headset] of [['Realtek Audio', true], ['USB Microphone', false], ['Focusrite USB Audio', false]]) {
+    const row = suggestMics(device, headset);
+    assert.equal(new Set(row).size, 6, device);
+    assert.ok(row.every((m) => (m.kind === 'headset') === headset), device);
+  }
 });
 
 test('a look saved before the new pictures still has one', () => {

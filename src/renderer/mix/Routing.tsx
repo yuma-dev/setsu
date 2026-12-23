@@ -36,7 +36,7 @@ export default function Routing({ state, onMix, onSource, onAddMix, onAddSource 
           title={"Open " + m.name + " in the mixer"}
         >
           <span className="sm-card-tile">
-            <Icon name={m.icon} />
+            {m.picture ? <MicArt look={m.picture} /> : <Icon name={m.icon} />}
           </span>
           <span className="sm-card-name">{m.name}</span>
           {m.muted ? <VolumeX className="sm-badge sm-badge-mute" aria-label="muted" /> : null}

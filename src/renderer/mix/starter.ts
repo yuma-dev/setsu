@@ -39,10 +39,13 @@ function current({ sources, mixes, outputs, autoApps }: MixState): Plan {
   const named = (name: string) => sources.some((s) => s.kind === "source" && s.device === name);
   const auto = (group: Group) => autoApps?.find((a) => a.group === group);
   const mic = sources.find((s) => s.kind === "mic");
-  const output = mixes.find((m) => m.kind === "headphones")?.output;
+  const phones = mixes.find((m) => m.kind === "headphones");
+  const output = phones?.output;
   return {
-    mic: mic ? { id: mic.id, name: mic.device, look: mic.mic } : null,
+    mic: mic ? { id: mic.id, name: mic.device, look: mic.mic, color: mic.color } : null,
     output: outputs.some((o) => o.id === output) ? output! : null,
+    phones: phones && { look: phones.picture, color: phones.color },
+    stream: mixes.some((m) => m.kind === "stream"),
     sources: {
       games: !!auto("games") || named("Games"), voice: !!auto("voice") || named("Voice Chat"), music: !!auto("music") || named("Music"),
       browser: !!auto("browser") || named("Browser"), effects: named("Effects"),

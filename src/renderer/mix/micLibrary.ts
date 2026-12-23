@@ -83,12 +83,53 @@ const GUESSES = MODELS.flatMap((mic) =>
   [...new Set([fullName(mic), mic.name, short(mic.name), ...mic.terms].map(normalize))].filter((l) => l.length > 5).map((label) => ({ mic, label })),
 ).concat(SHAPES[2].terms.slice(1).map((t) => ({ mic: SHAPES[2], label: normalize(t) })));
 
-/** the picture for a windows device name, only when that name carries a whole model name. the longest
- * one wins, a "Yeti Nano" is not a "Yeti" */
+const DULL = new Set(["usb", "wireless", "mic", "microphone", "headset", "headphones", "audio", "pro", "gaming", "plus", "gen", "mini", "sound", "rgb", "surround"]);
+const wordsOf = (name: string) =>
+  [...new Set(name.toLowerCase().replace(/\u00f8/g, "o").split(/[^a-z0-9]+/))].filter((w) => w.length > 1 && !DULL.has(w));
+const WORDS = MODELS.map((mic) => ({ mic, brand: wordsOf(mic.brand!), words: wordsOf([fullName(mic), ...mic.terms].join(" ")) }));
+const RARE = new Map<string, number>();
+for (const { words } of WORDS) for (const w of words) RARE.set(w, (RARE.get(w) ?? 0) + 1);
+
+/** models that share words with the device name, the rarest shared word counts most */
+function near(device: string) {
+  const said = new Set(wordsOf(device));
+  const all = WORDS.map((m) => ({ ...m, at: m.words.reduce((n, w) => n + (said.has(w) ? 1 / RARE.get(w)! : 0), 0) })).filter((m) => m.at);
+  // a corsair "elite" is not the arctis one
+  const named = all.filter((m) => m.brand.some((w) => said.has(w)));
+  const known = (m: MicModel) => COMMON.indexOf(m.id) + 1 || 99;
+  return (named.length ? named : all).sort((a, b) => b.at - a.at || known(a.mic) - known(b.mic));
+}
+
+/** the picture for a windows device name, when that name carries a whole model name or at least its
+ * number. the longest one wins, a "Yeti Nano" is not a "Yeti" */
 export function micFor(device: string): MicModel | undefined {
   const name = normalize(device);
   let best: MicModel | undefined;
   let length = 5;
   for (const { mic, label } of GUESSES) if (label.length > length && name.includes(label)) [best, length] = [mic, label.length];
-  return best;
+  if (best) return best;
+  // "G733 Gaming Headset", "Astro A50 Game"
+  const number = wordsOf(device).filter((w) => /^[a-z]*\d{2,}[a-z]*$/.test(w) && RARE.has(w) && RARE.get(w)! <= 4);
+  return near(device).find((m) => number.some((w) => m.words.includes(w)))?.mic;
+}
+
+// what people have the most, for a device name that says nothing. the order is the one shown
+const COMMON = [
+  "hyperx-quadcast-s", "blue-yeti", "shure-mv7-plus", "elgato-wave-3-mk2", "fifine-am8", "rode-nt-usb-plus", "hyperx-solocast", "fifine-k688", "fifine-k669", "samson-q2u",
+  "arctis-nova-7", "hyperx-cloud-ii", "logitech-g-pro-x", "razer-blackshark-v2-x", "corsair-hs80-rgb-wl", "astro-a50-x", "arctis-nova-pro-wireless", "hyperx-cloud-iii", "razer-kraken-v4-x",
+];
+// an interface never says which mic is in it
+const XLR = /xlr|scarlett|focusrite|audient|\bvolt\b|motu|rodecaster|goxlr|\bumc\d|steinberg|presonus|analogue/i;
+const COMMON_XLR = ["shure-sm7b", "rode-podmic", "shure-sm58", "audio-technica-at2020", "rode-nt1", "shure-mv7-plus"];
+
+/** what the device might look like, best first. its own picture if the name gives it away, then the
+ * ones close to that name, then the ones many people have */
+export function suggestMics(device: string, headset: boolean, count = 6): MicModel[] {
+  const own = micFor(device);
+  const kind = own ? own.kind : headset ? "headset" : "mic";
+  const xlr = !own && kind === "mic" && XLR.test(device);
+  const close = xlr ? [] : near(own ? device + " " + fullName(own) : device).filter((m) => m.mic.kind === kind).map((m) => m.mic);
+  const common = (xlr ? COMMON_XLR : COMMON).map((id) => byId.get(id)!).filter((m) => m.kind === kind);
+  // a brand with sixty mics would leave no room for the others
+  return [...new Set([...(own ? [own] : []), ...close.slice(0, count - 2), ...common, ...close])].slice(0, count);
 }

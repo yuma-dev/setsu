@@ -1,7 +1,7 @@
 // the setup a new user starts with, from what they picked in the onboarding (src/renderer/mix/onboarding)
 //
 //   Headphones Mix   system, voice chat, music, games
-//   Stream Mix       the same plus effects and the mic
+//   Stream Mix       the same plus effects and the mic, not for someone who does not stream
 //   Microphone FX    the mic plus effects, the windows default mic
 //
 // everything goes to the system source until something moves it. what is there already under the same
@@ -44,7 +44,7 @@ fn source(config: &mut Settings, name: &str, headphones: Level) -> Result<String
     Ok(id)
 }
 
-/// starter {mic: {id, name} | null, sources: {games, voice, music, browser, effects}, auto: {games, ...}}
+/// starter {mic: {id, name} | null, sources: {games, voice, music, browser, effects}, auto: {games, ...}, stream}
 pub fn apply(config: &mut Settings, body: &Value) -> Result<(), String> {
     source(config, SYSTEM, ON)?;
     for group in [Group::Voice, Group::Music, Group::Games, Group::Browser] {
@@ -65,7 +65,9 @@ pub fn apply(config: &mut Settings, body: &Value) -> Result<(), String> {
         false => None,
     };
     for (bus, name) in [(Bus::Monitor, "Headphones Mix"), (Bus::Stream, "Stream Mix")] {
-        if !config.virtual_mixer.devices.iter().any(|d| d.bus == Some(bus)) {
+        // the sends into it are set either way, for when it gets added later
+        let wanted = bus != Bus::Stream || body["stream"] != false;
+        if wanted && !config.virtual_mixer.devices.iter().any(|d| d.bus == Some(bus)) {
             let endpoint = new_endpoint(name, VirtualDirection::Output, Some(bus))?;
             config.virtual_mixer.devices.push(endpoint);
         }
@@ -160,6 +162,17 @@ mod tests {
         let before = config.clone();
         apply(&mut config, &plan()).unwrap();
         assert!(config == before);
+    }
+
+    #[test]
+    fn someone_who_does_not_stream_gets_no_stream_mix() {
+        let mut config = Settings::default();
+        let mut plan = plan();
+        plan["stream"] = json!(false);
+        apply(&mut config, &plan).unwrap();
+        assert!(!config.virtual_mixer.devices.iter().any(|d| d.bus == Some(Bus::Stream)));
+        assert_eq!(sends(&config, "Games"), (true, true));
+        assert!(config.virtual_mixer.without_stream());
     }
 
     #[test]

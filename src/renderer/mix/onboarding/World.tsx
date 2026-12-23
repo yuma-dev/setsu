@@ -1,24 +1,29 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, type PointerEvent as ReactPointer, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, type PointerEvent as ReactPointer, type ReactNode, type MutableRefObject } from "react";
 
 // things and the cables between them. every step only says where things are, they travel there from
 // wherever they were, so nothing fades into the next step with the result already in it.
 // positions are 0 to 1 over the box, one frame loop moves the dom nodes and draws all cables
 
-type Side = "l" | "r" | "t" | "b" | "c";
+type Side = "l" | "r" | "t" | "b" | "c" | "tl" | "tr";
 export interface Place {
   x?: number;
   y?: number;
   /** sits on another thing instead, px from that side */
   at?: [id: string, side: Side, dx?: number, dy?: number];
   s?: number;
+  /** px, up to 1 is a part of the box. without it the content decides */
+  w?: number;
+  h?: number;
+  /** 1 */
+  o?: number;
   /** ms */
   delay?: number;
   /** jumps there and lands, instead of gliding */
   hop?: boolean;
   /** the first time it falls in from above */
   drop?: boolean;
-  /** the first time it comes out of this thing */
-  out?: string;
+  /** the first time it is the i-th of n pieces of this thing, which is gone then */
+  out?: [id: string, i: number, n: number];
 }
 export interface Signal {
   color: string;
@@ -50,7 +55,7 @@ interface Body {
   o: number;
   tilt: number;
   squash: number;
-  from: { x: number; y: number; s: number; o: number };
+  from: { x: number; y: number; s: number; o: number; w: number; h: number };
   to: Place | null;
   key: string;
   start: number;
@@ -73,7 +78,7 @@ const GLIDE = 720;
 const GRAVITY = 1400;
 const ease = (p: number) => (p < 0.5 ? 4 * p * p * p : 1 - (-2 * p + 2) ** 3 / 2);
 const clamp = (p: number) => Math.max(0, Math.min(1, p));
-const DIR: Record<Side, [number, number]> = { l: [-1, 0], r: [1, 0], t: [0, -1], b: [0, 1], c: [0, 0] };
+const DIR: Record<Side, [number, number]> = { l: [-1, 0], r: [1, 0], t: [0, -1], b: [0, 1], c: [0, 0], tl: [-1, -1], tr: [1, -1] };
 // speech like, fixed per tick, so a tick keeps its size while it travels
 const voice = (n: number) => 0.3 + 0.7 * Math.abs(Math.sin(n * 1.7) * 0.6 + Math.sin(n * 0.61) * 0.4);
 const talks = (n: number) => Math.sin(n * 0.13) + Math.sin(n * 0.047) > -0.55;
@@ -85,9 +90,20 @@ interface Grip {
 const GripContext = createContext<Grip>({ drag() {} });
 export const useGrip = () => useContext(GripContext);
 
-export default function World({ things, places, cables, children }: { things: Thing[]; places: Record<string, Place>; cables: Cable[]; children?: ReactNode }) {
+/** for guide.ts, px from the top left of the box */
+export interface Stage {
+  box: HTMLElement;
+  hand(x: number, y: number, down: boolean): void;
+  hide(): void;
+  hold(id: string, x: number, y: number, over: string | null): void;
+  /** back to where react wants it */
+  free(id: string): void;
+}
+
+export default function World({ things, places, cables, stage, children }: { things: Thing[]; places: Record<string, Place>; cables: Cable[]; stage: MutableRefObject<Stage | null>; children?: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
+  const hand = useRef<HTMLDivElement>(null);
   const bodies = useRef(new Map<string, Body>());
   const lines = useRef(new Map<string, Line>());
   const size = useRef({ w: 1, h: 1, k: 1 });
@@ -97,7 +113,7 @@ export default function World({ things, places, cables, children }: { things: Th
   const body = (id: string) => {
     let b = bodies.current.get(id);
     if (!b) {
-      b = { el: null, w: 0, h: 0, x: 0, y: 0, s: 0.6, o: 0, tilt: 0, squash: 0, from: { x: 0, y: 0, s: 0.6, o: 0 }, to: null, key: "", start: 0, held: false };
+      b = { el: null, w: 0, h: 0, x: 0, y: 0, s: 0.6, o: 0, tilt: 0, squash: 0, from: { x: 0, y: 0, s: 0.6, o: 0, w: 0, h: 0 }, to: null, key: "", start: 0, held: false };
       bodies.current.set(id, b);
     }
     return b;
@@ -105,13 +121,16 @@ export default function World({ things, places, cables, children }: { things: Th
   const edge = (id: string, side: Side, shift = 0): [number, number] => {
     const b = body(id);
     const [dx, dy] = DIR[side];
-    return [b.x + (dx * b.w * b.s) / 2, b.y + (dy * b.h * b.s) / 2 + shift * b.h * b.s];
+    return [b.x + ((dx / 2 + (dy ? shift : 0)) * b.w) * b.s, b.y + ((dy / 2 + (dx ? shift : 0)) * b.h) * b.s];
   };
   const target = (p: Place): [number, number] => {
     if (!p.at) return [(p.x ?? 0.5) * size.current.w, (p.y ?? 0.5) * size.current.h];
     const [x, y] = edge(p.at[0], p.at[1]);
     return [x + (p.at[2] ?? 0) * size.current.k, y + (p.at[3] ?? 0) * size.current.k];
   };
+
+  const wide = (n: number) => (n <= 1 ? n * size.current.w : n * size.current.k);
+  const high = (n: number) => (n <= 1 ? n * size.current.h : n * size.current.k);
 
   paint.current = (now) => {
     const { w, h } = size.current;
@@ -141,7 +160,14 @@ export default function World({ things, places, cables, children }: { things: Th
           b.x = b.from.x + (tx - b.from.x) * p;
           b.y = b.from.y + (ty - b.from.y) * p;
           b.s = b.from.s + ((b.to.s ?? 1) - b.from.s) * p;
-          b.o = b.from.o + (1 - b.from.o) * p;
+          b.o = b.from.o + ((b.to.o ?? 1) - b.from.o) * p;
+          // real size, not scale: what is written on it keeps its size
+          if (b.to.w && b.to.h) {
+            b.w = b.from.w + (wide(b.to.w) - b.from.w) * p;
+            b.h = b.from.h + (high(b.to.h) - b.from.h) * p;
+            b.el.style.width = b.w.toFixed(1) + "px";
+            b.el.style.height = b.h.toFixed(1) + "px";
+          }
         }
       } else if (!b.held) {
         const p = still ? 1 : clamp((now - b.start) / 260);
@@ -181,8 +207,9 @@ export default function World({ things, places, cables, children }: { things: Th
       const [ax, ay, adx, ady] = spot(line.a, delay);
       const [bx, by, bdx, bdy] = spot(line.b, delay);
       const pull = Math.max(36, Math.hypot(bx - ax, by - ay) * 0.42);
-      const c1x = ax + (adx || 1) * pull, c1y = ay + ady * pull;
-      const c2x = bx + (bdx || -1) * pull, c2y = by + bdy * pull;
+      // a loose plug has no side, its cable leaves towards the other end
+      const c1x = ax + adx * pull, c1y = ay + (adx || ady ? ady : Math.sign(by - ay)) * pull;
+      const c2x = bx + bdx * pull, c2y = by + (bdx || bdy ? bdy : Math.sign(ay - by)) * pull;
       const at = (t: number): [number, number] => {
         const u = 1 - t;
         return [u * u * u * ax + 3 * u * u * t * c1x + 3 * u * t * t * c2x + t * t * t * bx, u * u * u * ay + 3 * u * u * t * c1y + 3 * u * t * t * c2y + t * t * t * by];
@@ -239,7 +266,7 @@ export default function World({ things, places, cables, children }: { things: Th
       const dpr = devicePixelRatio || 1;
       canvas.current!.width = w * dpr;
       canvas.current!.height = h * dpr;
-      for (const b of bodies.current.values()) if (b.el) [b.w, b.h] = [b.el.offsetWidth, b.el.offsetHeight];
+      for (const b of bodies.current.values()) if (b.el && !b.to?.w) [b.w, b.h] = [b.el.offsetWidth, b.el.offsetHeight];
       paint.current(performance.now());
     };
     fit();
@@ -253,11 +280,12 @@ export default function World({ things, places, cables, children }: { things: Th
     const now = performance.now();
     for (const { id } of things) {
       const b = body(id);
-      if (b.el) [b.w, b.h] = [b.el.offsetWidth, b.el.offsetHeight];
+      if (b.el && !places[id]?.w) [b.w, b.h] = [b.el.offsetWidth, b.el.offsetHeight];
     }
+    const split = new Set<Body>();
     for (const [id, b] of bodies.current) {
       const to = places[id] ?? null;
-      const key = to ? JSON.stringify([to.x, to.y, to.at, to.s]) : "";
+      const key = to ? JSON.stringify([to.x, to.y, to.at, to.s, to.w, to.h, to.o]) : "";
       if (key === b.key) continue;
       const fresh = !b.key && b.o < 0.02;
       b.key = key;
@@ -266,13 +294,20 @@ export default function World({ things, places, cables, children }: { things: Th
       if (fresh && to) {
         // straight down onto where the bin will be, not where it still is
         const bin = to.drop && to.at && places[to.at[0]];
-        const x = bin ? target(bin)[0] + (to.at![2] ?? 0) * size.current.k : to.out ? body(to.out).x : target(to)[0];
-        const y = to.out ? body(to.out).y : target(to)[1];
+        const [x, y] = bin ? [target(bin)[0] + (to.at![2] ?? 0) * size.current.k, 0] : target(to);
         [b.x, b.y, b.s, b.o] = to.drop ? [x, -60, to.s ?? 1, 0] : [x, y, (to.s ?? 1) * 0.6, 0];
+        if (to.w && to.h) [b.w, b.h] = [wide(to.w), high(to.h)];
+        const whole = to.out && bodies.current.get(to.out[0]);
+        if (whole?.o) {
+          const [, i, n] = to.out!;
+          [b.x, b.y, b.w, b.h, b.s, b.o] = [whole.x + ((i + 0.5) / n - 0.5) * whole.w * whole.s, whole.y, whole.w / n, whole.h, whole.s, 1];
+          if (!places[to.out![0]]) split.add(whole);
+        }
       }
-      b.from = { x: b.x, y: b.y, s: b.s, o: b.o };
+      b.from = { x: b.x, y: b.y, s: b.s, o: b.o, w: b.w, h: b.h };
       b.el?.toggleAttribute("inert", !to);
     }
+    for (const b of split) b.o = b.from.o = 0;
     const seen = new Set<string>();
     for (const cable of cables) {
       seen.add(cable.id);
@@ -283,7 +318,9 @@ export default function World({ things, places, cables, children }: { things: Th
       }
       line.cable = cable;
       for (const [plug, end] of [[line.a, cable.from], [line.b, cable.to]] as const) {
-        if (plug.end[0] !== end[0]) [plug.was, plug.start] = [plug.end, now];
+        // a piece of what it was in, it never got unplugged
+        if (places[end[0]]?.out?.[0] === plug.end[0]) plug.was = null;
+        else if (plug.end[0] !== end[0]) [plug.was, plug.start] = [plug.end, now];
         plug.end = end;
       }
     }
@@ -302,6 +339,38 @@ export default function World({ things, places, cables, children }: { things: Th
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
   }, [still]);
+
+  const release = (b: Body) => {
+    b.held = false;
+    b.from = { x: b.x, y: b.y, s: b.s, o: 1, w: b.w, h: b.h };
+    b.start = performance.now();
+  };
+  useLayoutEffect(() => {
+    let over: string | null = null;
+    const mark = (next: string | null) => {
+      if (over) body(over).el?.removeAttribute("data-over");
+      if (next) body(next).el?.setAttribute("data-over", "true");
+      over = next;
+    };
+    stage.current = {
+      box: box.current!,
+      hand(x, y, down) {
+        hand.current!.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+        hand.current!.dataset.down = String(down);
+        hand.current!.dataset.on = "true";
+      },
+      // also called when the whole thing closes, the cursor is gone by then
+      hide: () => void hand.current?.setAttribute("data-on", "false"),
+      hold(id, x, y, next) {
+        Object.assign(body(id), { held: true, x, y, tilt: 0, squash: 0 });
+        if (next !== over) mark(next);
+      },
+      free(id) {
+        mark(null);
+        release(body(id));
+      },
+    };
+  }, []);
 
   const grip = useMemo<Grip>(
     () => ({
@@ -325,9 +394,7 @@ export default function World({ things, places, cables, children }: { things: Th
           const to = over;
           mark(null);
           if (!moved) return;
-          b.held = false;
-          b.from = { x: b.x, y: b.y, s: b.s, o: 1 };
-          b.start = performance.now();
+          release(b);
           // a drag is not a click on whatever is under it
           const eat = (c: MouseEvent) => (c.stopPropagation(), c.preventDefault());
           window.addEventListener("click", eat, { capture: true, once: true });
@@ -368,6 +435,11 @@ export default function World({ things, places, cables, children }: { things: Th
           </div>
         ))}
         {children}
+        <div ref={hand} className="smo-hand" data-on="false" aria-hidden>
+          <svg width="26" height="30" viewBox="0 0 26 30">
+            <path d="M3 2v21.5l5.6-5 3.4 8.2 4.3-1.8-3.4-8H21z" />
+          </svg>
+        </div>
       </div>
     </GripContext.Provider>
   );

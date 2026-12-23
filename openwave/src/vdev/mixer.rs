@@ -85,6 +85,12 @@ impl Config {
         Ok(())
     }
 
+    /// headphones is there and stream is not, the user said they do not stream
+    pub fn without_stream(&self) -> bool {
+        let has = |bus| self.devices.iter().any(|d| d.bus == Some(bus));
+        has(crate::driver_mix::Bus::Monitor) && !has(crate::driver_mix::Bus::Stream)
+    }
+
     pub fn same_devices(&self, other: &Self) -> bool {
         self.devices.iter().map(|d| &d.spec).eq(other.devices.iter().map(|d| &d.spec))
     }

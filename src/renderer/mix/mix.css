@@ -63,7 +63,7 @@
 .sm-card[data-muted="true"] .sm-card-name { color: var(--t3); }
 .sm-card-tile { width: 32px; height: 32px; border-radius: 9px; background: rgba(0, 0, 0, 0.28); display: grid; place-items: center; color: var(--tint); flex: none; }
 .sm-card-tile svg { width: 16px; height: 16px; }
-.sm-card-art .sm-micpic { width: 30px; height: 30px; object-fit: contain; }
+.sm-card-tile .sm-micpic, .sm-card-art .sm-micpic { width: 30px; height: 30px; object-fit: contain; }
 .sm-card-name { font-weight: 600; font-size: 13.5px; }
 .sm-badge { width: 13px; height: 13px; color: var(--t2); }
 .sm-badge-mute { color: #ff9eae; }
@@ -72,6 +72,7 @@
 .sm-back { color: var(--t2); padding: 0 14px; }
 .sm-sep { width: 1px; align-self: stretch; margin: 8px 4px; background: var(--b); flex: none; }
 .sm-add { flex: none; width: 48px; height: 48px; border-radius: 12px; border: 0.5px dashed rgba(255, 255, 255, 0.18); color: var(--t2); }
+:where(.sm) .sm-add-stream { width: auto; padding: 0 14px; gap: 8px; font-weight: 550; }
 .sm-add:hover { color: var(--t1); border-color: rgba(255, 255, 255, 0.34); }
 .sm-seg { display: flex; flex: none; gap: 2px; padding: 4px; border-radius: 99px; border: 0.5px solid var(--b); background: rgba(255, 255, 255, 0.03); }
 .sm-seg button { height: 30px; min-width: 30px; border-radius: 99px; color: var(--t2); }

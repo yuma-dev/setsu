@@ -32,9 +32,13 @@ export interface Setup {
 }
 export interface Plan {
   /** null = no mic. look is the picture, only there when the user picked another one */
-  mic: { id: string; name: string; look?: string } | null;
+  mic: { id: string; name: string; look?: string; color?: string } | null;
   /** where Headphones plays */
   output: string | null;
+  /** colour of the Headphones mix and the picture of the headset, only what the user changed */
+  phones?: { look?: string; color?: string };
+  /** wants a mix for viewers */
+  stream?: boolean;
   sources: { games: boolean; voice: boolean; music: boolean; browser: boolean; effects: boolean };
   /** fill it with recognised apps */
   auto: Record<Group, boolean>;
@@ -65,10 +69,10 @@ export const MIXES: Record<MixKey, Card & { who: string; windows: string }> = {
   fx: { name: "Microphone FX", icon: "mic", color: "#ffc64f", who: "Your friends", windows: "Microphone FX" },
 };
 export const GROUPS: Group[] = ["games", "voice", "music", "browser"];
-export const ORDER: SourceKey[] = ["system", ...GROUPS, "effects", "mic"];
+export const ORDER: SourceKey[] = [...GROUPS, "system", "effects", "mic"];
 
 const IN: Record<MixKey, SourceKey[]> = {
-  headphones: ["system", ...GROUPS],
+  headphones: [...GROUPS, "system"],
   stream: ORDER,
   fx: ["effects", "mic"],
 };
@@ -81,32 +85,37 @@ export interface Draft {
   /** steps the user has been to, those can be jumped to */
   seen: string[];
   mic?: Plan["mic"];
-  output?: string;
+  /** by name too, the list before the install has other ids */
+  output?: { id: string; name: string };
+  phones: NonNullable<Plan["phones"]>;
+  stream?: boolean;
   sources: Plan["sources"];
-  auto: Plan["auto"];
 }
 export const fresh = (from?: Plan): Draft => ({
-  step: "pile",
-  seen: ["pile"],
+  step: "phones",
+  seen: ["phones"],
   mic: from?.mic,
-  output: from?.output ?? undefined,
+  output: from?.output ? { id: from.output, name: "" } : undefined,
+  phones: from?.phones ?? {},
+  stream: from?.stream,
   sources: { games: true, voice: true, music: true, browser: false, effects: true, ...from?.sources },
-  auto: { games: true, voice: true, music: true, browser: true, ...from?.auto },
 });
 export const planOf = (d: Draft): Plan => ({
   mic: d.mic ?? null,
-  output: d.output ?? null,
+  output: d.output?.id ?? null,
+  phones: d.phones,
+  stream: !!d.stream,
   sources: d.sources,
-  auto: Object.fromEntries(GROUPS.map((g) => [g, d.sources[g] && d.auto[g]])) as Plan["auto"],
+  auto: Object.fromEntries(GROUPS.map((g) => [g, d.sources[g]])) as Plan["auto"],
 });
 
 // survives closing early and the windows restart the driver can ask for
-const KEY = "mix-onboarding";
+const KEY = "mix-onboarding-2";
 export function restore(): Draft {
   const base = fresh();
   try {
     const d = JSON.parse(localStorage.getItem(KEY) ?? "null");
-    return d ? { ...base, ...d, sources: { ...base.sources, ...d.sources }, auto: { ...base.auto, ...d.auto } } : base;
+    return d ? { ...base, ...d, sources: { ...base.sources, ...d.sources } } : base;
   } catch {
     return base;
   }

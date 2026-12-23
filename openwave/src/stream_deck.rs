@@ -1629,8 +1629,10 @@ impl super::Mixer {
             }
             "setChannel" => self.set_wl3_channel(params),
             "getMixes" => {
-                let mut mixes =
-                    vec![self.wl3_mix_json(Bus::Monitor), self.wl3_mix_json(Bus::Stream)];
+                let mut mixes = vec![self.wl3_mix_json(Bus::Monitor)];
+                if !self.config.virtual_mixer.without_stream() {
+                    mixes.push(self.wl3_mix_json(Bus::Stream));
+                }
                 for output in self.config.virtual_mixer.custom_outputs() {
                     let spec = &output.spec;
                     mixes.push(custom_mix_json(

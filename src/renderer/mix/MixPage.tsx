@@ -6,6 +6,7 @@ import AddMic from "./AddMic";
 import BackupMenu, { NoticeBar, type Notice } from "./Backup";
 import Icon from "./Icon";
 import LookEditor from "./LookEditor";
+import MicPicker from "./MicPicker";
 import Onboarding from "./onboarding/Onboarding";
 import { useSetup } from "./starter";
 import RecordRow from "./RecordRow";
@@ -14,7 +15,7 @@ import SourcePage from "./SourcePage";
 import { NotRunning, SetupCard, UpdateBanner, useMixStatus } from "./Setup";
 import { call, clearError, refresh, showMix, useMeters, useMixStore } from "./engine";
 import { MicArt } from "./mics";
-import { PALETTE, appName, type Mix, type MixState, type Source } from "./model";
+import { PALETTE, STREAM, appName, type Mix, type MixState, type Source } from "./model";
 import { APP_DRAG, AppIcon, HSlider, LinkButton, SOURCE_DRAG, Tile, VFader, addSend, moveSource, setLook, setMix, setSend, tint, useDismiss, useLevel, useReorder, useThrottle, useWheel } from "./parts";
 import "./mix.css";
 
@@ -83,6 +84,11 @@ export default function MixPage() {
     await setLook(reply.id, { color: PALETTE[n % PALETTE.length], icon: "lines" });
   }
 
+  async function addStream() {
+    await call({ cmd: "devices", op: "add", kind: "stream", name: "Stream Mix" });
+    choose(STREAM);
+  }
+
   async function addSource() {
     const n = (state?.sources.filter((s) => s.kind === "source").length ?? 0) + 1;
     const reply = await call({ cmd: "devices", op: "add", kind: "source", name: "Source " + n });
@@ -114,6 +120,7 @@ export default function MixPage() {
               onSelect={(m) => (m.id === mix?.id ? setPanel(panel?.id === m.id ? null : { id: m.id }) : (choose(m.id), setPanel(null)))}
               onMenu={(m) => setPanel({ id: m.id })}
               onAdd={addMix}
+              onAddStream={addStream}
             />
           ) : (
             <p className="sm-help">Click an empty box to send a source to that mix. Drag or scroll to set how loud, right-click to take it out.</p>
@@ -224,9 +231,9 @@ function useWrap(top: HTMLElement | null, key: string) {
 
 // the mix cards are the mix masters. fill = volume in the mix's colour, wheel changes it, a click on
 // the selected one opens its settings, the deck scrolls sideways with shift or a trackpad
-function Cards({ mixes, selected, openId, onSelect, onMenu, onAdd }: {
+function Cards({ mixes, selected, openId, onSelect, onMenu, onAdd, onAddStream }: {
   mixes: Mix[]; selected?: string; openId: string;
-  onSelect(m: Mix): void; onMenu(m: Mix): void; onAdd(): void;
+  onSelect(m: Mix): void; onMenu(m: Mix): void; onAdd(): void; onAddStream(): void;
 }) {
   const deckRef = useRef<HTMLDivElement>(null);
   const [overflow, setOverflow] = useState(false);
@@ -244,6 +251,11 @@ function Cards({ mixes, selected, openId, onSelect, onMenu, onAdd }: {
       {mixes.map((m) => (
         <Card key={m.id} mix={m} selected={m.id === selected} open={m.id === openId} onClick={() => onSelect(m)} onMenu={() => onMenu(m)} />
       ))}
+      {mixes.some((m) => m.kind === "stream") ? null : (
+        <button className="sm-add sm-add-stream" title="A mix for your viewers, OBS records it like a mic" onClick={onAddStream}>
+          <Icon name="radio" /> Stream
+        </button>
+      )}
       <button className="sm-add" aria-label="New mix" title="New mix" onClick={onAdd}>
         <Plus />
       </button>
@@ -273,7 +285,7 @@ function Card({ mix, selected, open, onClick, onMenu }: { mix: Mix; selected: bo
       onContextMenu={(e) => (e.preventDefault(), onMenu())}
     >
       <span className="sm-card-tile">
-        <Icon name={mix.icon} />
+        {mix.picture ? <MicArt look={mix.picture} /> : <Icon name={mix.icon} />}
       </span>
       <span className="sm-card-name">{mix.name}</span>
       {plays ? <Volume2 className="sm-badge" aria-label="plays on a device" /> : null}
@@ -287,6 +299,8 @@ function Card({ mix, selected, open, onClick, onMenu }: { mix: Mix; selected: bo
 function MixPanel({ mix, state, fresh, close }: { mix: Mix; state: MixState; fresh: boolean; close(): void }) {
   const ref = useDismiss(true, close);
   const color = useThrottle((c: string) => void setLook(mix.id, { color: c }), 150);
+  const [picking, setPicking] = useState(false);
+  const plays = state.outputs.find((o) => o.id === mix.output)?.name ?? "";
   // under its card, kept inside the page. css only had a fixed spot at the left edge
   useLayoutEffect(() => {
     const el = ref.current;
@@ -339,7 +353,7 @@ function MixPanel({ mix, state, fresh, close }: { mix: Mix; state: MixState; fre
       </div>
       <div className="sm-row sm-row-look">
         <LookEditor
-          value={{ name: mix.name, icon: mix.icon, color: mix.look.color || mix.color }}
+          value={{ name: mix.name, icon: mix.picture ? "" : mix.icon, color: mix.look.color || mix.color }}
           note={fresh ? "A new mix is a new microphone in Windows. Name it after what records it." : undefined}
           autoFocus={fresh}
           onName={(n) => void rename(n)}
@@ -347,6 +361,16 @@ function MixPanel({ mix, state, fresh, close }: { mix: Mix; state: MixState; fre
           onColor={color}
         />
       </div>
+      {mix.kind === "headphones" ? (
+        <button className="sm-picture" onClick={() => setPicking(true)}>
+          <MicArt look={mix.picture ?? "headset"} />
+          <span>
+            {mix.picture ? "Change picture" : "Use a picture"}
+            <small>Your headset instead of the icon</small>
+          </span>
+        </button>
+      ) : null}
+      {picking ? <MicPicker look={mix.picture ?? "headset"} name={mix.name} device={plays} color={mix.color} pick={(look) => void setLook(mix.id, { icon: "mic-" + look })} close={() => setPicking(false)} /> : null}
       <RecordRow id={mix.id} />
       <div className="sm-panel-foot">
         <button onClick={() => void setMix(mix, { muted: !mix.muted })}>{mix.muted ? <><VolumeX /> Unmute</> : <><Volume2 /> Mute</>}</button>

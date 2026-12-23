@@ -636,10 +636,14 @@ fn starter(mixer: &mut Mixer, body: &Value) -> Result<Value, String> {
     let mut next = mixer.config.settings.clone();
     crate::starter::apply(&mut next, body)?;
     let mic = next.strips.iter().position(|s| s.external_input.is_some() && s.external_input.as_deref() == body["mic"]["id"].as_str());
-    if let (Some(strip), Some(look)) = (mic, body["mic"]["look"].as_str()) {
-        let id = crate::stream_deck::deck_id(crate::driver_mix::CHANNELS[strip]);
-        set_look(&mut next.looks, &json!({ "id": id, "icon": format!("mic-{look}") }))?;
+    let mut dress = |id: &str, from: &Value| {
+        let icon = from["look"].as_str().filter(|look| !look.is_empty()).map(|look| format!("mic-{look}"));
+        set_look(&mut next.looks, &json!({ "id": id, "icon": icon, "color": from["color"] }))
+    };
+    if let Some(strip) = mic {
+        dress(&crate::stream_deck::deck_id(crate::driver_mix::CHANNELS[strip]), &body["mic"])?;
     }
+    dress(crate::stream_deck::DECK_LOCAL, &body["phones"])?;
     mixer.config.settings = next;
     mixer.persist_config();
     mixer.finish_autosave();
@@ -876,12 +880,14 @@ fn edit_devices(
     };
     let id = match body["op"].as_str().unwrap_or_default() {
         "add" => {
-            let direction = match body["kind"].as_str() {
-                Some("source") => VirtualDirection::Input,
-                Some("mix") => VirtualDirection::Output,
+            let (direction, bus) = match body["kind"].as_str() {
+                Some("source") => (VirtualDirection::Input, None),
+                Some("mix") => (VirtualDirection::Output, None),
+                // the one the onboarding leaves out for someone who does not stream
+                Some("stream") if config.without_stream() => (VirtualDirection::Output, Some(Bus::Stream)),
                 _ => return Err("kind must be source or mix".into()),
             };
-            let endpoint = crate::vdev_controller::new_endpoint(&name()?, direction, None)?;
+            let endpoint = crate::vdev_controller::new_endpoint(&name()?, direction, bus)?;
             let id = endpoint.spec.id.clone();
             config.devices.push(endpoint);
             config.setup_finished = true;
