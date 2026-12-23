@@ -28,6 +28,8 @@ use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, PROPERTYKEY};
 const WAVE_FORMAT_IEEE_FLOAT: u16 = 0x0003;
 const WAVE_FORMAT_EXTENSIBLE: u16 = 0xFFFE;
 const POLL_MS: u64 = 20;
+// endpointvolume.h
+const ENDPOINT_HARDWARE_SUPPORT_VOLUME: u32 = 0x1;
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
     COINIT_MULTITHREADED,
@@ -242,6 +244,11 @@ fn run_capture(
     if endpoint_volume.is_none() && matches!(kind, AudioKind::SystemLoopback) {
         warn!(?kind, "IAudioEndpointVolume unavailable; capturing at unity gain");
     }
+    // without a volume of its own in the device windows scales the sound before the loopback, doing it
+    // here again made a 30% slider -29 dB instead of -18
+    let hardware_volume = endpoint_volume.as_ref().is_some_and(|vol| {
+        unsafe { vol.QueryHardwareSupport() }.is_ok_and(|has| has & ENDPOINT_HARDWARE_SUPPORT_VOLUME != 0)
+    });
 
     let mix_fmt = unsafe { client.GetMixFormat() }.context("GetMixFormat")?;
     if mix_fmt.is_null() {
@@ -302,7 +309,7 @@ fn run_capture(
 
     while !stop.load(Ordering::Relaxed) {
         let mut next = unsafe { capture.GetNextPacketSize() }.context("GetNextPacketSize")?;
-        let gain = if next != 0 { current_gain(endpoint_volume.as_ref()) } else { 1.0 };
+        let gain = if next != 0 { current_gain(endpoint_volume.as_ref(), hardware_volume) } else { 1.0 };
         while next != 0 {
             let mut data_ptr: *mut u8 = std::ptr::null_mut();
             let mut num_frames: u32 = 0;
@@ -367,12 +374,16 @@ fn run_capture(
     Ok(())
 }
 
-/// Master scalar * !mute; 1.0 on missing interface/query failure (loud beats silent).
-fn current_gain(vol: Option<&IAudioEndpointVolume>) -> f32 {
+/// what the loopback leaves out: a mute always, the volume only on devices with their own.
+/// 1.0 on missing interface/query failure (loud beats silent)
+fn current_gain(vol: Option<&IAudioEndpointVolume>, hardware_volume: bool) -> f32 {
     let Some(vol) = vol else { return 1.0 };
     let muted = unsafe { vol.GetMute() }.map(|b| b.as_bool()).unwrap_or(false);
     if muted {
         return 0.0;
+    }
+    if !hardware_volume {
+        return 1.0;
     }
     unsafe { vol.GetMasterVolumeLevelScalar() }.unwrap_or(1.0)
 }
