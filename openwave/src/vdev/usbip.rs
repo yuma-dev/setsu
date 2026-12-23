@@ -245,12 +245,17 @@ impl Pcm {
         let count = available.min(requested);
         let skip = capture.unused(available, requested, rate);
         for (frame, i) in out.iter_mut().zip(0..count) {
-            let at = start.wrapping_add(i);
-            let mut packed = self.frame(at).unwrap_or_default();
-            if skip > 0 {
-                let ahead = self.frame(at.wrapping_add(skip)).unwrap_or_default();
-                packed = crossfade(packed, ahead, i + 1, count);
-            }
+            let packed = if skip == 0 {
+                self.frame(start.wrapping_add(i)).unwrap_or_default()
+            } else {
+                // the last one lands on a whole frame again, so the next block goes on from there
+                let at = (i + 1) * (count + skip);
+                let near = |by: u32| {
+                    let at = start.wrapping_add(at / count).wrapping_add(by).wrapping_sub(2);
+                    self.frame(at).unwrap_or_default()
+                };
+                squeezed([near(0), near(1), near(2), near(3)], (at % count) as f32 / count as f32)
+            };
             frame.copy_from_slice(&packed.to_le_bytes()[..N]);
         }
         start = start.wrapping_add(count + skip);
@@ -259,9 +264,10 @@ impl Pcm {
 }
 
 // where a recording app reads. every late block leaves some sound standing behind for good, that is
-// delay, so what was not needed for a while is faded over
+// delay, so what was not needed for a while is taken out, a little faster and never as a cut
 struct CaptureCursor {
     next: u32,
+    extra: u32,
     spare: u32,
     seen: u32,
     wait: u32,
@@ -269,13 +275,15 @@ struct CaptureCursor {
 }
 
 const CAPTURE_SPARE_US: u32 = 1500;
+// one frame in this many, 0.4 %
+const CAPTURE_GLIDE: u32 = 240;
 const CAPTURE_SETTLE_SECS: u32 = 5;
 // it ran dry, so the spare was needed. trying again soon would be a gap every time
 const CAPTURE_HOLD_SECS: u32 = 1800;
 
 impl CaptureCursor {
     fn new(next: u32) -> Self {
-        Self { next, spare: u32::MAX, seen: 0, wait: CAPTURE_SETTLE_SECS, running: false }
+        Self { next, extra: 0, spare: u32::MAX, seen: 0, wait: CAPTURE_SETTLE_SECS, running: false }
     }
 
     fn unused(&mut self, available: u32, requested: u32, rate: u32) -> u32 {
@@ -284,8 +292,13 @@ impl CaptureCursor {
             if self.running {
                 self.wait = CAPTURE_HOLD_SECS;
             }
-            (self.spare, self.seen) = (u32::MAX, 0);
+            (self.extra, self.spare, self.seen) = (0, u32::MAX, 0);
             return 0;
+        }
+        if self.extra > 0 {
+            let skip = self.extra.min((requested / CAPTURE_GLIDE).max(1)).min(available - requested);
+            self.extra -= skip;
+            return skip;
         }
         self.spare = self.spare.min(available - requested);
         self.seen = self.seen.saturating_add(requested);
@@ -294,18 +307,18 @@ impl CaptureCursor {
             return 0;
         }
         let keep = rate / 1000 * CAPTURE_SPARE_US / 1000;
-        let skip = self.spare.saturating_sub(keep);
+        let extra = self.spare.saturating_sub(keep);
         (self.spare, self.seen) = (u32::MAX, 0);
-        // under half a millisecond is not worth a fade
-        if skip < rate / 2000 { 0 } else { skip }
+        // under half a millisecond is not worth it
+        self.extra = if extra < rate / 2000 { 0 } else { extra };
+        0
     }
 }
 
-fn crossfade(from: u32, to: u32, step: u32, steps: u32) -> u32 {
+fn squeezed(near: [u32; 4], t: f32) -> u32 {
     let side = |shift: u32| {
-        let (a, b) = ((from >> shift) as i16 as i64, (to >> shift) as i16 as i64);
-        let mixed = (a * i64::from(steps - step) + b * i64::from(step)) / i64::from(steps);
-        u32::from(mixed as i16 as u16) << shift
+        let sample = crate::glide::between(near.map(|frame| f32::from((frame >> shift) as i16)), t);
+        u32::from(sample.round() as i16 as u16) << shift
     };
     side(0) | side(16)
 }
@@ -951,12 +964,38 @@ mod tests {
         for _ in 0..499 {
             assert_eq!(step(480, &mut capture), 384);
         }
+        for _ in 0..156 {
+            step(480, &mut capture);
+        }
         assert_eq!(step(480, &mut capture), 72);
         assert_eq!(step(0, &mut capture), 0);
         step(480 + 384, &mut capture);
         for _ in 0..10_000 {
             assert_eq!(step(480, &mut capture), 384);
         }
+    }
+
+    #[test]
+    fn a_recorded_tone_stays_whole_while_the_extra_delay_goes() {
+        let pcm = Pcm::default();
+        let mut capture = CaptureCursor::new(pcm.cursor());
+        let turn = std::f64::consts::TAU / 48.0;
+        let (mut sent, mut heard) = (0, Vec::new());
+        let mut tone = |n: usize| {
+            sent += n;
+            pcm.push_frames((sent - n..sent).map(|i| [((i as f64 * turn).sin() * 16000.0) as i16; 2]));
+        };
+        tone(384);
+        for _ in 0..1000 {
+            tone(480);
+            let mut out = [[0; 4]; 480];
+            pcm.read_capture(&mut capture, &mut out, 48_000);
+            heard.extend(out.iter().map(|f| f64::from(i16::from_le_bytes([f[0], f[1]]))));
+        }
+        assert_eq!(pcm.cursor().wrapping_sub(capture.next), 72);
+        let off = |w: &[f64]| (w[2] - 2.0 * turn.cos() * w[1] + w[0]).abs() / 16000.0;
+        let worst = heard[48..].windows(3).map(off).fold(0.0, f64::max);
+        assert!(worst < 0.002, "{worst}");
     }
 
     #[test]
