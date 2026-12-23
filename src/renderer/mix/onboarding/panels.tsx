@@ -6,7 +6,7 @@ import { MODELS, fullName, micFor, micOf, suggestMics } from "../micLibrary";
 import { MicArt, codeOf, micLookOf } from "../mics";
 import { PALETTE, micLookFor } from "../model";
 import { Tile, tint } from "../parts";
-import { plain, type Device } from "./plan";
+import { MIXES, SOURCES, plain, type Device } from "./plan";
 import type { Ctx } from "./Onboarding";
 
 // arrows walk through a radio group, tab leaves it
@@ -139,6 +139,47 @@ export function Mics({ c }: { c: Ctx }) {
           </button>
         }
       />
+    </div>
+  );
+}
+
+// the settings only the user can change. they live in the other app, so they look like a note and not
+// like something to click here
+export function Apps({ c }: { c: Ctx }) {
+  const discord = /discord/i.test(c.voiceApp);
+  const list = {
+    voice: { app: c.voiceApp, icon: "chat", color: SOURCES.voice.color, way: discord ? "User Settings, then Voice & Video" : "In its voice settings", rows: [[discord ? "Input Device" : "Microphone", MIXES.fx.windows]], more: "Default is fine too, that's the same mic." },
+    obs: { app: "OBS", icon: "radio", color: MIXES.stream.color, way: "Settings, then Audio", rows: [["Desktop Audio", "Disabled"], ["Mic/Auxiliary Audio", MIXES.stream.windows]], more: "Your apps are in the Stream mix already." },
+  };
+  return (
+    <div className="smo-todo">
+      {c.todo.map((key) => {
+        const a = list[key];
+        const did = c.did.includes(key);
+        return (
+          <section key={key} style={tint(a.color)} data-did={did} aria-label={"In " + a.app}>
+            <header>
+              <Tile icon={a.icon} color={a.color} size={40} />
+              <div>
+                <strong>Open {a.app}</strong>
+                <span>{a.way}</span>
+              </div>
+            </header>
+            <dl>
+              {a.rows.map(([name, value]) => (
+                <div key={name}>
+                  <dt>{name}</dt>
+                  <dd>{value}</dd>
+                </div>
+              ))}
+            </dl>
+            <p>{a.more}</p>
+            <button aria-pressed={did} onClick={() => c.tick(key)}>
+              <i>{did ? <Check /> : null}</i> I did this
+            </button>
+          </section>
+        );
+      })}
     </div>
   );
 }

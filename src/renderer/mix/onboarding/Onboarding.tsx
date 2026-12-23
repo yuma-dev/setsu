@@ -4,7 +4,7 @@ import { micFor } from "../micLibrary";
 import { micLookFor } from "../model";
 import { micLookOf } from "../mics";
 import { useAppIcon } from "../parts";
-import Scene, { START, todo, type Demo } from "./scenes";
+import Scene, { DOES, START, todo, type Demo } from "./scenes";
 import { GROUPS, MIXES, ORDER, SOURCES, fresh, plain, planOf, restore, store, type Device, type Draft, type Found, type Group, type InstallResult, type Setup, type SourceKey } from "./plan";
 import { useDevices } from "./useDevices";
 import "../mix.css";
@@ -35,8 +35,13 @@ export interface Ctx {
   voiceApp: string;
   /** do you stream */
   answer(yes: boolean): void;
+  /** apps the user has to set up, setsu cannot */
+  todo: Todo[];
+  did: Todo[];
+  tick(app: Todo): void;
 }
 
+type Todo = "voice" | "obs";
 const headset = (name: string) => {
   const known = micFor(name);
   if (known?.kind === "headset") return micLookOf(known);
@@ -63,11 +68,12 @@ const STEPS = [
   ["split", "Sources"],
   ["sort", "Your apps"],
   ["unknown", "Unknown apps"],
-  ["you", "Your mix"],
+  ["you", "Mixes"],
   ["voice", "Your friends"],
   ["ask", "Streaming"],
   ["obs", "OBS"],
   ["map", "Your setup"],
+  ["apps", "Your other apps"],
 ] as const;
 export type StepId = (typeof STEPS)[number][0];
 
@@ -84,7 +90,8 @@ export default function Onboarding({ setup: given, close, replay = false }: { se
   const dialog = useRef<HTMLDialogElement>(null);
   const [draft, setDraft] = useState<Draft>(() => (replay ? { ...fresh(given.current), step: "pile", seen: ["pile"] } : restore()));
   const [demo, setDemo] = useState<Demo>(START);
-  const [show, setShow] = useState(false);
+  const [nudge, setNudge] = useState(0);
+  const [did, setDid] = useState<Todo[]>([]);
   const [phase, setPhase] = useState<Phase>("idle");
   const [note, setNote] = useState("");
   const [made, setMade] = useState<"no" | "busy" | "yes">("no");
@@ -123,13 +130,15 @@ export default function Onboarding({ setup: given, close, replay = false }: { se
 
   // no mic, no friends to hear it. picking is over once it is locked
   const ready = setup.installed || locked;
-  const steps = STEPS.filter(([id]) => !(id === "voice" && draft.mic === null) && !((id === "phones" || id === "mic") && locked) && !(id === "obs" && !draft.stream));
+  // the new mic is only there to pick once it is created
+  const chores: Todo[] = [...(draft.mic ? (["voice"] as const) : []), ...(draft.stream ? (["obs"] as const) : [])];
+  const steps = STEPS.filter(([id]) => !(id === "voice" && draft.mic === null) && !((id === "phones" || id === "mic") && locked) && !(id === "obs" && !draft.stream) && !(id === "apps" && (!locked || !chores.length)));
   const at = Math.max(0, steps.findIndex(([id]) => id === draft.step));
   const step = steps[at][0];
   const visit = (id: StepId, more?: Partial<Draft>) => setDraft((d) => ({ ...d, ...more, step: id, seen: [...new Set([...d.seen, id])] }));
   const go = (to: number) => visit(steps[to][0]);
   useEffect(() => {
-    setShow(false);
+    setNudge(0);
     document.getElementById("smo-title")?.focus();
   }, [step]);
 
@@ -142,11 +151,16 @@ export default function Onboarding({ setup: given, close, replay = false }: { se
     outputLook: draft.phones.look ?? (output?.name ? headset(output.name) : "headset"),
     colors: { mic: draft.mic?.color ?? SOURCES.mic.color, headphones: draft.phones.color ?? MIXES.headphones.color },
     voiceApp: setup.found?.voice[0]?.name ?? "Discord",
+    todo: chores,
+    did,
+    tick: (app) => setDid((d) => (d.includes(app) ? d.filter((a) => a !== app) : [...d, app])),
     answer: (stream) => visit(stream ? "obs" : "map", { stream }),
   };
   const missing = mics && draft.mic === undefined ? ["Pick your mic", "mic"] : outputs.length && !draft.output ? ["Pick your headphones", "phones"] : null;
   const busy = made === "busy";
-  const task = todo(step, demo);
+  const task = todo(step, demo, have);
+  // people click Next until it is over and have learned nothing. a step they were past does not wait again
+  const held = !!task && !draft.seen.includes(steps[at + 1]?.[0]);
 
   async function install() {
     setPhase("running");
@@ -167,6 +181,7 @@ export default function Onboarding({ setup: given, close, replay = false }: { se
       await setup.finish(planOf({ ...draft, phones: { look: c.outputLook || undefined, color: draft.phones.color } }));
       store(null);
       setMade("yes");
+      if (chores.length) visit("apps");
     } catch (e) {
       setFailed((e as Error).message || "That did not work.");
       setMade("no");
@@ -176,9 +191,7 @@ export default function Onboarding({ setup: given, close, replay = false }: { se
   const asks = !ready && (phase === "idle" || phase === "failed");
   const start = { label: phase === "failed" ? "Try again" : "Turn on Setsu Mix", run: () => void install() };
   let main: { label: string; run?(): void } = at === steps.length - 1 ? { label: "Done", run: close } : { label: "Next", run: () => go(at + 1) };
-  if (task) main = { label: "Show me", run: show ? undefined : () => setShow(true) };
-  else if (show) main = { label: "Next" };
-  else if (step === "phones" && missing?.[1] === "phones") main = { label: missing[0] };
+  if (step === "phones" && missing?.[1] === "phones") main = { label: missing[0] };
   else if (step === "mic" && missing?.[1] === "mic") main = { label: missing[0] };
   else if (step === "ask" && draft.stream === undefined) main = { label: "Next" };
   else if (step === "pile" && !locked) {
@@ -195,15 +208,19 @@ export default function Onboarding({ setup: given, close, replay = false }: { se
     else main = { label: busy ? "Starting" : failed ? "Try again" : "Finish", run: busy ? undefined : () => void create() };
   }
 
+  if (step === "apps" && chores.some((a) => !did.includes(a))) main = { label: "I'll do it later", run: close };
+  if (held) main.run = () => setNudge((n) => n + 1);
+
   let says = "";
   let bad = false;
   if (!locked) {
     if (phase === "running") says = step === "pile" ? "Installing, up to a minute. The Windows prompt can hide in the taskbar." : "Installing";
     else if (note) [says, bad] = [note, phase === "failed"];
-    else if (step === "pile" && asks) says = "Windows asks once, maybe it wants a restart.";
+    else if (step === "pile" && asks && !held) says = "Windows asks once, maybe it wants a restart.";
+    else if (DOES.includes(step)) says = "Just to try it, nothing changes on your PC.";
     else if (step === "map") [says, bad] = [failed || (busy ? "Starting your sources and mixes" : ready ? "Your sound is gone for about 2 seconds" : "Not installed yet, Windows asks once"), !!failed];
   }
-  const ahead = step === "pile" && !ready ? (phase === "running" ? "Go on meanwhile" : phase === "restart" ? "" : "Look around first") : "";
+  const ahead = step === "pile" && !ready && !held ? (phase === "running" ? "Go on meanwhile" : phase === "restart" ? "" : "Look around first") : "";
 
   return (
     <dialog
@@ -221,7 +238,7 @@ export default function Onboarding({ setup: given, close, replay = false }: { se
       <div className="smo-bar" aria-hidden>
         Setsu Mix
       </div>
-      <Scene c={c} id={step} state={busy ? "busy" : "live"} demo={demo} change={(next) => setDemo((d) => ({ ...d, ...next }))} show={show} shown={() => setShow(false)} />
+      <Scene c={c} id={step} state={busy ? "busy" : "live"} demo={demo} change={(next) => setDemo((d) => ({ ...d, ...next }))} nudge={nudge} />
       <nav>
         <button className="smo-later" disabled={busy} style={{ visibility: locked && main.label === "Done" ? "hidden" : undefined }} onClick={close}>
           {locked ? "Close" : "Finish later"}
@@ -246,7 +263,7 @@ export default function Onboarding({ setup: given, close, replay = false }: { se
               <ArrowLeft />
             </button>
           ) : null}
-          <button className="smo-next" disabled={!main.run} onClick={main.run}>
+          <button className="smo-next" disabled={!main.run} aria-disabled={held} data-done={DOES.includes(step) && !task} onClick={main.run}>
             {busy ? <LoaderCircle className="sm-spin" /> : null}
             {main.label}
             {main.label === "Done" ? <Check /> : main.label === "Next" ? <ArrowRight /> : null}

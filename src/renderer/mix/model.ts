@@ -136,8 +136,9 @@ const SOURCE_DEFAULTS: Record<string, [string, string]> = {
   Game: ["game", "#f88b7b"], Games: ["game", "#f88b7b"], Browser: ["browser", "#57d6ad"],
 };
 const MIX_DEFAULTS: Record<string, [string, string, string]> = {
-  "Headphones Mix": ["headphones", "#70b5ff", "Headphones"],
-  "Monitor Mix": ["headphones", "#70b5ff", "Headphones"], "Personal Mix": ["headphones", "#70b5ff", "Headphones"],
+  // not "Headphones", that is the thing it plays on
+  "Headphones Mix": ["headphones", "#70b5ff", "Your mix"],
+  "Monitor Mix": ["headphones", "#70b5ff", "Your mix"], "Personal Mix": ["headphones", "#70b5ff", "Your mix"],
   "Stream Mix": ["radio", "#cc86eb", "Stream"], "Microphone FX": ["mic", "#ffc64f", "Microphone FX"],
   "TV ONLY": ["tv", "#57d6ad", "TV only"], "Voice Chat Nomalized": ["chat", "#ff83bf", "Voice chat"],
   "Voice Chat Normalized": ["chat", "#ff83bf", "Voice chat"],

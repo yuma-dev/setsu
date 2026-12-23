@@ -21,6 +21,9 @@ dialog.smo { position: fixed; inset: 0; width: 100vw; height: 100vh; max-width: 
 .smo > nav .smo-later:hover:enabled { background: none; color: var(--t1); }
 .smo > nav .smo-next { min-width: 96px; background: var(--t1); color: #050608; font-weight: 600; }
 .smo > nav .smo-next:hover:enabled { background: #fff; }
+.smo > nav .smo-next[aria-disabled="true"], .smo > nav .smo-next[aria-disabled="true"]:hover:enabled { background: rgba(255, 255, 255, 0.1); color: var(--t3); }
+.smo > nav .smo-next[data-done="true"] { animation: smo-ready 0.9s ease-out; }
+@keyframes smo-ready { from { box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.7); } to { box-shadow: 0 0 0 16px rgba(255, 255, 255, 0); } }
 .smo > nav ol button { width: 18px; height: 24px; padding: 0; background: none; opacity: 1; }
 .smo > nav ol button:hover:enabled { background: none; }
 .smo > nav ol button::before { content: ""; width: 6px; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.16); transition: width 0.25s, background 0.25s; }
@@ -69,33 +72,33 @@ dialog.smo { position: fixed; inset: 0; width: 100vw; height: 100vh; max-width: 
 .smo-strip .sm-vfader { width: 34px; min-height: 0; }
 .smo-strip .sm-vfader::-webkit-slider-thumb { width: 30px; height: 15px; margin-left: -11px; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.6), inset 0 0 0 6.5px #f4f4f6, inset 0 0 0 7.5px rgba(0, 0, 0, 0.25); }
 .smo input[type="range"]:focus-visible { border-radius: 8px; outline-offset: 2px; }
+.smo-thing[data-hint] > :first-child { border-radius: 14px; box-shadow: 0 0 0 2px color-mix(in srgb, var(--tint, #fff) 50%, transparent); }
 .smo-thing[data-over] > :first-child { border-color: var(--tint, #fff); border-radius: 14px; box-shadow: 0 0 0 2px var(--tint, #fff), 0 0 60px -6px var(--tint, #fff); }
 
-/* a mix, the cards of the mix tab */
+/* a mix, its sources in one box. on the last step it is the card of the mix tab */
 .smo-card { position: relative; width: 100%; height: 100%; border-radius: 12px; background: #0b0c0f; box-shadow: 0 0 40px -14px var(--tint); }
 :where(.sm) .smo-card .sm-card { width: 100%; height: 100%; justify-content: flex-start; }
 .smo-card .sm-card:disabled { cursor: default; }
-:where(.sm) .smo-card .smo-mute { position: absolute; right: 7px; top: 7px; bottom: 7px; width: 34px; border-radius: 9px; background: rgba(255, 255, 255, 0.08); color: var(--t2); }
+:where(.sm) .smo-card .smo-mute { position: absolute; right: 8px; bottom: 9px; width: 34px; height: 34px; border-radius: 9px; background: rgba(255, 255, 255, 0.08); color: var(--t2); }
 .smo-card .smo-mute[aria-pressed="true"] { color: #ff9eae; background: rgba(255, 114, 134, 0.18); }
+.smo-group { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--tint) 60%, transparent); background: color-mix(in srgb, var(--tint) 12%, transparent); }
+.smo-group strong { font-size: 14px; font-weight: 650; }
+.smo-group ul { display: flex; gap: 6px; }
+.smo-group li { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 9px; color: #fff; border: 0.5px solid color-mix(in srgb, var(--tint) 70%, transparent); background: linear-gradient(to top, color-mix(in srgb, var(--tint) 62%, transparent) var(--level), transparent var(--level)), #101115; }
 .smo-empty { width: 100%; height: 100%; border-radius: 12px; border: 1px dashed rgba(255, 255, 255, 0.2); }
 .smo-side { display: grid; gap: 1px; }
 .smo-side strong { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
 .smo-page { width: 100%; height: 100%; border-radius: 16px; border: 0.5px solid rgba(255, 255, 255, 0.14); background: rgba(255, 255, 255, 0.018); }
 
-.smo-pick { display: grid; justify-items: center; gap: 6px; }
-.smo-pick[data-under="true"] small { order: 2; }
-.smo-pick b { display: flex; align-items: center; gap: 10px; padding: 9px 11px 9px 14px; border-radius: 10px; font-size: 14px; font-weight: 600; white-space: nowrap; background: color-mix(in srgb, var(--tint) 13%, #0c0d10); border: 0.5px solid color-mix(in srgb, var(--tint) 45%, transparent); }
-.smo-pick svg { width: 14px; height: 14px; color: var(--t2); }
-.smo-obs { width: 156px; padding: 12px 14px 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px 0; border-radius: 14px; border: 0.5px solid rgba(255, 255, 255, 0.24); background: #14151a; font-size: 12px; color: var(--t2); }
-.smo-obs strong { grid-column: 1 / -1; text-align: center; font-size: 21px; font-weight: 750; letter-spacing: -0.02em; color: var(--t1); }
-.smo-obs span + span { text-align: right; }
-.smo-out { padding: 14px 22px; border-radius: 12px; border: 1px dashed rgba(255, 255, 255, 0.2); font-size: 12.5px; color: var(--t3); }
+.smo-note { width: 100%; display: grid; gap: 2px; padding-left: 3px; }
+.smo-note strong { font-size: 13.5px; font-weight: 650; white-space: nowrap; }
+.smo-note small { overflow: hidden; text-overflow: ellipsis; }
+.smo-obs { padding: 14px 26px; border-radius: 14px; border: 0.5px solid rgba(255, 255, 255, 0.24); background: #14151a; font-size: 21px; font-weight: 750; letter-spacing: -0.02em; }
 .smo-end { min-width: 96px; padding: 10px 12px; display: grid; justify-items: center; gap: 4px; border-radius: 14px; background: color-mix(in srgb, var(--tint) 10%, #0b0c0f); color: var(--tint); }
 .smo-end small { color: var(--t1); }
 .smo-end ul { display: grid; grid-template-columns: repeat(4, 24px); justify-content: center; gap: 5px; margin-top: 5px; }
 .smo-end ul li { position: relative; height: 24px; display: grid; place-items: center; border-radius: 7px; color: var(--t3); background: rgba(255, 255, 255, 0.04); transition: color 0.3s, background 0.3s; }
 .smo-end ul li[data-on="true"] { color: #0a0b0d; background: var(--tint); }
-.smo-end li b { position: absolute; right: -7px; top: -8px; padding: 1px 4px; border-radius: 6px; font-size: 10.5px; color: #fff; background: #d3405a; }
 /* one after the other, so it is seen what the plug brought along */
 .smo-end ol { display: grid; gap: 4px; margin-top: 5px; }
 .smo-end ol li { display: flex; align-items: center; gap: 7px; padding: 4px 11px 4px 7px; border-radius: 8px; font-size: 12.5px; white-space: nowrap; color: var(--t3); background: rgba(255, 255, 255, 0.03); transition: color 0.3s, background 0.3s, box-shadow 0.3s; }
@@ -107,13 +110,11 @@ dialog.smo { position: fixed; inset: 0; width: 100vw; height: 100vh; max-width: 
 .smo-plug i { width: 20px; height: 20px; border-radius: 50%; background: #f4f4f6; border: 5px solid #1c1d23; box-shadow: 0 0 0 1.5px #f4f4f6, 0 6px 16px rgba(0, 0, 0, 0.7); transition: transform 0.15s; }
 .smo-plug:hover i { transform: scale(1.18); }
 
-/* the cursor that shows how */
-.smo-hand { position: absolute; left: -3px; top: -2px; z-index: 9; pointer-events: none; opacity: 0; transition: opacity 0.25s; filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.7)); }
-.smo-hand[data-on="true"] { opacity: 1; }
-.smo-hand svg { display: block; fill: #fff; stroke: #14151a; stroke-width: 1.6; stroke-linejoin: round; transform-origin: 3px 2px; transition: transform 0.12s; }
-.smo-hand[data-down="true"] svg { transform: scale(0.86); }
-.smo-hand::before { content: ""; position: absolute; left: -15px; top: -16px; width: 36px; height: 36px; border-radius: 50%; border: 2px solid #fff; opacity: 0; transform: scale(1.5); transition: opacity 0.15s, transform 0.15s; }
-.smo-hand[data-down="true"]::before { opacity: 0.7; transform: none; }
+/* the see-through copy that shows how, guide.ts moves it */
+.smo-ghost { position: absolute; left: 0; top: 0; z-index: 9; pointer-events: none; opacity: 0; }
+.smo-ghost .smo-lost > span { box-shadow: none; }
+.smo-ghost[data-kind="handle"] { width: 34px; height: 17px; border-radius: 9px; border: 2px dashed #fff; background: rgba(255, 255, 255, 0.35); }
+.smo-ghost[data-kind="tap"] { width: 34px; height: 34px; border-radius: 50%; border: 2px dashed #fff; background: rgba(255, 255, 255, 0.25); }
 
 .smo-pic { position: relative; width: 112px; height: 112px; display: grid; place-items: center; color: var(--tint); transition: opacity 0.3s, filter 0.3s; }
 .smo-pic > i { position: absolute; inset: -20px; border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, var(--tint) 32%, transparent), transparent 68%); transition: background 0.3s; }
@@ -148,6 +149,24 @@ dialog.smo { position: fixed; inset: 0; width: 100vw; height: 100vh; max-width: 
 .smo-ask button:hover { background: rgba(255, 255, 255, 0.1); }
 .smo-ask button[aria-pressed="true"] { border-color: #fff; }
 
+/* on the last page, what to set in the other apps */
+.smo-todo { position: absolute; inset: 0; z-index: 3; display: flex; justify-content: center; align-items: center; gap: 18px; padding-bottom: 5%; animation: smo-in 0.35s 0.2s ease-out backwards; }
+.smo-todo section { width: 400px; height: 330px; display: flex; flex-direction: column; padding: 20px; border-radius: 18px; border: 0.5px solid color-mix(in srgb, var(--tint) 40%, transparent); background: color-mix(in srgb, var(--tint) 7%, #0b0c0f); transition: opacity 0.3s; }
+.smo-todo header { display: flex; align-items: center; gap: 13px; }
+.smo-todo header strong { display: block; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
+.smo-todo header span { font-size: 13.5px; color: var(--t2); }
+.smo-todo dl { margin: 18px 0 0; }
+.smo-todo dl > div { display: flex; justify-content: space-between; gap: 14px; padding: 11px 0; border-top: 0.5px solid rgba(255, 255, 255, 0.1); font-size: 14.5px; }
+.smo-todo dt { color: var(--t2); }
+.smo-todo dd { margin: 0; font-weight: 650; }
+.smo-todo p { padding-top: 10px; border-top: 0.5px solid rgba(255, 255, 255, 0.1); font-size: 13px; color: var(--t2); }
+:where(.sm) .smo-todo button { height: 42px; margin-top: auto; gap: 10px; border-radius: 11px; font-weight: 600; background: rgba(255, 255, 255, 0.08); }
+.smo-todo button:hover { background: rgba(255, 255, 255, 0.13); }
+.smo-todo button i { width: 20px; height: 20px; display: grid; place-items: center; border-radius: 6px; border: 1.5px solid rgba(255, 255, 255, 0.45); }
+.smo-todo button[aria-pressed="true"] i { border-color: transparent; background: #fff; color: #0b0c0f; }
+.smo-todo button i svg { width: 14px; height: 14px; stroke-width: 3; }
+.smo-todo section[data-did="true"] :is(header, dl, p) { opacity: 0.5; }
+
 /* the smallest window setsu has */
 @media (max-width: 1100px), (max-height: 720px) {
   dialog.smo { padding: 0 18px 14px; }
@@ -170,8 +189,12 @@ dialog.smo { position: fixed; inset: 0; width: 100vw; height: 100vh; max-width: 
   .smo-pic { width: 88px; height: 88px; }
   .smo-end { padding: 7px 10px; }
   .smo-end ol li { font-size: 12px; padding: 3px 9px 3px 6px; }
-  .smo-obs { width: 138px; padding: 8px 12px; gap: 5px 0; }
-  .smo-pick b { padding: 7px 9px 7px 12px; font-size: 13px; }
+  .smo-obs { padding: 9px 20px; font-size: 18px; }
+  .smo-todo section { width: 372px; height: 310px; padding: 16px; }
+  .smo-group { gap: 5px; border-radius: 12px; }
+  .smo-group strong { font-size: 13px; }
+  .smo-group ul { gap: 4px; }
+  .smo-group li { width: 27px; height: 27px; }
   .smo-gear { gap: 6px; }
   .smo-shelf { gap: 5px; }
   .smo-shelf > div { gap: 6px; }

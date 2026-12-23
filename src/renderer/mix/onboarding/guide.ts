@@ -1,28 +1,22 @@
-import type { Stage } from "./World";
+import type { Place, Stage } from "./World";
 
-// a cursor that shows what can be done. it does the real thing to the real controls, so what the user
-// sees is what they get when they take over
+// shows what to do next without doing it: a see-through copy goes there, drops in and is gone, then
+// again. the real thing never moves on its own, that read as the pc pulling it back
 
 export interface Guide {
-  wait(ms: number): Promise<void>;
-  /** grabs a fader and moves it, 0 to 1 */
-  slide(input: string, from: number, to: number, set: (v: number) => void): Promise<void>;
-  click(what: string, act: () => void): Promise<void>;
-  /** takes a thing over to another one. half = only shows it and lets go */
-  carry(id: string, to: string, half: boolean, drop: () => void): Promise<void>;
+  /** a copy of a thing goes where the thing would end up */
+  carry(id: string, to: Place): Promise<void>;
+  /** a copy of the fader's handle goes to a level, 0 to 1 */
+  slide(input: string, to: number): Promise<void>;
+  tap(what: string): Promise<void>;
 }
 
 const ease = (p: number) => (p < 0.5 ? 4 * p * p * p : 1 - (-2 * p + 2) ** 3 / 2);
+const SEEN = 0.6;
 
-export function play(stage: Stage, signal: AbortSignal, script: (g: Guide) => Promise<void>) {
-  let [x, y] = [stage.box.clientWidth * 0.62, stage.box.clientHeight * 0.98];
-  let held = "";
-  const stop = () => {
-    if (held) stage.free(held);
-    held = "";
-    stage.hide();
-  };
-  // right away, the next pointer move is already the user's
+/** over and over until the signal. still = one picture of where it ends up */
+export function play(stage: Stage, signal: AbortSignal, wait: number, still: boolean, script: (g: Guide) => Promise<void>) {
+  const stop = () => stage.ghost(null);
   signal.addEventListener("abort", stop, { once: true });
 
   const run = (ms: number, frame: (p: number) => void) =>
@@ -30,69 +24,74 @@ export function play(stage: Stage, signal: AbortSignal, script: (g: Guide) => Pr
       const start = performance.now();
       const tick = (now: number) => {
         if (signal.aborted) return stopped(new Error("taken over"));
-        const p = Math.max(0, Math.min(1, (now - start) / ms));
+        const p = still ? 1 : Math.max(0, Math.min(1, (now - start) / ms));
         frame(p);
         if (p < 1) requestAnimationFrame(tick);
         else done();
       };
       requestAnimationFrame(tick);
     });
-  const spot = (selector: string, level?: number): [number, number] => {
-    const at = stage.box.querySelector(selector)?.getBoundingClientRect();
-    if (!at) return [x, y];
+  const forever = () => new Promise<void>((_, stopped) => signal.addEventListener("abort", () => stopped(new Error("taken over")), { once: true }));
+  const spot = (el: Element | null): [number, number] => {
     const box = stage.box.getBoundingClientRect();
-    return [at.left - box.left + at.width / 2, at.top - box.top + (level === undefined ? at.height / 2 : 7 + (at.height - 14) * (1 - level))];
+    const at = el?.getBoundingClientRect() ?? box;
+    return [at.left - box.left + at.width / 2, at.top - box.top + at.height / 2];
   };
-  const go = async (to: () => [number, number], ms: number, down: boolean, also?: () => void) => {
-    const [fx, fy] = [x, y];
-    await run(ms, (p) => {
-      const [tx, ty] = to();
-      [x, y] = [fx + (tx - fx) * ease(p), fy + (ty - fy) * ease(p)];
-      stage.hand(x, y, down);
-      also?.();
-    });
+  const thing = (id: string) => stage.box.querySelector(`[data-thing="${id}"]`);
+
+  // comes up where it is, travels, lands a bit smaller, fades
+  const trip = async (from: () => [number, number], to: () => [number, number], bow: number, near?: string) => {
+    const at = (p: number): [number, number] => {
+      const [[ax, ay], [bx, by], e] = [from(), to(), ease(p)];
+      return [ax + (bx - ax) * e, ay + (by - ay) * e - Math.sin(e * Math.PI) * bow];
+    };
+    if (!still) {
+      await run(260, (p) => stage.float(...at(0), SEEN * p, 1 + 0.06 * p, []));
+      await run(1150, (p) => {
+        const trail = bow ? Array.from({ length: 25 }, (_, i) => at((p * i) / 24)) : [];
+        stage.float(...at(p), SEEN, 1.06, trail);
+        if (near && p > 0.72) stage.hint(near);
+      });
+    }
+    await run(200, (p) => stage.float(...to(), SEEN, 1.06 - 0.14 * p, []));
+    if (still) return forever();
+    await run(420, () => {});
+    stage.hint(null);
+    await run(520, (p) => stage.float(...to(), SEEN * (1 - p), 0.92 - 0.1 * p, []));
   };
 
-  return script({
-    wait: (ms) => run(ms, () => {}),
-    async slide(input, from, to, set) {
-      await go(() => spot(input, from), 620, false);
-      await run(140, () => stage.hand(x, y, true));
-      let last = -1;
-      await run(900, (p) => {
-        const v = Math.round((from + (to - from) * ease(p)) * 100) / 100;
-        [x, y] = spot(input, v);
-        stage.hand(x, y, true);
-        if (v !== last) set((last = v));
-      });
-      stage.hand(x, y, false);
+  const guide: Guide = {
+    async carry(id, to) {
+      const real = thing(id);
+      if (!real) return;
+      stage.ghost(real);
+      await trip(() => spot(real), () => stage.point(to), 46, to.at?.[0]);
     },
-    async click(what, act) {
-      await go(() => spot(what), 700, false);
-      await run(130, () => stage.hand(x, y, true));
-      act();
-      stage.hand(x, y, false);
+    async slide(input, to) {
+      const el = stage.box.querySelector<HTMLInputElement>(input);
+      if (!el) return;
+      const level = (v: number): [number, number] => {
+        const [box, at] = [stage.box.getBoundingClientRect(), el.getBoundingClientRect()];
+        return [at.left - box.left + at.width / 2, at.top - box.top + 7 + (at.height - 14) * (1 - v)];
+      };
+      stage.ghost("handle");
+      await trip(() => level(el.valueAsNumber / 100), () => level(to), 0);
     },
-    async carry(id, to, half, drop) {
-      const there = () => spot(`[data-thing="${to}"]`);
-      await go(() => spot(`[data-thing="${id}"]`), 700, false);
-      await run(220, () => stage.hand(x, y, true));
-      held = id;
-      let far = 0;
-      const [ox, oy] = there();
-      await go(there, 1000, true, () => {
-        far = Math.hypot(x - ox, y - oy);
-        stage.hold(id, x, y, far < 60 ? to : null);
-      });
-      await run(half ? 500 : 180, () => stage.hold(id, x, y, to));
-      held = "";
-      if (!half) drop();
-      stage.free(id);
-      stage.hand(x, y, false);
-      await run(500, () => {});
-      stage.hide();
+    async tap(what) {
+      const el = stage.box.querySelector(what);
+      if (!el) return;
+      stage.ghost("tap");
+      const [x, y] = spot(el);
+      await trip(() => [x + 40, y + 60], () => [x, y], 0);
     },
-  })
+  };
+  return (async () => {
+    await run(wait, () => {});
+    for (;;) {
+      await script(guide);
+      await run(1100, () => {});
+    }
+  })()
     .catch((e: Error) => {
       if (!signal.aborted) throw e;
     })

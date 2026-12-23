@@ -33,9 +33,9 @@ export interface Setup {
 export interface Plan {
   /** null = no mic. look is the picture, only there when the user picked another one */
   mic: { id: string; name: string; look?: string; color?: string } | null;
-  /** where Headphones plays */
+  /** where the user's own mix plays */
   output: string | null;
-  /** colour of the Headphones mix and the picture of the headset, only what the user changed */
+  /** colour of the user's own mix and the picture of the headset, only what the user changed */
   phones?: { look?: string; color?: string };
   /** wants a mix for viewers */
   stream?: boolean;
@@ -64,15 +64,15 @@ export const SOURCES: Record<SourceKey, Card> = {
 };
 /** windows is what a dropdown lists, openwave/src/starter.rs creates them */
 export const MIXES: Record<MixKey, Card & { who: string; windows: string }> = {
-  headphones: { name: "Headphones", icon: "headphones", color: "#70b5ff", who: "You", windows: "Headphones Mix" },
+  headphones: { name: "Your mix", icon: "headphones", color: "#70b5ff", who: "You", windows: "Headphones Mix" },
   stream: { name: "Stream", icon: "radio", color: "#cc86eb", who: "Your viewers", windows: "Stream Mix" },
   fx: { name: "Microphone FX", icon: "mic", color: "#ffc64f", who: "Your friends", windows: "Microphone FX" },
 };
 export const GROUPS: Group[] = ["games", "voice", "music", "browser"];
-export const ORDER: SourceKey[] = [...GROUPS, "system", "effects", "mic"];
+export const ORDER: SourceKey[] = ["system", ...GROUPS, "effects", "mic"];
 
 const IN: Record<MixKey, SourceKey[]> = {
-  headphones: [...GROUPS, "system"],
+  headphones: ["system", ...GROUPS],
   stream: ORDER,
   fx: ["effects", "mic"],
 };

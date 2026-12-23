@@ -93,17 +93,21 @@ export const useGrip = () => useContext(GripContext);
 /** for guide.ts, px from the top left of the box */
 export interface Stage {
   box: HTMLElement;
-  hand(x: number, y: number, down: boolean): void;
-  hide(): void;
-  hold(id: string, x: number, y: number, over: string | null): void;
-  /** back to where react wants it */
-  free(id: string): void;
+  /** what floats: a copy of a thing, a fader's handle or a pointer. null = nothing */
+  ghost(of: Element | "handle" | "tap" | null): void;
+  /** where it is, how much of it shows, its size, and the way it came */
+  float(x: number, y: number, o: number, s: number, trail: [number, number][]): void;
+  /** where a place is, px */
+  point(p: Place): [number, number];
+  /** marks where it lands */
+  hint(id: string | null): void;
 }
 
 export default function World({ things, places, cables, stage, children }: { things: Thing[]; places: Record<string, Place>; cables: Cable[]; stage: MutableRefObject<Stage | null>; children?: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const hand = useRef<HTMLDivElement>(null);
+  const ghost = useRef<HTMLDivElement>(null);
+  const trail = useRef<{ way: [number, number][]; o: number }>({ way: [], o: 0 });
   const bodies = useRef(new Map<string, Body>());
   const lines = useRef(new Map<string, Line>());
   const size = useRef({ w: 1, h: 1, k: 1 });
@@ -255,6 +259,16 @@ export default function World({ things, places, cables, stage, children }: { thi
         g.stroke();
       }
     }
+    const { way, o } = trail.current;
+    if (way.length) {
+      g.lineWidth = 2;
+      g.strokeStyle = `rgba(255,255,255,${o * 0.7})`;
+      g.setLineDash([1, 8]);
+      g.beginPath();
+      way.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+      g.stroke();
+      g.setLineDash([]);
+    }
   };
 
   // before the one below, places need the size
@@ -346,28 +360,37 @@ export default function World({ things, places, cables, stage, children }: { thi
     b.start = performance.now();
   };
   useLayoutEffect(() => {
-    let over: string | null = null;
-    const mark = (next: string | null) => {
-      if (over) body(over).el?.removeAttribute("data-over");
-      if (next) body(next).el?.setAttribute("data-over", "true");
-      over = next;
+    let hinted: string | null = null;
+    let size = 1;
+    const hint = (id: string | null) => {
+      if (id === hinted) return;
+      if (hinted) body(hinted).el?.removeAttribute("data-hint");
+      if (id) body(id).el?.setAttribute("data-hint", "true");
+      hinted = id;
     };
     stage.current = {
       box: box.current!,
-      hand(x, y, down) {
-        hand.current!.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
-        hand.current!.dataset.down = String(down);
-        hand.current!.dataset.on = "true";
+      hint,
+      point: target,
+      // also called when the whole thing closes, the box is gone by then
+      ghost(of) {
+        hint(null);
+        trail.current = { way: [], o: 0 };
+        const el = ghost.current;
+        if (!el) return;
+        el.inert = true;
+        el.style.opacity = "0";
+        el.dataset.kind = typeof of === "string" ? of : of ? "copy" : "";
+        const copy = of instanceof HTMLElement ? of.firstElementChild?.cloneNode(true) : undefined;
+        size = of instanceof HTMLElement ? of.getBoundingClientRect().width / (of.offsetWidth || 1) : 1;
+        el.replaceChildren(...(copy ? [copy] : []));
       },
-      // also called when the whole thing closes, the cursor is gone by then
-      hide: () => void hand.current?.setAttribute("data-on", "false"),
-      hold(id, x, y, next) {
-        Object.assign(body(id), { held: true, x, y, tilt: 0, squash: 0 });
-        if (next !== over) mark(next);
-      },
-      free(id) {
-        mark(null);
-        release(body(id));
+      float(x, y, o, s, way) {
+        const el = ghost.current;
+        if (!el) return;
+        el.style.opacity = o.toFixed(3);
+        el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%) scale(${(s * size).toFixed(3)})`;
+        trail.current = { way, o };
       },
     };
   }, []);
@@ -435,11 +458,7 @@ export default function World({ things, places, cables, stage, children }: { thi
           </div>
         ))}
         {children}
-        <div ref={hand} className="smo-hand" data-on="false" aria-hidden>
-          <svg width="26" height="30" viewBox="0 0 26 30">
-            <path d="M3 2v21.5l5.6-5 3.4 8.2 4.3-1.8-3.4-8H21z" />
-          </svg>
-        </div>
+        <div ref={ghost} className="smo-ghost" aria-hidden />
       </div>
     </GripContext.Provider>
   );

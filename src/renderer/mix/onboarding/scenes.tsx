@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { ChevronDown, MicOff } from "lucide-react";
+import { MicOff } from "lucide-react";
 import Icon from "../Icon";
 import { MicArt } from "../mics";
 import { Tile, Toggle, tint, useAppIcon } from "../parts";
 import World, { useGrip, type Cable, type Place, type Signal, type Stage, type Thing } from "./World";
 import { play, type Guide } from "./guide";
-import { Mics, Phones } from "./panels";
+import { Apps, Mics, Phones } from "./panels";
 import { GROUPS, MIXES, ORDER, SOURCES, inside, type Group, type MixKey, type SourceKey } from "./plan";
 import type { Ctx, StepId } from "./Onboarding";
 
@@ -13,20 +13,29 @@ const APP = "Tavern Tales";
 const MAX = 3;
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-/** what the user moved around. nothing of it reaches the engine */
+// far enough down to see it in the picture
+const DOWN = 0.5;
+
+/** what the user did so far. nothing of it reaches the engine, and it is only ever things setsu can do.
+ * dragging a plug of discord around looked like it changed discord, that is on the last page instead */
 export interface Demo {
+  /** turned down: the one volume, then only the game, then one source for the viewers */
+  all: boolean;
+  game: boolean;
+  quiet: boolean;
   lost: SourceKey;
-  voice: "raw" | "fx";
-  obs: "fx" | "stream";
-  desktop: boolean;
+  /** the soundboard is in the mic mix */
+  board: boolean;
 }
-export const START: Demo = { lost: "system", voice: "raw", obs: "fx", desktop: true };
-/** what has to happen on a step before going on makes sense */
-export function todo(id: StepId, d: Demo): keyof Demo | "" {
+export const START: Demo = { all: false, game: false, quiet: false, lost: "system", board: false };
+/** steps with something to do, Next waits for it */
+export const DOES: StepId[] = ["pile", "split", "unknown", "voice", "obs"];
+export function todo(id: StepId, d: Demo, have: SourceKey[]): keyof Demo | "" {
+  if (id === "pile" && !d.all) return "all";
+  if (id === "split" && !d.game) return "game";
   if (id === "unknown" && d.lost === "system") return "lost";
-  if (id === "voice" && d.voice === "raw") return "voice";
-  if (id === "obs" && d.obs === "fx") return "obs";
-  if (id === "obs" && d.desktop) return "desktop";
+  if (id === "voice" && !d.board && have.includes("effects")) return "board";
+  if (id === "obs" && !d.quiet) return "quiet";
   return "";
 }
 
@@ -67,23 +76,33 @@ function LostBody({ at, targets, go }: { at: SourceKey; targets: SourceKey[]; go
   );
 }
 
-export default function Scene({ c, id, state, demo, change, show, shown }: { c: Ctx; id: StepId; state: "busy" | "live"; demo: Demo; change(next: Partial<Demo>): void; show: boolean; shown(): void }) {
+export default function Scene({ c, id, state, demo, change, nudge }: { c: Ctx; id: StepId; state: "busy" | "live"; demo: Demo; change(next: Partial<Demo>): void; nudge: number }) {
   const { draft, set, have, colors } = c;
   const stage = useRef<Stage | null>(null);
   const [levels, setLevels] = useState<Record<string, number>>({});
   const [muted, setMuted] = useState(false);
   const [open, setOpen] = useState<MixKey>("headphones");
-  // the cursor stops for good once somebody takes a fader, after a missed drag it comes back
-  const [mine, setMine] = useState<StepId | "">("");
+  const [picked, setPicked] = useState(false);
+  // the ghost is gone while somebody tries it, after a miss it comes back
   const [again, setAgain] = useState(0);
-  const task = todo(id, demo);
+  const task = todo(id, demo, have);
 
+  // what somebody would not want on stream
+  const unwanted = have.includes("music") ? "music" : have.includes("voice") ? "voice" : "system";
   // the mixes differ a little, so switching between them moves something
-  const at = (key: string) => levels[key] ?? ({ streammusic: 0.45, streamgames: 0.6, fxeffects: 0.55 }[key] || 0.75);
-  const turn = (key: string) => (v: number) => setLevels((l) => ({ ...l, [key]: v }));
+  const at = (key: string) => levels[key] ?? ({ streamgames: 0.6, fxeffects: 0.55 }[key] || 0.75);
+  const turn = (key: string) => (v: number) => {
+    setLevels((l) => ({ ...l, [key]: v }));
+    if (v > DOWN) return;
+    if (task === "all" && key === "one") change({ all: true });
+    if (task === "game" && key === "headphonesgames") change({ game: true });
+    if (task === "quiet" && key === "stream" + unwanted) change({ quiet: true });
+  };
   const sig = (s: SourceKey, level = 0.75): Signal => ({ color: s === "mic" ? colors.mic : SOURCES[s].color, level });
-  const mixed = (m: MixKey) => inside(m, have).filter((s) => !(muted && s === "mic")).map((s) => sig(s, at(m + s)));
-  const teach: SourceKey[] = ["games", "voice", "music", "system"];
+  // what is in a mix, on the mic step the soundboard is not yet
+  const into = (m: MixKey) => inside(m, have).filter((s) => !(task === "board" && m === "fx" && s === "effects"));
+  const mixed = (m: MixKey) => into(m).filter((s) => !(muted && s === "mic")).map((s) => sig(s, at(m + s)));
+  const teach: SourceKey[] = ["system", "games", "voice", "music"];
   const bins = ORDER.filter((s) => s !== "mic");
   const binned = id === "sort" || id === "unknown";
   const found = (g: Group) => c.setup.found?.[g] ?? [];
@@ -92,59 +111,31 @@ export default function Scene({ c, id, state, demo, change, show, shown }: { c: 
   // the mix whose sources are down there, like in the mix tab
   const shows: MixKey = id === "voice" ? "fx" : id === "obs" ? "stream" : id === "map" && mixes.includes(open) ? open : "headphones";
   const home: SourceKey = have.includes("games") ? "games" : have.find((s) => s !== "system" && s !== "mic") ?? "system";
-  const right = (what: keyof Demo) => change(what === "lost" ? { lost: home } : what === "voice" ? { voice: "fx" } : what === "obs" ? { obs: "stream" } : { desktop: false });
 
-  const script = async (g: Guide): Promise<void> => {
-    const loop = async (one: () => Promise<void>) => {
-      await g.wait(1500);
-      for (;;) {
-        await one();
-        await g.wait(1800);
-      }
-    };
-    const dip = async (key: string, thing: string, to: number) => {
-      const from = at(key);
-      await g.slide(`[data-thing="${thing}"] input`, from, to, turn(key));
-      await g.wait(700);
-      await g.slide(`[data-thing="${thing}"] input`, to, from, turn(key));
-      await g.wait(500);
-    };
-    if (task) {
-      const [thing, to] = { lost: ["lost", "s:" + home], voice: ["pvoice", "fx"], obs: ["pobs", "stream"], desktop: ["pdesk", "out"] }[task];
-      if (show) return g.carry(thing, to, false, () => right(task));
-      return loop(() => g.carry(thing, to, true, () => {}));
-    }
-    const loud: SourceKey = have.includes("music") ? "music" : "system";
-    if (id === "pile") return loop(() => dip("one", "one", 0.15));
-    if (id === "split") return loop(() => dip("headphonesgames", "s:games", 0.15).then(() => dip("headphonesmusic", "s:music", 0.2)));
-    if (id === "you") return loop(() => dip("headphones" + loud, "s:" + loud, 0.2));
-    if (id === "map" && mixes.length > 1)
-      return loop(async () => {
-        for (const m of [...mixes.slice(1), mixes[0]]) {
-          await g.click(`[data-thing="${m}"]`, () => setOpen(m));
-          await g.wait(1900);
-        }
-      });
-  };
+  // where the app the user has to move ends up. the bins fill while the ghost already runs
+  const landing = useRef<Place>({});
+  const IN: Place = { at: ["fx", "b", -38, 2] };
+  const next = mixes.find((m) => m !== open);
+  const hint: ((g: Guide) => Promise<void>) | null =
+    task === "all" ? (g) => g.slide('[data-thing="one"] input', 0.15)
+    : task === "game" ? (g) => g.slide('[data-thing="s:games"] input', 0.15)
+    : task === "lost" ? (g) => g.carry("lost", landing.current)
+    : task === "board" ? (g) => g.carry("pboard", IN)
+    : task === "quiet" ? (g) => g.slide(`[data-thing="s:${unwanted}"] input`, 0.05)
+    : id === "map" && next && !picked ? (g) => g.tap(`[data-thing="${next}"]`)
+    : null;
   useEffect(() => {
-    if (!stage.current || state !== "live") return;
-    if (show && task && calm()) {
-      right(task);
-      return shown();
-    }
-    if (!show && (mine === id || calm())) return;
+    if (!stage.current || state !== "live" || !hint) return;
     const stop = new AbortController();
     let timer = 0;
-    void play(stage.current, stop.signal, script).then(() => {
-      // time to see what it did before the button says Next
-      if (show && !stop.signal.aborted) timer = window.setTimeout(shown, 600);
-    });
+    // a click on the waiting Next wants an answer now, else things get there first
+    void play(stage.current, stop.signal, nudge ? 60 : 1300, calm(), hint);
     const taken = (e: Event) => {
-      if (show || (e instanceof KeyboardEvent && !/^(Arrow|Enter| )/.test(e.key))) return;
+      if (e instanceof KeyboardEvent && !/^(Arrow|Enter| )/.test(e.key)) return;
       if (!(e.target as Element).closest?.(".smo-world")) return;
       stop.abort();
-      if (task) timer = window.setTimeout(() => setAgain((n) => n + 1), 5000);
-      else setMine(id);
+      clearTimeout(timer);
+      timer = window.setTimeout(() => setAgain((n) => n + 1), 5000);
     };
     window.addEventListener("pointerdown", taken, true);
     window.addEventListener("keydown", taken, true);
@@ -154,8 +145,8 @@ export default function Scene({ c, id, state, demo, change, show, shown }: { c: 
       window.removeEventListener("pointerdown", taken, true);
       window.removeEventListener("keydown", taken, true);
     };
-    // a script reads its start values once, and while it shows something its own result must not restart it
-  }, [id, show ? "" : task, show, state, again, mine]);
+    // the hint is a new function each time, what it does only changes with these
+  }, [id, task, state, again, nudge, !!hint]);
 
   const places: Record<string, Place> = {};
   const cables: Cable[] = [];
@@ -163,39 +154,46 @@ export default function Scene({ c, id, state, demo, change, show, shown }: { c: 
   // the form of the mix tab: cards on top, below them the sources of the one that is open
   const LOW = 0.76;
   const CARD = 0.37;
-  const WIDE = 196;
+  const ears = c.outputLook ? "headphones" : "speakers";
   const strips = (m: MixKey, x: number) => {
     const feed = inside(m, have);
     feed.forEach((s, i) => {
       places["s:" + s] = { at: ["row", "c", (i - (feed.length - 1) / 2) * 114, 0], w: 104, h: 0.44 };
       if (s !== "system" && s !== "mic") places[s === "effects" ? "board" : s + "0"] = { at: ["s:" + s, "b", 0, -24], s: 0.72 };
       else if (s === "system" && !have.includes("browser")) places.browser0 = { at: ["s:system", "b", 0, -24], s: 0.72 };
-      cable("m:" + s, ["s:" + s, "t"], [m, "b", ((i + 0.5) / feed.length - 0.5) * 0.7], muted && s === "mic" ? [] : [sig(s, at(m + s))], 350);
+      if (m === "fx" && s === "effects" && id === "voice") cable("m:" + s, ["s:" + s, "t"], ["pboard", "c"], task ? [] : [sig(s, at(m + s))], 350);
+      else cable("m:" + s, ["s:" + s, "t"], [m, "b", ((i + 0.5) / feed.length - 0.5) * 0.7], muted && s === "mic" ? [] : [sig(s, at(m + s))], 350);
     });
     places.row = { x, y: LOW };
   };
-  const card = (m: MixKey, x: number, more?: Partial<Place>) => (places[m] = { x, y: CARD, w: WIDE, h: 48, ...more });
+  // a mix is a box with its sources in it, as wide as it has to be
+  const card = (m: MixKey, x: number, more?: Partial<Place>) => (places[m] = { x, y: CARD, w: Math.max(190, inside(m, have).length * 38 + 26), h: 88, ...more });
   let title = "";
   let sub: ReactNode = "";
   let over: ReactNode = null;
 
   if (id === "phones" || id === "mic") {
     const phones = id === "phones";
-    title = phones ? "What do you listen on?" : "And your mic?";
-    sub = phones ? "Pick it, then give it your colour." : "The one you talk into.";
+    title = phones ? "What do you listen on?" : "Which mic do you use?";
+    sub = phones ? "Pick your headphones or speakers, then a picture and a colour." : "Pick the one you talk into, then a picture and a colour.";
     places.headset = phones ? { x: 0.5, y: 0.22, s: 1.75 } : { x: 0.82, y: 0.22, s: 0.95, o: 0.55 };
     if (!phones) places.mic = { x: 0.5, y: 0.22, s: 1.75 };
     over = phones ? <Phones c={c} /> : <Mics c={c} />;
   } else if (id === "pile" || id === "split") {
     const one = id === "pile";
-    title = one ? "Right now there is one volume for everything" : "Now every sound has its own";
-    sub = one ? (
-      "Turn it down and your friends go with the game."
-    ) : (
-      <>
-        Game too loud? Only the game goes down. These are your <b>sources</b>.
-      </>
-    );
+    if (one) {
+      title = task ? "Windows has one volume for everything" : "The game got quieter, but so did your friends";
+      sub = task ? "Say your game is too loud. Turn it down." : "Setsu Mix gives each of them a volume of its own.";
+    } else {
+      title = task ? "Now each of them has its own volume" : "Only the game got quieter";
+      sub = task ? (
+        "Turn down just the game."
+      ) : (
+        <>
+          Each of these is a <b>source</b>. It holds one kind of sound and has its own volume.
+        </>
+      );
+    }
     places.headset = { x: 0.5, y: 0.12, s: 0.95 };
     if (one) places.one = { x: 0.5, y: 0.52, w: 168, h: 0.42 };
     teach.forEach((s, i) => {
@@ -209,24 +207,29 @@ export default function Scene({ c, id, state, demo, change, show, shown }: { c: 
   } else if (binned) {
     bins.forEach((s, i) => (places["s:" + s] = { x: (i + 0.5) / bins.length, y: 0.5, w: 1 / bins.length - 0.011, h: 0.94 }));
     const filled: Partial<Record<SourceKey, number>> = {};
+    const slot = (s: SourceKey): Place => {
+      const n = filled[s] ?? 0;
+      return { at: ["s:" + s, "b", [0, -1, 1][n % 3] * 48, -62 - Math.floor(n / 3) * 48] };
+    };
     const put = (app: string, s: SourceKey, i: number) => {
-      const n = (filled[s] = (filled[s] ?? 0) + 1) - 1;
-      places[app] = { at: ["s:" + s, "b", [0, -1, 1][n % 3] * 48, -62 - Math.floor(n / 3) * 48], hop: true, drop: true, delay: i * 80 };
+      places[app] = { ...slot(s), hop: true, drop: true, delay: i * 80 };
+      filled[s] = (filled[s] ?? 0) + 1;
     };
     let i = 0;
     for (const g of GROUPS) found(g).slice(0, MAX).forEach((_, k) => put(g + k, draft.sources[g] ? g : "system", id === "sort" ? 4 + i++ : 0));
     if (id === "sort") {
-      title = "The apps we know sort themselves";
-      sub = "Switch one off and its apps play in System, with everything else.";
+      title = "Your apps sort themselves";
+      sub = "Games, voice chats and music apps go to their source. Everything else plays in System. Switch off what you don't want.";
     } else {
+      landing.current = slot(home);
       put("lost", demo.lost, 2);
       const name = SOURCES[demo.lost].name;
-      title = task ? "This one we don't know, so it's in System" : `${name} it is, from now on`;
-      sub = task ? "Drag it where it belongs." : `Works for every app, any time. Or pick ${name} as the speaker in the app itself.`;
+      title = task ? `Setsu doesn't know ${APP} yet` : `${APP} is in ${name} now`;
+      sub = task ? `That's why it plays in System. Drag it to ${SOURCES[home].name}.` : "Setsu remembers it for next time. You can move any app like this in the Mix tab.";
     }
   } else if (id === "you") {
-    title = "Mixes on top, sources below";
-    sub = "The strips are what plays. The card is who hears it, and this one is you.";
+    title = "All your sources together are a mix";
+    sub = `This one is your mix. It goes to your ${ears}, so it's what you hear.`;
     strips("headphones", 0.5);
     card("headphones", 0.5);
     places.headset = { x: 0.5, y: 0.12, s: 0.95 };
@@ -234,38 +237,35 @@ export default function Scene({ c, id, state, demo, change, show, shown }: { c: 
     places.top = { x: 0.13, y: CARD };
     places.low = { x: 0.13, y: LOW };
   } else if (id === "voice") {
-    const raw = demo.voice === "raw";
-    title = raw ? `${c.voiceApp} still uses your bare mic` : "Your friends get a mix of their own";
-    sub = raw ? (
+    title = !sounds ? "Your mic has its own mix" : task ? "Your mic has its own mix too" : "Now your friends hear your soundboard too";
+    sub = muted ? (
+      "Now you're muted in every app at once."
+    ) : task ? (
       <>
-        Drag its plug over to <b>Microphone FX</b>.
+        It's called <b>Microphone FX</b> and it's what your friends hear. Only your mic is in it so far. Drag Effects in, that's your soundboard.
       </>
-    ) : muted ? (
-      "Muted, in every app at once."
+    ) : !sounds ? (
+      <>
+        It's called <b>Microphone FX</b>. It's your mic with your effects on it, and it's what your friends hear.
+      </>
     ) : (
-      <>
-        Pick <b>Microphone FX</b> as the mic wherever you talk. Apps on Default already have it.
-      </>
+      "A mix can have anything in it. Setsu starts you off with this one, you can change it any time."
     );
     card("headphones", 0.12, { o: 0.45 });
     places.headset = { x: 0.12, y: 0.12, s: 0.8, o: 0.45 };
     cable("e:headphones", ["headphones", "t"], ["headset", "b"], [], 0, true);
-    strips("fx", 0.4);
-    card("fx", 0.4, { delay: 200, w: 236 });
+    strips("fx", 0.45);
+    card("fx", 0.45, { delay: 200, w: 216 });
+    if (sounds) places.pboard = task ? { at: ["s:effects", "t", -72, -26] } : IN;
     places.mic = { x: 0.74, y: LOW, s: 1.15 };
-    places.raw = { x: 0.74, y: CARD, delay: 200 };
-    places.voice0 = { x: 0.57, y: 0.1, s: 1.1 };
-    places.friends = { x: 0.86, y: 0.13 };
-    places.pvoice = { at: [demo.voice, "t", 0, -4] };
-    const bare = [sig("mic", 0.95)];
-    const heard = raw ? bare : mixed("fx");
-    cable("f:mic", ["mic", "l"], ["s:mic", "r"], bare, 350);
-    cable("v:raw", ["mic", "t"], ["raw", "b"], bare, 350);
-    cable("v:in", ["pvoice", "c"], ["voice0", "b"], heard, 500);
-    cable("v:out", ["voice0", "r"], ["friends", "l"], heard, 650);
+    places.voice0 = { x: 0.45, y: 0.1, s: 1.1 };
+    places.friends = { x: 0.74, y: 0.15 };
+    cable("f:mic", ["mic", "l"], ["s:mic", "r"], [sig("mic", 0.95)], 350);
+    cable("v:in", ["fx", "t"], ["voice0", "b"], mixed("fx"), 500);
+    cable("v:out", ["voice0", "r"], ["friends", "l"], mixed("fx"), 650);
   } else if (id === "ask") {
     title = "Do you stream?";
-    sub = "Then your viewers get a mix too.";
+    sub = "If you do, your viewers get their own mix too.";
     const xs = mixes.includes("fx") ? [0.2, 0.5, 0.8] : [0.3, 0.7, 0.7];
     card("headphones", xs[0]);
     places.headset = { x: xs[0], y: 0.12, s: 0.8 };
@@ -275,7 +275,7 @@ export default function Scene({ c, id, state, demo, change, show, shown }: { c: 
       places.friends = { x: xs[1], y: 0.13 };
       cable("e:fx", ["fx", "t"], ["friends", "b"], mixed("fx"), 300);
     }
-    places.empty = { x: xs[2], y: CARD, w: WIDE, h: 48, delay: 300 };
+    places.empty = { x: xs[2], y: CARD, w: 216, h: 88, delay: 300 };
     over = (
       <div className="smo-ask" role="group" aria-label="Do you stream?">
         <button aria-pressed={draft.stream === false} onClick={() => c.answer(false)}>
@@ -287,45 +287,35 @@ export default function Scene({ c, id, state, demo, change, show, shown }: { c: 
       </div>
     );
   } else if (id === "obs") {
-    title = task === "obs" ? "OBS only has half of it" : task ? "Now System is in there twice" : "Your viewers have their own mix";
-    sub =
-      task === "obs" ? (
-        <>
-          Drag its mic plug to <b>Stream</b>.
-        </>
-      ) : task ? (
-        "Pull the Desktop Audio plug out."
-      ) : (
-        <>
-          What you turn down for yourself stays loud for them. In OBS: <b>{MIXES.stream.windows}</b> as the mic, Desktop Audio disabled.
-        </>
-      );
-    card("headphones", 0.12, { o: 0.45 });
-    places.headset = { x: 0.12, y: 0.12, s: 0.8, o: 0.45 };
-    cable("e:headphones", ["headphones", "t"], ["headset", "b"], [], 0, true);
-    if (mixes.includes("fx")) card("fx", 0.33, { o: demo.obs === "fx" ? 1 : 0.45 });
+    const what = { music: "your music", voice: "your friends", system: "Windows sounds" }[unwanted];
+    title = task ? "Your viewers get their own mix" : `Your viewers don't hear ${what}, but you still do`;
+    sub = task ? `Say you don't want ${what} on stream. Turn ${SOURCES[unwanted].name} down in the Stream mix.` : "Every mix has its own volumes. Changing one leaves the others alone.";
+    card("headphones", 0.14);
+    places.headset = { x: 0.14, y: 0.12, s: 0.8 };
+    cable("e:headphones", ["headphones", "t"], ["headset", "b"], mixed("headphones"), 300);
     card("stream", 0.56);
-    strips("stream", 0.5);
-    places.obs = { x: 0.68, y: 0.1 };
-    places.viewers = { x: 0.9, y: 0.13 };
-    places.pobs = { at: [demo.obs === "fx" && !mixes.includes("fx") ? "empty" : demo.obs, "t", 0, -4] };
-    if (!mixes.includes("fx")) places.empty = { x: 0.33, y: CARD, w: WIDE, h: 48 };
-    places.out = { x: 0.86, y: 0.42 };
-    places.pdesk = { at: demo.desktop ? ["s:system", "t", 30, 0] : ["out", "c"] };
-    const desk = demo.desktop ? [sig("system")] : [];
-    cable("o:desk", ["pdesk", "c"], ["obs", "b", 0.27], desk, 500);
-    cable("o:mic", ["pobs", "c"], ["obs", "b", -0.27], mixed(demo.obs), 500);
-    cable("o:out", ["obs", "r"], ["viewers", "l"], [...desk, ...mixed(demo.obs)], 700);
+    strips("stream", 0.56);
+    places.obs = { x: 0.56, y: 0.12 };
+    places.viewers = { x: 0.82, y: 0.14 };
+    cable("o:mic", ["stream", "t"], ["obs", "b"], mixed("stream"), 500);
+    cable("o:out", ["obs", "r"], ["viewers", "l"], mixed("stream"), 700);
+  } else if (id === "apps") {
+    title = "This last part is up to you";
+    sub = c.todo.length > 1 ? "Setsu can't change settings in other apps. Open them and set these once." : `Setsu can't change settings in ${c.todo[0] === "obs" ? "OBS" : c.voiceApp}. Open it and set this once.`;
+    over = <Apps c={c} />;
   } else {
-    title = c.made ? "It's running" : c.locked ? "This is your Mix tab" : "This will be your Mix tab";
-    sub = c.made ? "Set these once in your apps." : "Pick who on top, set what they hear below.";
+    title = c.made ? "Setsu Mix is on" : c.locked ? "This is your Mix tab" : "This will be your Mix tab";
+    sub = c.made && !c.todo.length ? "That's all. Have fun." : "Click a mix to see what's in it and how loud each part is.";
     places.page = { x: 0.5, y: 0.5, w: 0.96, h: 1 };
-    mixes.forEach((m, i) => (places[m] = { at: ["page", "tl", 116 + i * 206, 46], w: WIDE, h: 48 }));
-    places["t:" + shows] = { at: ["page", "tr", -140, 54] };
+    // the order the tab has them in
+    (["headphones", "stream", "fx"] as MixKey[]).filter((m) => mixes.includes(m)).forEach((m, i) => {
+      places[m] = { at: ["page", "tl", 132 + i * 242, 94], w: 224, h: 48 };
+      places["t:" + m] = { at: ["page", "tl", 132 + i * 242, 34], w: 224, h: 40 };
+    });
     strips(shows, 0.5);
     // no more cables, from here on it is the mix tab
     cables.length = 0;
-    inside(shows, have).forEach((s, i) => (places["s:" + s] = { at: ["page", "l", 74 + i * 122, 40], w: 112, h: 0.81 }));
+    inside(shows, have).forEach((s, i) => (places["s:" + s] = { at: ["page", "l", 76 + i * 122, 62], w: 112, h: 0.72 }));
   }
 
   const things: Thing[] = [];
@@ -396,13 +386,26 @@ export default function Scene({ c, id, state, demo, change, show, shown }: { c: 
     thing(
       m,
       <div className="smo-card" style={tint(m === "headphones" ? colors.headphones : MIXES[m].color)}>
-        <button className="sm-card" data-selected={shows === m && id !== "ask"} aria-pressed={shows === m} disabled={id !== "map"} style={{ "--amount": "100%" } as CSSProperties} onClick={() => setOpen(m)}>
-          <span className="sm-card-tile">
-            {m === "headphones" && c.outputLook ? <MicArt look={c.outputLook} /> : <Icon name={MIXES[m].icon} />}
-          </span>
-          <span className="sm-card-name">{MIXES[m].name}</span>
-        </button>
-        {m === "fx" && id === "voice" && demo.voice === "fx" ? (
+        {id === "map" ? (
+          <button className="sm-card" data-selected={shows === m} aria-pressed={shows === m} style={{ "--amount": "100%" } as CSSProperties} onClick={() => (setOpen(m), setPicked(true))}>
+            <span className="sm-card-tile">
+              {m === "headphones" && c.outputLook ? <MicArt look={c.outputLook} /> : <Icon name={MIXES[m].icon} />}
+            </span>
+            <span className="sm-card-name">{MIXES[m].name}</span>
+          </button>
+        ) : (
+          <div className="smo-group">
+            <strong>{MIXES[m].name}</strong>
+            <ul aria-label={"In " + MIXES[m].name}>
+              {into(m).map((s) => (
+                <li key={s} title={SOURCES[s].name} style={{ ...tint(sig(s).color), "--level": (muted && s === "mic" ? 0 : at(m + s)) * 100 + "%" } as CSSProperties}>
+                  <Icon name={SOURCES[s].icon} size={15} />
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {m === "fx" && id === "voice" && !task ? (
           <button className="smo-mute" aria-pressed={muted} aria-label="Mute" title="Mute" onClick={() => setMuted(!muted)}>
             <MicOff />
           </button>
@@ -411,31 +414,28 @@ export default function Scene({ c, id, state, demo, change, show, shown }: { c: 
       3,
     );
   thing("empty", <div className="smo-empty" />);
-  thing("top", <Side name="Mixes" what="who hears it" />);
-  thing("low", <Side name="Sources" what="what plays" />);
+  thing("top", <Side name="Mix" what="all of it together" />);
+  thing("low", <Side name="Sources" what="one volume each" />);
   thing("mic", <Pic look={c.look} color={colors.mic} off={draft.mic === null} />, 2);
   thing("headset", <Pic look={c.outputLook} color={colors.headphones} />, 2);
-  const inObs = inside(demo.obs, have);
   thing(
     "viewers",
     <End icon="users" name="Your viewers" color={MIXES.stream.color}>
-      <ul role="img" aria-label={"They hear " + inObs.map((s) => SOURCES[s].name).join(", ")}>
+      <ul>
         {inside("stream", have).map((s) => (
-          <li key={s} title={SOURCES[s].name} style={tint(sig(s).color)} data-on={(demo.desktop && s === "system") || inObs.includes(s)}>
+          <li key={s} title={SOURCES[s].name} style={tint(sig(s).color)} data-on={at("stream" + s) > DOWN}>
             <Icon name={SOURCES[s].icon} size={13} />
-            {s === "system" && task === "desktop" ? <b>2x</b> : null}
           </li>
         ))}
       </ul>
     </End>,
   );
-  const clean = demo.voice === "fx";
   thing(
     "friends",
     <End icon="chat" name={id === "voice" ? "Your friends hear" : "Your friends"} color={MIXES.fx.color}>
       {id === "voice" ? (
         <ol>
-          {([["mic", "your voice", !muted], ["lines", "your effects on it", clean && !muted], ["zap", "your soundboard", clean]] as const).map(([icon, text, on], i) =>
+          {([["mic", "your voice", !muted], ["lines", "effects on your voice", !muted], ["zap", "your soundboard", !task]] as const).map(([icon, text, on], i) =>
             icon === "zap" && !sounds ? null : (
               <li key={icon} data-on={on} style={{ ...tint(icon === "zap" ? SOURCES.effects.color : colors.mic), "--i": i } as CSSProperties}>
                 <Icon name={icon} size={14} /> {text}
@@ -446,23 +446,11 @@ export default function Scene({ c, id, state, demo, change, show, shown }: { c: 
       ) : null}
     </End>,
   );
-  thing("raw", <Pick label="your bare mic" value={c.micName} under />, 2);
-  thing("t:headphones", <Pick label="Speaker, in every app" value="Default" />, 2);
-  thing("t:fx", <Pick label={`Mic, in ${c.voiceApp} and your games`} value={MIXES.fx.windows} color={MIXES.fx.color} />, 2);
-  thing("t:stream", <Pick label="Mic in OBS, Desktop Audio off" value={MIXES.stream.windows} color={MIXES.stream.color} />, 2);
-  thing(
-    "obs",
-    <div className="smo-obs">
-      <strong>OBS</strong>
-      <span>Mic/Aux</span>
-      <span>Desktop</span>
-    </div>,
-  );
-  thing("out", <div className="smo-out">out</div>);
-  thing("pvoice", <PlugBody id="pvoice" label={`${c.voiceApp} mic, in ${clean ? "Microphone FX" : c.micName}`} targets={["fx", "raw"]} go={(t) => t && change({ voice: t as Demo["voice"] })} tap={() => change({ voice: clean ? "raw" : "fx" })} />, 6);
-  thing("pobs", <PlugBody id="pobs" label={`OBS mic, in ${MIXES[demo.obs].name}`} targets={["stream", "fx"]} go={(t) => t && change({ obs: t as Demo["obs"] })} tap={() => change({ obs: demo.obs === "fx" ? "stream" : "fx" })} />, 6);
-  // let go anywhere but on System and it is out
-  thing("pdesk", <PlugBody id="pdesk" label={demo.desktop ? "OBS desktop audio, in System" : "OBS desktop audio, off"} targets={["s:system"]} go={(t) => change({ desktop: !!t })} tap={() => change({ desktop: !demo.desktop })} />, 6);
+  thing("t:headphones", <Note who="What you hear" how={`Plays on your ${ears}`} />, 2);
+  thing("t:fx", <Note who="What your friends hear" how={`Your mic in ${c.voiceApp}`} />, 2);
+  thing("t:stream", <Note who="What your viewers hear" how="Goes into OBS" />, 2);
+  thing("obs", <div className="smo-obs">OBS</div>);
+  thing("pboard", <PlugBody id="pboard" label={task ? "Soundboard, not in the mix. Press to put it in" : "Soundboard, in the mix"} targets={["fx"]} go={(t) => change({ board: !!t })} tap={() => change({ board: !demo.board })} />, 6);
 
   return (
     <>
@@ -470,7 +458,9 @@ export default function Scene({ c, id, state, demo, change, show, shown }: { c: 
         <h1 id="smo-title" tabIndex={-1}>
           {title}
         </h1>
-        <p role="status">{sub}</p>
+        <p role="status" key={nudge}>
+          {sub}
+        </p>
       </div>
       <div className="smo-stage" data-state={state} data-step={id}>
         <World things={things} places={places} cables={cables} stage={stage}>
@@ -509,14 +499,12 @@ function End({ icon, name, color, children }: { icon: string; name: string; colo
   );
 }
 
-// looks like the dropdown it is about
-function Pick({ label, value, color = "#c9c9d2", under }: { label: string; value: string; color?: string; under?: boolean }) {
+// who a mix is for and what to do with it, above its card
+function Note({ who, how }: { who: string; how: string }) {
   return (
-    <div className="smo-pick" data-under={under} style={tint(color)}>
-      <small>{label}</small>
-      <b>
-        {value} <ChevronDown />
-      </b>
+    <div className="smo-note">
+      <strong>{who}</strong>
+      <small title={how}>{how}</small>
     </div>
   );
 }

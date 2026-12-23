@@ -32,6 +32,11 @@ async function finish(plan: Plan) {
   const up = await until(() => !!latest?.online && !!latest.state?.ready && latest.state.sources.some((s) => s.kind === "source" && s.available), 40000);
   if (!up) throw new Error("Windows did not bring up the new devices. Restart Windows, your choices are saved.");
   await refresh();
+  // System first like in the pictures, the mic last. the engine's own order puts mics in front
+  const rank = ["System", "Games", "Voice Chat", "Music", "Browser", "Effects"];
+  const place = (s: { kind: string; device: string }) => (s.kind === "mic" ? 99 : rank.includes(s.device) ? rank.indexOf(s.device) : 50);
+  const ids = [...(latest?.state?.sources ?? [])].sort((a, b) => place(a) - place(b)).map((s) => s.id);
+  await call({ cmd: "source_order", ids }, true).catch(() => undefined);
 }
 
 // a replay draws what is there, a source counts by its group or its name
