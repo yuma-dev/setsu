@@ -8,8 +8,7 @@ const CARDS = [...Object.values(SOURCES), ...Object.values(MIXES)];
 /** what stands for a device of ours in the pictures */
 const cardOf = (t: ClipTrack) => (t.name === MIXES.fx.name ? SOURCES.mic : CARDS.find((c) => c.name === t.name));
 
-/** voice chat waits for a yes, those are other people */
-export const picked = (plan: ClipPlan) => plan.next.filter((t) => t.name !== SOURCES.voice.name).map((t) => t.id!);
+export const picked = (plan: ClipPlan) => plan.next.map((t) => t.id!);
 
 /** the same tracks already, so there is nothing to ask */
 export const settled = (plan: ClipPlan) => {
