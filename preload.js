@@ -424,6 +424,7 @@ const api = {
 window.clips = api;
 // Settings, Experimental, Setsu Mix. off means no client, no Mix tab
 if (!window.mixStudy && ipcRenderer.sendSync("mix-enabled")) {
+  const overlay = require("./main/mix/overlay-prefs.cjs");
   window.setsuMix = {
     connect: require("./main/mix/client.cjs").connect,
     appIcon: invoke("mix-app-icon"),
@@ -433,7 +434,15 @@ if (!window.mixStudy && ipcRenderer.sendSync("mix-enabled")) {
     repair: invoke("mix-repair"),
     restartEngine: invoke("mix-restart-engine"),
     openApp: invoke("mix-open-app"),
-    recorder: { list: invoke("mix-recorder-list"), set: invoke("mix-recorder-set") },
+    overlay: {
+      ...overlay,
+      // the tray app is who does it
+      set: (patch) => {
+        if (patch.on) ipcRenderer.invoke("mix-start-app");
+        return overlay.set(patch);
+      },
+    },
+    recorder: { list: invoke("mix-recorder-list"), set: invoke("mix-recorder-set"), start: invoke("mix-recorder-start") },
     installed: require("fs").existsSync(require("path").join(process.env.ProgramFiles || "C:\\Program Files", "Setsu Audio", "Setsu Audio.exe")),
   };
 }

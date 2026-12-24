@@ -1,11 +1,9 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKey, type ReactNode } from "react";
-import { Link2, Unlink2, Volume2, VolumeX } from "lucide-react";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKey } from "react";
 import Icon from "./Icon";
 import { call, deck, refresh, wantSend } from "./engine";
 import type { Mix, Source } from "./model";
 
 export const APP_DRAG = "application/x-setsu-app";
-export const SOURCE_DRAG = "application/x-setsu-source";
 
 export const tint = (color: string) => ({ "--tint": color }) as CSSProperties;
 
@@ -48,38 +46,29 @@ export const setSend = (source: { id: string }, mixId: string, patch: { level?: 
     ],
   });
 };
-export const muteSource = (source: { id: string }, muted: boolean) => deck("setChannel", { id: source.id, isMuted: muted });
+export const muteSource = (source: Source, muted: boolean) =>
+  source.kind === "mic" ? call({ cmd: "mic_mute", strip: source.strip, muted }) : deck("setChannel", { id: source.id, isMuted: muted });
 export const setSource = (source: { id: string }, level: number) => deck("setChannel", { id: source.id, level: level100(level) });
-// a send left at 0 would look broken right after it was added. a linked one joins at the level of the others
-export const addSend = (source: Source, mixId: string) => {
-  const others = Object.values(source.sends).filter((s) => !s.muted);
-  if (source.linked && others.length) return setSend(source, mixId, { muted: false, level: others[0].level });
-  return setSend(source, mixId, (source.sends[mixId]?.level ?? 0) < 0.02 ? { muted: false, level: 1 } : { muted: false });
-};
+// a send left at 0 would look broken right after it was added
+export const addSend = (source: Source, mixId: string) => setSend(source, mixId, (source.sends[mixId]?.level ?? 0) < 0.02 ? { muted: false, level: 1 } : { muted: false });
 
-/** one level for all mixes, `level` is the one they all get */
-export async function setLinked(source: Source, linked: boolean, level?: number) {
-  await call({ cmd: "look", id: source.id, linked });
-  const mixId = Object.keys(source.sends)[0];
-  if (linked && mixId) await setSend(source, mixId, { level: level ?? loudest(source) });
+// asks for the state at once, two quick clicks have to build on each other
+export const setLink = async (source: Source, mixes: string[]) => {
+  await call({ cmd: "look", id: source.id, link: Object.fromEntries(mixes.map((id) => [id, source.sends[id]?.level ?? 1])) });
   await refresh();
+};
+/** ties one more mix to the others or lets it go again */
+export const toggleLink = (source: Source, mixId: string) =>
+  setLink(source, source.link.includes(mixId) ? source.link.filter((id) => id !== mixId) : [...source.link, mixId]);
+export async function takeOut(source: Source, mixId: string) {
+  if (source.link.includes(mixId)) await toggleLink(source, mixId);
+  await setSend(source, mixId, { muted: true });
 }
-const loudest = (s: Source) => Math.max(...Object.values(s.sends).filter((x) => !x.muted).map((x) => x.level), 0) || 1;
 
-export function LinkButton({ source: s, level }: { source: Source; level?: number }) {
-  const to = Math.round((level ?? loudest(s)) * 100);
-  return (
-    <button
-      className="sm-tie"
-      aria-pressed={s.linked}
-      aria-label={s.name + ", same volume in every mix"}
-      title={s.linked ? "Same volume in every mix. Click to set them one by one" : `Use ${to}% in every mix and keep them the same`}
-      onClick={() => void setLinked(s, !s.linked, level)}
-    >
-      {s.linked ? <Link2 /> : <Unlink2 />}
-    </button>
-  );
-}
+export const playApp = async (path: string, source: string | null) => {
+  await call({ cmd: "app_route", path, channel: source });
+  await refresh();
+};
 
 /** the page can show a part of all sources, the ones it does not show keep their place */
 export const moveSource = (all: Source[], id: string, order: string[]) => {
@@ -158,41 +147,6 @@ export function useWheel(ref: React.RefObject<HTMLElement | null>, onWheel: (e: 
   }, [ref, on]);
 }
 
-/** children is the peak meter behind it */
-export function VFader({ label, value, muted, onChange, children, beside }: { label: string; value: number; muted: boolean; onChange(v: number): void; children?: ReactNode; beside?(level: number): ReactNode }) {
-  const level = useLevel(value, onChange);
-  const ref = useRef<HTMLInputElement>(null);
-  useWheel(ref, level.wheel);
-  const pos = Math.round(level.value * 100);
-  return (
-    <>
-      <div className="sm-fader">
-        {children}
-        <input
-          ref={ref}
-          className="sm-vfader"
-          type="range"
-          min={0}
-          max={100}
-          value={pos}
-          aria-label={label + " volume"}
-          aria-orientation="vertical"
-          data-muted={muted}
-          style={{ "--level": pos + "%" } as CSSProperties}
-          onChange={(e) => level.set(e.currentTarget.valueAsNumber / 100)}
-        />
-      </div>
-      <div className="sm-value">
-        <output>
-          {pos}
-          <small>%</small>
-        </output>
-        {beside?.(level.value)}
-      </div>
-    </>
-  );
-}
-
 export function HSlider({ label, value, number, onChange }: { label: string; value: number; number?: boolean; onChange(v: number): void }) {
   const level = useLevel(value, onChange);
   const pos = Math.round(level.value * 100);
@@ -210,24 +164,6 @@ export function HSlider({ label, value, number, onChange }: { label: string; val
       />
       {number ? <span className="sm-v">{pos}</span> : null}
     </>
-  );
-}
-
-/** the source's own volume and mute. it can sit in a row that drags, so it keeps the pointer to itself */
-export function OwnVolume({ source: s, number }: { source: Source; number?: boolean }) {
-  if (s.level === undefined) return null;
-  const stop = (e: { stopPropagation(): void }) => e.stopPropagation();
-  return (
-    <span className="sm-own" onPointerDown={stop} onKeyDown={stop} title={`Volume of ${s.name}`}>
-      <button aria-pressed={s.muted} aria-label={(s.muted ? "Unmute " : "Mute ") + s.name} title={s.muted ? "Unmute" : "Mute it everywhere"} onClick={() => void muteSource(s, !s.muted)}>
-        {s.muted ? <VolumeX /> : <Volume2 />}
-      </button>
-      <span className="sm-own-level" data-off={s.muted}>
-        <HSlider label={"Volume of " + s.name} value={s.level} onChange={(v) => void setSource(s, v)} />
-        <i className="sm-beat" data-meter={s.id} aria-hidden />
-      </span>
-      {number ? <span className="sm-v">{Math.round(s.level * 100)}</span> : null}
-    </span>
   );
 }
 

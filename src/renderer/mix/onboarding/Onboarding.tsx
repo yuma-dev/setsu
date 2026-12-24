@@ -4,6 +4,7 @@ import { micFor } from "../micLibrary";
 import { micLookFor } from "../model";
 import { micLookOf } from "../mics";
 import { useAppIcon } from "../parts";
+import Keys from "./Keys";
 import Scene, { DOES, START, todo, type Demo } from "./scenes";
 import { GROUPS, MIXES, ORDER, SOURCES, fresh, plain, planOf, restore, store, type Device, type Draft, type Found, type Group, type InstallResult, type Setup, type SourceKey } from "./plan";
 import { useDevices } from "./useDevices";
@@ -76,6 +77,7 @@ const STEPS = [
   ["obs", "OBS"],
   ["defaults", "Default devices"],
   ["map", "Your setup"],
+  ["keys", "Volume keys"],
   ["apps", "Your other apps"],
 ] as const;
 export type StepId = (typeof STEPS)[number][0];
@@ -153,7 +155,9 @@ export default function Onboarding({ setup: given, close, replay = false, test =
   const ready = setup.installed || locked;
   // the new mic is only there to pick once it is created
   const chores: Todo[] = [...(draft.mic ? (["voice"] as const) : []), ...(draft.stream ? (["obs"] as const) : [])];
-  const steps = STEPS.filter(([id]) => !(id === "voice" && draft.mic === null) && !((id === "phones" || id === "mic" || id === "defaults") && locked) && !(id === "obs" && !draft.stream) && !(id === "apps" && (!locked || !chores.length)));
+  // it works on the real volumes, so they have to be there
+  const keys = locked && !!window.setsuMix?.overlay;
+  const steps = STEPS.filter(([id]) => !(id === "voice" && draft.mic === null) && !((id === "phones" || id === "mic" || id === "defaults") && locked) && !(id === "obs" && !draft.stream) && !(id === "keys" && !keys) && !(id === "apps" && (!locked || !chores.length)));
   const at = Math.max(0, steps.findIndex(([id]) => id === draft.step));
   const step = steps[at][0];
   const visit = (id: StepId, more?: Partial<Draft>) => setDraft((d) => ({ ...d, ...more, step: id, seen: [...new Set([...d.seen, id])] }));
@@ -203,7 +207,8 @@ export default function Onboarding({ setup: given, close, replay = false, test =
       await setup.finish(planOf({ ...draft, phones: { look: c.outputLook || undefined, color: draft.phones.color } }));
       if (!test) store(null);
       setMade("yes");
-      if (chores.length) visit("apps");
+      if (window.setsuMix?.overlay) visit("keys");
+      else if (chores.length) visit("apps");
     } catch (e) {
       setFailed((e as Error).message || "That did not work.");
       setMade("no");
@@ -260,7 +265,7 @@ export default function Onboarding({ setup: given, close, replay = false, test =
       <div className="smo-bar" aria-hidden>
         Setsu Mix{test ? <b>Demonstration only</b> : null}
       </div>
-      <Scene c={c} id={step} state={busy ? "busy" : "live"} demo={demo} change={(next) => setDemo((d) => ({ ...d, ...next }))} nudge={nudge} />
+      {step === "keys" ? <Keys fresh={!replay && !test} next={main.label} done={main.run ?? close} /> : <Scene c={c} id={step} state={busy ? "busy" : "live"} demo={demo} change={(next) => setDemo((d) => ({ ...d, ...next }))} nudge={nudge} />}
       <nav>
         <button className="smo-later" disabled={busy} style={{ visibility: locked && main.label === "Done" ? "hidden" : undefined }} onClick={close}>
           {locked ? "Close" : "Finish later"}
@@ -285,11 +290,11 @@ export default function Onboarding({ setup: given, close, replay = false, test =
               <ArrowLeft />
             </button>
           ) : null}
-          <button className="smo-next" disabled={!main.run} aria-disabled={held} data-done={DOES.includes(step) && !task} onClick={main.run}>
+          {step === "keys" ? null : <button className="smo-next" disabled={!main.run} aria-disabled={held} data-done={DOES.includes(step) && !task} onClick={main.run}>
             {busy ? <LoaderCircle className="sm-spin" /> : null}
             {main.label}
             {main.label === "Done" ? <Check /> : main.label === "Next" ? <ArrowRight /> : null}
-          </button>
+          </button>}
         </div>
       </nav>
     </dialog>

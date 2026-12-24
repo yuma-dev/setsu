@@ -1,14 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointer, type ReactNode } from "react";
 import { Headphones, Settings2, Unplug, VolumeX, X } from "lucide-react";
 import Icon from "./Icon";
-import { addMeters, call, deck, refresh } from "./engine";
+import { addMeters, call, refresh } from "./engine";
 import { MicArt } from "./mics";
-import { GROUPS, appName, type Mix, type MixState, type Source } from "./model";
-import { APP_DRAG, AppIcon, HSlider, Tile, addSend, setSend, tint } from "./parts";
+import { playOn } from "./MixMenu";
+import { GROUPS, appName, deviceName, type Mix, type MixState, type Source } from "./model";
+import { APP_DRAG, AppIcon, HSlider, Tile, addSend, setLink, setSend, takeOut, tint } from "./parts";
 
 const ROW = 54;
 const GAP = 10;
-const NOWHERE = "PCM_IN_01_V_00_SD2";
 const GREY = "#a9adb8";
 // an app that went quiet stays on its own this long, then it is back with the others
 const KEEP = 60000;
@@ -17,23 +17,32 @@ const FAINT = 0.0001;
 
 /** what is in the hand. `was` is where the line it was taken from ended, without it a new line is drawn */
 type Drag = { kind: "app"; from: string; path: string; was: string } | { kind: "send"; from: string; was?: string } | { kind: "out"; from: string; was?: string };
-type Wire = { id: string; from: string; to: string; color: string; level: number; off: boolean; drag?: Drag; sound?: string };
+type Wire = { id: string; from: string; to: string; color: string; off: boolean; drag?: Drag; sound?: string };
 /** an app that was just heard. place is a source id or "direct <device>" */
 type Heard = { id: string; path: string; place: string; device: string };
 type Note = { text: string; undo?(): unknown };
 type Grab = (e: ReactPointer<Element>, d: Drag) => void;
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-const outOf = (m: Mix) => (m.output && m.output !== NOWHERE ? "out " + m.output : "");
+const outOf = (m: Mix) => (m.output ? "out " + m.output : "");
 const goes = (s: Source, m: Mix) => !!s.sends[m.id] && !s.sends[m.id].muted;
 
-// where a sound comes from and where it ends up, left to right. what sounds right now is lit, a click
-// on anything leaves only its way, and dragging a line or a box sends it somewhere else
-export default function Flow({ state, onSource, onMix }: { state: MixState; onSource(s: Source): void; onMix(m: Mix): void }) {
+// where a sound comes from and where it ends up, left to right. a line is as thick as what runs through
+// it right now, a click on anything leaves only its way, and dragging a line or a box sends it somewhere
+// else
+export default function Flow({ state, mix: current, onSource, onMix }: { state: MixState; mix?: Mix; onSource(s: Source): void; onMix(m: Mix): void }) {
   const [picked, pick] = useState("");
   const [hover, setHover] = useState("");
   const [note, setNote] = useState<Note | null>(null);
   const { heard, moved, hold } = useHeard(state, setNote);
+  // picked in the row on top
+  const first = useRef(current?.id);
+  useEffect(() => {
+    if (!current || current.id === first.current) return;
+    first.current = current.id;
+    setNote(null);
+    pick(current.id);
+  }, [current]);
   useEffect(() => {
     if (!note) return;
     const t = window.setTimeout(() => setNote(null), 9000);
@@ -66,16 +75,16 @@ export default function Flow({ state, onSource, onMix }: { state: MixState; onSo
   const feeds: Wire[] = [
     ...heard.map((h): Wire => {
       const s = sources.find((s) => s.id === h.place);
-      return { id: h.id + ">", from: h.id, to: h.place, color: s?.color ?? GREY, level: 0.6, off: !!s?.muted, sound: h.id, drag: appOf(h) };
+      return { id: h.id + ">", from: h.id, to: h.place, color: s?.color ?? GREY, off: !!s?.muted, sound: h.id, drag: appOf(h) };
     }),
     ...sources
       .filter((s) => starts.includes("in " + s.id))
-      .map((s): Wire => ({ id: "in " + s.id + ">", from: "in " + s.id, to: s.id, color: s.color, level: 0.4, off: s.muted, sound: s.kind === "mic" ? s.id : undefined, drag: onlyApp(s, quiet.get(s.id)!) })),
+      .map((s): Wire => ({ id: "in " + s.id + ">", from: "in " + s.id, to: s.id, color: s.color, off: s.muted, sound: s.kind === "mic" ? s.id : undefined, drag: onlyApp(s, quiet.get(s.id)!) })),
   ];
   const sends = sources.flatMap((s) =>
-    mixes.filter((m) => goes(s, m)).map((m): Wire => ({ id: s.id + ">" + m.id, from: s.id, to: m.id, color: s.color, level: s.sends[m.id].level, off: s.muted || m.muted, sound: `send ${s.id} ${m.id}`, drag: { kind: "send", from: s.id, was: m.id } })),
+    mixes.filter((m) => goes(s, m)).map((m): Wire => ({ id: s.id + ">" + m.id, from: s.id, to: m.id, color: s.color, off: s.muted || m.muted, sound: `send ${s.id} ${m.id}`, drag: { kind: "send", from: s.id, was: m.id } })),
   );
-  const plays = mixes.filter(outOf).map((m): Wire => ({ id: m.id + ">", from: m.id, to: outOf(m), color: m.color, level: m.level, off: m.muted, sound: "mix " + m.id, drag: { kind: "out", from: m.id, was: outOf(m) } }));
+  const plays = mixes.filter(outOf).map((m): Wire => ({ id: m.id + ">", from: m.id, to: outOf(m), color: m.color, off: m.muted, sound: "mix " + m.id, drag: { kind: "out", from: m.id, was: outOf(m) } }));
   const wires = [...feeds, ...sends, ...plays];
 
   const line = sends.find((w) => w.id === picked);
@@ -125,23 +134,22 @@ export default function Flow({ state, onSource, onMix }: { state: MixState; onSo
       const level = old && s.sends[old.id].level;
       const before = next && s.sends[next.id]?.level;
       if (next) void (level === undefined ? addSend(s, next.id) : setSend(s, next.id, { muted: false, level }));
-      if (old) void setSend(s, old.id, { muted: true });
+      if (old) void takeOut(s, old.id);
       pick("");
       return setNote({
         text: !next ? `${s.name} is out of ${old!.name}` : old ? `${s.name} plays in ${next.name} now, not in ${old.name}` : `${s.name} plays in ${next.name} too`,
         undo: () => {
-          if (old) void setSend(s, old.id, { muted: false, level });
-          if (next) void setSend(s, next.id, { muted: true, ...(before && !s.linked ? { level: before } : {}) });
+          if (next) void setSend(s, next.id, { muted: true, ...(before && !s.link.includes(next.id) ? { level: before } : {}) });
+          if (old) void setSend(s, old.id, { muted: false, level }).then(() => (s.link.includes(old.id) ? setLink(s, s.link) : undefined));
         },
       });
     }
     const m = mixes.find((m) => m.id === d.from)!;
-    // your own mix always plays somewhere
-    if (!to && (!d.was || m.kind === "headphones")) return;
-    const play = (id: string) => deck("setOutputDevice", { mixId: m.id, id: id || (m.kind === "stream" ? NOWHERE : "off") });
+    if (!to && !d.was) return;
+    const play = (id: string) => playOn(m, id);
     const was = m.output;
     void play(to.slice(4));
-    setNote({ text: to ? `${m.name} plays on ${short(outName(to))} now` : `${m.name} is not played on a speaker now`, undo: () => play(was) });
+    setNote({ text: to ? `${m.name} plays on ${short(outName(to))} now` : `${m.name} plays nowhere now`, undo: () => play(was) });
   }
 
   // the sidebar's apps can be dropped on a source here too
@@ -166,6 +174,7 @@ export default function Flow({ state, onSource, onMix }: { state: MixState; onSo
     <button
       key={id}
       className="sm-stop"
+      data-current={id === current?.id}
       style={{ ...tint(color), top: at[column].get(id) } as CSSProperties}
       data-stop={id}
       data-lit={!focus || lit.has(id)}
@@ -198,7 +207,7 @@ export default function Flow({ state, onSource, onMix }: { state: MixState; onSo
   const app = heard.find((h) => h.id === picked);
   const lineOf = line && { source: sources.find((s) => s.id === line.from)!, mix: mixes.find((m) => m.id === line.to)! };
   const say = () => {
-    if (drag) return hint(drag, over, mixes);
+    if (drag) return hint(drag, over);
     if (note) return note.text;
     if (app) return sayApp(app, sources, mixes);
     if (source) return sayOut(source, mixes);
@@ -206,7 +215,7 @@ export default function Flow({ state, onSource, onMix }: { state: MixState; onSo
     if (lineOf) return `${lineOf.source.name} in ${lineOf.mix.name}`;
     if (used.includes(picked)) return `${short(outName(picked))} plays ${list(mixes.filter((m) => outOf(m) === picked).map((m) => m.name))}`;
     if (direct.includes(picked)) return `No mix gets this, it plays on ${short(picked.slice(7))} itself. Drag the app onto a source to change that`;
-    return "Moving dots are what plays right now. Drag a line to send it somewhere else, or off to nothing to take it out";
+    return "A line gets thicker the louder it is. Drag one to send it somewhere else, or off to nothing to take it out";
   };
   return (
     <section className="sm-flow" data-dragging={!!drag} onClick={() => pick("")}>
@@ -217,7 +226,7 @@ export default function Flow({ state, onSource, onMix }: { state: MixState; onSo
         ) : lineOf ? (
           <>
             <span className="sm-flow-level">
-              <HSlider key={picked} label={say()} value={line.level} number onChange={(v) => void setSend(lineOf.source, lineOf.mix.id, { level: v })} />
+              <HSlider key={picked} label={say()} value={lineOf.source.sends[lineOf.mix.id].level} number onChange={(v) => void setSend(lineOf.source, lineOf.mix.id, { level: v })} />
             </span>
             <button onClick={() => drop(line.drag!, "")}>
               <Unplug /> Take out
@@ -302,7 +311,7 @@ export default function Flow({ state, onSource, onMix }: { state: MixState; onSo
                   <span className="sm-card-tile"><Headphones /></span>
                   <span className="sm-titles">
                     <strong title={outName(id)}>{short(outName(id))}</strong>
-                    <small>{parts(outName(id))[1]}</small>
+                    <small>{deviceName(outName(id))[1] ?? "Speaker"}</small>
                   </span>
                 </>
               ), { label: outName(id), sound: used.includes(id) ? id : undefined }),
@@ -319,13 +328,7 @@ export default function Flow({ state, onSource, onMix }: { state: MixState; onSo
 
 const pct = (v: number) => Math.round(v * 100) + "%";
 const list = (names: string[]) => (names.length < 2 ? (names[0] ?? "nothing") : names.slice(0, -1).join(", ") + " and " + names[names.length - 1]);
-// "Headphones (3- Arctis Nova Pro Wireless)" is the part in brackets, "Smart TV (NVIDIA High Definition Audio)" the other
-const parts = (name: string) => {
-  const [, kind, device] = name.match(/^(.*?) \((?:\d+- )?(.+)\)$/) ?? [];
-  if (!kind) return [name, "Speaker"];
-  return /^(\d+- )?(speakers?|headphones?|headset|microphone|lautsprecher|kopfh.rer|mikrofon)\b/i.test(kind) ? [device, kind] : [kind, device];
-};
-const short = (name: string) => parts(name)[0];
+const short = (name: string) => deviceName(name)[0];
 // windows' own dings have no exe a rule could go by
 const appOf = (h: Heard): Drag | undefined => (/[\\/]/.test(h.path) ? { kind: "app", from: h.id, path: h.path, was: h.place } : undefined);
 // a box with one app in it is a handle for that app
@@ -352,11 +355,11 @@ function sayIn(m: Mix, sources: Source[]) {
   const from = sources.filter((s) => goes(s, m) && !s.muted);
   return m.muted ? `${m.name} is muted` : `${m.name} has ${list(from.map((s) => `${s.name} at ${pct(s.sends[m.id].level)}`))}`;
 }
-function hint(d: Drag, over: string, mixes: Mix[]) {
+function hint(d: Drag, over: string) {
   if (over) return "Let go to connect them";
   if (d.kind === "app") return `Drop ${appName(d.path)} on a source`;
   if (d.kind === "send") return d.was ? "Drop it on another mix, or on nothing to take it out" : "Drop it on a mix";
-  return d.was && mixes.find((m) => m.id === d.from)?.kind !== "headphones" ? "Drop it on another speaker, or on nothing to stop playing it" : "Drop it on a speaker";
+  return d.was ? "Drop it on another speaker, or on nothing to stop playing it" : "Drop it on a speaker";
 }
 
 // everything upstream and everything downstream, not what else hangs on the same mix
@@ -372,8 +375,8 @@ function trace(id: string, wires: Wire[]) {
   return seen;
 }
 
-// the apps heard in the last moments, each with the speaker it really plays on, and the levels the
-// engine has no meter for: a send, a mix and a speaker are what goes into them
+// the apps heard in the last moments, each with the speaker it really plays on. a speaker has no meter,
+// it is as loud as the loudest mix on it
 function useHeard(state: MixState, say: (n: Note) => void) {
   const [heard, setHeard] = useState<Heard[]>([]);
   const rows = useRef(new Map<string, Heard & { last: number }>());
@@ -412,18 +415,11 @@ function useHeard(state: MixState, say: (n: Note) => void) {
       }
 
       const loudest = (list: number[][]): [number, number] => [Math.max(0, ...list.map((p) => p[0])), Math.max(0, ...list.map((p) => p[1]))];
-      const at = (p: number[] | undefined, level: number) => (p ?? [0, 0]).map((v) => v * level ** 1.75);
       const speakers = new Map<string, number[][]>();
       for (const m of state.mixes) {
-        const parts = state.sources.filter((s) => goes(s, m)).map((s) => {
-          const p = at(peaks.get(s.id), s.muted || m.muted ? 0 : s.sends[m.id].level);
-          peaks.set(`send ${s.id} ${m.id}`, [p[0], p[1]]);
-          return p;
-        });
-        const p = loudest(parts.map((p) => at(p, m.level)));
-        peaks.set("mix " + m.id, p);
+        const p = peaks.get("mix " + m.id);
         const out = outOf(m);
-        if (out) speakers.set(out, [...(speakers.get(out) ?? []), p]);
+        if (out && p) speakers.set(out, [...(speakers.get(out) ?? []), p]);
       }
       for (const [id, all] of speakers) peaks.set(id, loudest(all));
     });
@@ -590,7 +586,8 @@ function Wires({ wires, a, b, height, focus, lit, held, grab, pick, hover }: {
         return (
           <g
             key={w.id}
-            style={{ ...tint(w.color), "--thick": 1.25 + 1.75 * w.level } as CSSProperties}
+            style={tint(w.color)}
+            data-meter={w.off ? undefined : w.sound}
             data-live-of={w.off ? "" : (w.sound ?? "")}
             data-off={w.off}
             data-lit={!focus || on(w)}

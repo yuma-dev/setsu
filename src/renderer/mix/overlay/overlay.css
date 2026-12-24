@@ -1,0 +1,321 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+}
+body {
+  color-scheme: dark;
+  color: #f4f4f6;
+  font-family: "Inter Variable", "Segoe UI", sans-serif;
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+* {
+  box-sizing: border-box;
+}
+button {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+svg {
+  display: block;
+  flex: none;
+}
+#stage {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+}
+
+/* everything sits at 0,0 and is placed by the springs */
+.b {
+  position: absolute;
+  left: 0;
+  top: 0;
+  visibility: hidden;
+}
+.isl {
+  background: rgba(7, 8, 10, 0.94);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12), 0 12px 34px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
+.src {
+  cursor: pointer;
+  touch-action: none;
+}
+.src > * {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
+.src > .card {
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  background: rgba(7, 8, 10, calc(0.94 * var(--card)));
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, calc(0.1 * var(--card)));
+}
+.card > * {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+.card > .wash {
+  inset: 0;
+  background: var(--tint);
+  opacity: calc(0.15 * var(--wash));
+}
+.card > .up {
+  inset: 0;
+  background: radial-gradient(130% 80% at 50% 110%, color-mix(in srgb, var(--tint) 66%, transparent), transparent 100%);
+  opacity: var(--up);
+}
+.card > .from {
+  inset: 0;
+  background: radial-gradient(72% 190% at var(--gx, 0%) 50%, color-mix(in srgb, var(--tint) 64%, transparent), transparent 100%);
+  opacity: calc(var(--from) * (0.72 + 0.28 * var(--m, 0)));
+}
+.trk {
+  background: rgba(255, 255, 255, 0.13);
+}
+/* the dock is dark when quiet and bright when something plays. the picked one never gets as dark, it would look off */
+.fill {
+  opacity: calc(var(--fo, 1) * (1 - var(--dark, 0) * var(--deep, 0.74) * (1 - var(--l, 0))));
+}
+.src[data-on="true"] .fill {
+  --deep: 0.5;
+}
+.src > .edge {
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1.25px var(--tint);
+  opacity: var(--edge);
+}
+.tile {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--tint) 16%, rgba(7, 8, 10, 0.5));
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--tint) 34%, transparent);
+  opacity: var(--tile);
+}
+.mh,
+.mt {
+  overflow: hidden;
+}
+.mh {
+  border-radius: 1px;
+  opacity: var(--mh);
+}
+.mh::after,
+.mt::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transition: transform 0.05s linear;
+}
+.mh::after {
+  background: var(--tint);
+  opacity: 0.75;
+  transform-origin: left;
+  transform: scaleX(var(--m, 0));
+}
+.mt {
+  border-radius: 2px;
+  opacity: var(--mt);
+}
+.mt::after {
+  border-radius: 2px;
+  background: linear-gradient(to top, var(--tint), color-mix(in srgb, var(--tint) 45%, transparent));
+  transform-origin: bottom;
+  transform: scaleY(var(--m, 0));
+}
+.thumb {
+  border-radius: 5px;
+  background: #f4f4f6;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.6);
+}
+.thumb::after {
+  content: "";
+  position: absolute;
+  inset: calc(50% - 0.5px) 6px;
+  background: rgba(0, 0, 0, 0.3);
+}
+#stage[data-look="side"] .thumb::after {
+  inset: 5px calc(50% - 0.5px);
+}
+.ico {
+  width: 18px;
+  height: 18px;
+  margin: -9px 0 0 -9px;
+}
+.ico svg {
+  position: absolute;
+  inset: 0;
+  transition: opacity 0.16s, transform 0.3s cubic-bezier(0.3, 1.5, 0.5, 1);
+}
+.ico .no {
+  opacity: 0;
+  transform: scale(0.4) rotate(-25deg);
+}
+.src[data-m="true"] .ico .yes {
+  opacity: 0;
+  transform: scale(0.4) rotate(25deg);
+}
+.src[data-m="true"] .ico .no {
+  opacity: 1;
+  transform: none;
+}
+.nm,
+.num {
+  white-space: nowrap;
+  font-weight: 650;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+.nm {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.num {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+  transition: color 0.2s;
+}
+.src[data-m="true"] .num {
+  color: rgba(255, 255, 255, 0.4);
+}
+.src > .off {
+  left: auto;
+  right: -6px;
+  top: -6px;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #f4f4f6;
+  color: #111;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+  transform: scale(0);
+  transition: transform 0.28s cubic-bezier(0.3, 1.5, 0.5, 1), background 0.2s;
+}
+.editing .src > .off {
+  transform: none;
+  pointer-events: auto;
+}
+.editing .src {
+  cursor: grab;
+}
+/* the x turned into a plus */
+.editing .src[data-ghost="true"] {
+  cursor: default;
+}
+.editing .src[data-ghost="true"] > .off {
+  background: #5ce0ba;
+  transform: rotate(45deg);
+}
+
+.mix {
+  cursor: pointer;
+  overflow: hidden;
+  font-weight: 600;
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--tint) calc(12% + 16% * var(--act)), #090a0c);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tint) calc(16% + 60% * var(--act)), transparent);
+}
+.mix > * {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.mix .i {
+  color: var(--tint);
+}
+.mix .g {
+  inset: 0;
+  transform: none;
+  background: radial-gradient(80% 200% at var(--gx, 0%) 50%, color-mix(in srgb, var(--tint) 60%, transparent), transparent);
+  opacity: var(--from);
+}
+.mix .t {
+  max-width: 146px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12.5px;
+  opacity: var(--txt);
+}
+
+.tag {
+  height: 26px;
+  overflow: hidden;
+  border-radius: 13px;
+  background: rgba(7, 8, 10, 0.86);
+  font-size: 11px;
+  font-weight: 550;
+  color: rgba(255, 255, 255, 0.75);
+  pointer-events: none;
+}
+.tag span {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 26px;
+  padding: 0 11px;
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  white-space: nowrap;
+  transition: opacity 0.16s, transform 0.22s cubic-bezier(0.2, 0, 0, 1);
+}
+.tag span.in {
+  opacity: 0;
+  transform: translateY(9px);
+}
+.tag span.out {
+  opacity: 0;
+  transform: translateY(-9px);
+}
+.tag b {
+  display: contents;
+}
+.tag[data-go="true"] {
+  pointer-events: auto;
+  cursor: pointer;
+  color: #f4f4f6;
+}
+.tag[data-go="true"]:hover {
+  background: rgba(32, 34, 40, 0.96);
+}
+.tag kbd {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #f4f4f6;
+  color: #111;
+  font: 600 10px "Inter Variable";
+}
+.tool {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(7, 8, 10, 0.9);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.16);
+  color: rgba(255, 255, 255, 0.75);
+  cursor: pointer;
+}
+.tool:hover {
+  color: #fff;
+}
+.tool[data-on="true"] {
+  background: #f4f4f6;
+  color: #111;
+}

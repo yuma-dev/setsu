@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { AppWindow, ChevronDown, GripVertical, Loader2, Pencil, Plus, Trash2 } from "lucide-react";
 import { call, deck, effectCall } from "./engine";
 import Equalizer from "./Equalizer";
@@ -11,10 +11,10 @@ type Patch = { [K in keyof MicDsp]?: Partial<MicDsp[K]> };
 type Edit = (patch: Patch) => void;
 
 const BUILTINS: Record<string, [name: string, kind: string, what: string]> = {
-  shape: ["Shape", "equalizer", "Bass, presence and air, up to 24 bands"],
-  even: ["Even out", "compressor", "Brings loud and quiet parts closer together"],
-  gate: ["Quiet room", "gate", "Goes silent below a level you set"],
-  voice: ["Noise removal", "built in, DeepFilterNet", "For voices. Takes out fans, keys and street noise"],
+  shape: ["Shape", "More or less bass, voice and air", "More or less bass, voice and air"],
+  even: ["Even out", "Quiet up, loud down", "Brings loud and quiet closer together"],
+  gate: ["Quiet room", "Silent when nothing is said", "Goes silent when nothing is said"],
+  voice: ["Noise removal", "Takes out fans and keyboards", "Takes out fans and keyboards"],
 };
 
 type Key = Source["key"];
@@ -54,13 +54,17 @@ function useDsp(which: Key, chain: MicChain) {
   return { ...now, edit, setVoice };
 }
 
+// what was open in each source, so coming back does not start over
+const last = new Map<Key, string | null>();
+
 // the chain top to bottom, one effect open at a time, the rest folded to a row that still shows what
 // it is doing
-export default function Effects({ source, head, foot }: { source: Source; head: ReactNode; foot: ReactNode }) {
+export default function Effects({ source }: { source: Source }) {
   const chain = source.chain!;
   const which = source.key;
   const dsp = useDsp(which, chain);
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(last.has(which) ? last.get(which)! : (chain.effects[0]?.id ?? null));
+  last.set(which, open);
   const [adding, setAdding] = useState(false);
   const { order, handle, dragging, row } = useReorder(chain.effects.map((e) => e.id), (effect, before) => void send(which, { op: "move", effect, before }));
   const effects = order.map((id) => chain.effects.find((e) => e.id === id)).filter((e) => !!e);
@@ -75,7 +79,7 @@ export default function Effects({ source, head, foot }: { source: Source; head: 
     <section className="sm-chain">
       <div className="sm-chain-head">
         <strong>Effects</strong>
-        <small>{source.kind === "mic" ? "run top to bottom, changes are live" : "built in ones run first, then your VSTs. changes are live"}</small>
+        <small>{source.kind === "mic" ? "They run from top to bottom" : "The built in ones run first, then your VSTs"}</small>
         <button className="sm-chip" data-panel-anchor aria-expanded={adding} onClick={() => setAdding(!adding)}>
           <Plus /> Add effect or VST
         </button>
@@ -91,7 +95,6 @@ export default function Effects({ source, head, foot }: { source: Source; head: 
       ) : null}
       {source.strip !== undefined ? <TakeRow strip={source.strip} /> : null}
       <div className="sm-wire">
-        {head}
         {effects.map((e, i) => (
           <div key={e.id} ref={row(e.id)} className="sm-node" data-off={!e.enabled} data-dragging={dragging === e.id}>
             <span className="sm-num">{i + 1}</span>
@@ -108,15 +111,18 @@ export default function Effects({ source, head, foot }: { source: Source; head: 
         ))}
         {effects.length ? null : (
           <div className="sm-node">
-            <span className="sm-num">
-              <Plus size={12} />
-            </span>
-            <button className="sm-effect sm-effect-empty" data-panel-anchor onClick={() => setAdding(true)}>
-              No effects yet, the sound goes out as it comes in.
-            </button>
+            <div className="mx-none">
+              <p>Nothing changes the sound yet. You could add:</p>
+              {Object.entries(BUILTINS).map(([id, [name, , what]]) => (
+                <button key={id} onClick={() => void add({ effect: id })}>
+                  <Plus />
+                  <strong>{name}</strong>
+                  <small>{what}</small>
+                </button>
+              ))}
+            </div>
           </div>
         )}
-        {foot}
       </div>
     </section>
   );
@@ -129,9 +135,20 @@ function Effect({ effect, which, source, dsp, grip, open, toggle }: { effect: Ch
   const name = builtin ? builtin[0] : effect.name;
   const busy = effect.enabled && effect.status === "loading";
   const box = useRef<HTMLDivElement>(null);
-  // the eq is tall, opened low in the list most of it would be under the edge
+  // folding takes a moment, the inside stays until it is shut
+  const [there, setThere] = useState(open);
+  const first = useRef(true);
   useEffect(() => {
-    if (open) box.current?.scrollIntoView({ block: "nearest" });
+    if (open) {
+      setThere(true);
+      if (first.current) return void (first.current = false);
+      // the eq is tall, opened low in the list most of it would be under the edge
+      const timer = window.setTimeout(() => box.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }), 280);
+      return () => clearTimeout(timer);
+    }
+    first.current = false;
+    const timer = window.setTimeout(() => setThere(false), 300);
+    return () => clearTimeout(timer);
   }, [open]);
   return (
     <div className="sm-fx" data-open={open} ref={box}>
@@ -154,12 +171,12 @@ function Effect({ effect, which, source, dsp, grip, open, toggle }: { effect: Ch
           <ChevronDown />
         </button>
       </div>
-      {open ? (
-        <div className="sm-fx-body">
+      {open || there ? (
+        <div className="sm-fx-body" data-shut={!open}>
           {effect.id === "shape" ? <Equalizer which={which} bands={dsp.dsp.shape.bands} set={(bands) => dsp.edit({ shape: { bands } })} /> : null}
           {effect.id === "even" ? <EvenBody dsp={dsp} which={which} /> : null}
           {effect.id === "gate" ? <GateBody dsp={dsp} which={which} source={source} /> : null}
-          {effect.id === "voice" ? <VoiceBody dsp={dsp} mic={source.kind === "mic"} /> : null}
+          {effect.id === "voice" ? <VoiceBody dsp={dsp} source={source} on={effect.enabled} /> : null}
           {builtin ? null : <PluginBody effect={effect} which={which} />}
           <button className="sm-link sm-fx-remove" onClick={() => void send(which, { op: "remove", effect: effect.id })}>
             <Trash2 /> Remove
@@ -259,6 +276,7 @@ function EvenBody({ dsp, which }: { dsp: Dsp; which: Key }) {
         <path className="sm-curve-flat" d="M0 180L180 0" />
         <line x1={(c.threshold_db + 60) * 3} x2={(c.threshold_db + 60) * 3} y1="0" y2="180" />
         <path d={line} />
+        <circle data-mic={which + ":ball"} data-after={c.makeup_gain_db} r="5" />
       </svg>
       <div className="sm-knobs">
         <Knob label="Starts at" value={c.threshold_db} min={-60} max={0} step={0.1} show={db} onChange={(threshold_db) => set({ threshold_db })} />
@@ -313,9 +331,12 @@ function GateBody({ dsp, which, source }: { dsp: Dsp; which: Key; source: Source
   );
 }
 
-function VoiceBody({ dsp, mic }: { dsp: Dsp; mic: boolean }) {
+function VoiceBody({ dsp, source, on }: { dsp: Dsp; source: Source; on: boolean }) {
+  const mic = source.kind === "mic";
   return (
     <div className="sm-gate">
+      <canvas className="mx-voice" data-voice={`${source.key}:${source.id}`} data-on={on} aria-hidden />
+      <p className="sm-hint">{on ? "Grey is taken out, the color is what stays." : "Turned off, all of it stays."}</p>
       <div className="sm-knobs">
         <Knob label="Strength" value={Math.round(dsp.voice * 100)} min={0} max={100} show={(v) => v + "%"} onChange={(v) => dsp.setVoice(v / 100)} />
       </div>

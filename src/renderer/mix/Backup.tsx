@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Archive, FolderOpen, Save, X } from "lucide-react";
 import { call, refresh } from "./engine";
 import type { Source } from "./model";
-import { useDismiss } from "./parts";
 
 const base = (path: string) => path.split(/[\\/]/).pop()!.replace(/\.(setsumix|setsumic|openwave)$/i, "");
 
@@ -18,50 +17,29 @@ async function restore(path: string, label: string): Promise<Notice> {
   return { text: label + blocked, undo: async () => ({ text: (await restore(reply.before, "Back to what you had.")).text }) };
 }
 
-export default function BackupMenu({ notice }: { notice(n: Notice): void }) {
-  const [open, setOpen] = useState(false);
+/** both rows of the settings menu, and the question before a restore */
+export function useBackup(notice: (n: Notice) => void) {
   const [file, setFile] = useState<string | null>(null);
-  const ref = useDismiss(open, () => setOpen(false));
   const ask = window.setsuMix?.backupFile;
   if (!ask) return null;
-  const save = async () => {
-    setOpen(false);
-    const path = await ask(true);
-    if (!path) return;
-    await call({ cmd: "backup", op: "save", path }).then(
-      () => notice({ text: `Saved ${base(path)}.` }),
-      () => {},
-    );
+  return {
+    async save() {
+      const path = await ask(true);
+      if (!path) return;
+      await call({ cmd: "backup", op: "save", path }).then(
+        () => notice({ text: `Saved ${base(path)}.` }),
+        () => {},
+      );
+    },
+    async choose() {
+      setFile(await ask(false));
+    },
+    question: file ? (
+      <Confirm title={`Restore ${base(file)}?`} action="Restore" busyText="Restoring" close={() => setFile(null)} go={() => restore(file, `Restored ${base(file)}.`).then(notice, () => {})}>
+        It replaces your mixes, sources, mics and effects. What you have now is saved first, so you can undo it. Your sound cuts out for about 2 seconds.
+      </Confirm>
+    ) : null,
   };
-  const choose = async () => {
-    setOpen(false);
-    setFile(await ask(false));
-  };
-  return (
-    <span className="sm-addmenu">
-      <span className="sm-seg">
-        <button data-panel-anchor aria-expanded={open} aria-label="Backup" title="Backup" onClick={() => setOpen(!open)}>
-          <Archive />
-        </button>
-      </span>
-      {open ? (
-        <div className="sm-panel sm-menu sm-backup" ref={ref}>
-          <button onClick={() => void save()}>
-            <Save /> Save a backup
-          </button>
-          <button onClick={() => void choose()}>
-            <FolderOpen /> Restore a backup
-          </button>
-          <small>Mixes, sources, levels, mics and their effects, in one file.</small>
-        </div>
-      ) : null}
-      {file ? (
-        <Confirm title={`Restore ${base(file)}?`} action="Restore" busyText="Restoring" close={() => setFile(null)} go={() => restore(file, `Restored ${base(file)}.`).then(notice, () => {})}>
-          It replaces your mixes, sources, mics and effects. What you have now is saved first, so you can undo it. Your sound cuts out for about 2 seconds.
-        </Confirm>
-      ) : null}
-    </span>
-  );
 }
 
 interface MicFile {
@@ -74,19 +52,15 @@ interface MicFile {
 
 // the same for one mic, on its page
 export function MicBackup({ source: s, notice }: { source: Source; notice(n: Notice): void }) {
-  const [open, setOpen] = useState(false);
   const [file, setFile] = useState<MicFile | null>(null);
-  const ref = useDismiss(open, () => setOpen(false));
   const ask = window.setsuMix?.backupFile;
   if (!ask) return null;
   const send = (op: string, path: string) => call({ cmd: "mic_file", op, path, strip: s.strip });
   const save = async () => {
-    setOpen(false);
     const path = await ask(true, s.name);
     if (path) await send("save", path).then(() => notice({ text: `Saved ${base(path)}.` }), () => {});
   };
   const choose = async () => {
-    setOpen(false);
     const path = await ask(false, s.name);
     if (path) await send("read", path).then((r) => setFile({ path, ...r }), () => {});
   };
@@ -97,21 +71,15 @@ export function MicBackup({ source: s, notice }: { source: Source; notice(n: Not
     return { text: text + blocked, undo: async () => ({ text: (await load(reply.before, "Back to what you had.")).text }) };
   };
   return (
-    <span className="sm-addmenu">
-      <button className="sm-chip" data-panel-anchor aria-expanded={open} onClick={() => setOpen(!open)}>
-        <Archive /> Backup
-      </button>
-      {open ? (
-        <div className="sm-panel sm-menu sm-backup" ref={ref}>
-          <button onClick={() => void save()}>
-            <Save /> Save this mic
-          </button>
-          <button onClick={() => void choose()}>
-            <FolderOpen /> Load mic settings
-          </button>
-          <small>Effects, gain, volumes, name and picture. On a different mic only the effects are used.</small>
-        </div>
-      ) : null}
+    <>
+      <div className="mx-do">
+        <button onClick={() => void save()}>
+          <Save /> Save this mic to a file
+        </button>
+        <button onClick={() => void choose()}>
+          <FolderOpen /> Load mic settings
+        </button>
+      </div>
       {file ? (
         <Confirm title={`Load ${base(file.path)}?`} action="Load" busyText="Loading" close={() => setFile(null)} go={() => load(file.path, file.same ? `Loaded ${base(file.path)}.` : `Loaded the effects from ${base(file.path)}.`).then(notice, () => {})}>
           {file.same
@@ -120,7 +88,7 @@ export function MicBackup({ source: s, notice }: { source: Source; notice(n: Not
           {file.missing.length ? ` Not installed on this PC: ${file.missing.join(", ")}.` : ""}
         </Confirm>
       ) : null}
-    </span>
+    </>
   );
 }
 

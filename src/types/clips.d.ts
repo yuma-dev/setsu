@@ -1216,6 +1216,12 @@ declare global {
       appIcon(path: string): Promise<string | null>;
       /** asks where to save a backup or which one to open, null when cancelled. mic is the name of a mic, for a file with only that one */
       backupFile?(save: boolean, mic?: string): Promise<string | null>;
+      /** the volume keys and their overlay, main/mix/overlay-prefs.cjs */
+      overlay?: {
+        get(): import("../renderer/mix/useOverlay").OverlayPrefs;
+        set(patch: Partial<import("../renderer/mix/useOverlay").OverlayPrefs>): import("../renderer/mix/useOverlay").OverlayPrefs;
+        watch(on: (prefs: import("../renderer/mix/useOverlay").OverlayPrefs) => void): () => void;
+      };
       /** the standalone Setsu Mix window (main/mix/app.cjs) rather than the tab in setsu */
       standalone?: boolean;
       /** the engine exe is in Program Files, setup has run on this pc */
@@ -1230,6 +1236,8 @@ declare global {
       recorder?: {
         list(): Promise<{ recorder: boolean; devices: MixRecorderDevice[] }>;
         set(id: string, on: boolean): Promise<{ ok: boolean; error?: string }>;
+        /** adds these to a recorder that still has its two defaults */
+        start?(ids: string[]): Promise<{ ok: boolean }>;
       };
     };
     __benchmarkConfig?: { enabled: boolean; scenarios: string[] };

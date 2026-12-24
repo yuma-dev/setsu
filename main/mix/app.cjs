@@ -224,6 +224,7 @@ else {
     if (!process.argv.includes('--background')) show();
     // after logon settles, a window made right at login competes with everything else starting
     else if (prefs.keepReady) setTimeout(() => !win && makeWindow(), 15000);
+    require('./overlay.cjs')(log);
     log('start', { ms: Date.now() - startedAt, background: process.argv.includes('--background') });
   });
 }

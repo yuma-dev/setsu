@@ -96,18 +96,13 @@ function subscribe(l: () => void) {
   };
 }
 
+// the volume overlay has no react
+export const watchMix = subscribe;
+export const nowMix = () => snap;
+
 export function useMixStore(): Snapshot {
   return useSyncExternalStore(subscribe, () => snap);
 }
-
-// the mix the mixer shows, "" on the other pages. the rail lists what is not in it
-let shown = "";
-export const showMix = (id: string) => {
-  if (id === shown) return;
-  shown = id;
-  listeners.forEach((l) => l());
-};
-export const useShownMix = () => useSyncExternalStore(subscribe, () => shown);
 
 const OFFLINE = /not running|closed/;
 export async function call(body: { cmd: string; [key: string]: unknown }, quiet = false): Promise<any> { // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -133,8 +128,20 @@ export const loud = (p: number) => (p <= 0.000001 ? 0 : Math.max(0, Math.min(1, 
 const text = (node: HTMLElement, value: string) => {
   if (node.textContent !== value) node.textContent = value;
 };
+interface Live {
+  gateOpen: boolean;
+  gateLevel?: number;
+  reductionDb: number;
+  /** what the compressor measures, engines from eval.30 on */
+  evenLevel?: number;
+  /** peaks before and after noise removal, mics only */
+  voice?: [number, number];
+  dropouts?: number;
+  take?: number | null;
+  cpu?: Record<string, number>;
+}
 // data-mic is "<source key>:<what>", the live numbers of its page
-function drawMic(node: HTMLElement, mics: Record<string, { gateOpen: boolean; gateLevel?: number; reductionDb: number; dropouts?: number; take?: number | null; cpu?: Record<string, number> }>) {
+function drawMic(node: HTMLElement, mics: Record<string, Live>) {
   const [strip, what, id] = node.dataset.mic!.split(":");
   const m = mics[strip];
   if (!m) return;
@@ -145,16 +152,73 @@ function drawMic(node: HTMLElement, mics: Record<string, { gateOpen: boolean; ga
   else if (what === "even") node.style.setProperty("--gr", Math.min(1, m.reductionDb / 24).toFixed(3));
   else if (what === "evenDb") text(node, (m.reductionDb < 0.05 ? "0.0" : "-" + m.reductionDb.toFixed(1)) + " dB");
   else if (what === "take") node.style.setProperty("--at", m.take == null ? "-1" : m.take.toFixed(4));
-  else if (what === "dropouts") text(node, String(m.dropouts ?? 0));
+  else if (what === "ball") {
+    // where the sound is on the curve right now, 3 px per dB
+    const at = Math.max(-60, Math.min(0, m.evenLevel ?? -60));
+    const out = Math.max(-60, Math.min(0, at - m.reductionDb + Number(node.dataset.after)));
+    node.setAttribute("cx", ((at + 60) * 3).toFixed(1));
+    node.setAttribute("cy", (-out * 3).toFixed(1));
+  } else if (what === "dropouts") text(node, String(m.dropouts ?? 0));
   // the engine counts one core as 100, task manager the whole cpu
   else if (what === "cpu" && m.cpu) text(node, ((m.cpu[id] ?? 0) / navigator.hardwareConcurrency).toFixed(1) + "% cpu");
+}
+
+// the last few seconds, grey what noise removal takes out and in colour what it leaves
+const BARS = 130;
+const past = new WeakMap<HTMLCanvasElement, [number, number][]>();
+function drawVoice(canvas: HTMLCanvasElement, [before, after]: [number, number]) {
+  const bars = past.get(canvas) ?? [];
+  if (!bars.length) past.set(canvas, bars);
+  bars.push([loud(before), loud(Math.min(before, after))]);
+  if (bars.length > BARS) bars.shift();
+  const sharp = window.devicePixelRatio;
+  const [w, h] = [Math.round(canvas.clientWidth * sharp), Math.round(canvas.clientHeight * sharp)];
+  const g = canvas.getContext("2d");
+  if (!g || !w) return;
+  if (canvas.width !== w || canvas.height !== h) [canvas.width, canvas.height] = [w, h];
+  g.clearRect(0, 0, w, h);
+  const one = w / BARS;
+  const from = BARS - bars.length;
+  const paint = (which: 0 | 1, color: string) => {
+    g.fillStyle = color;
+    bars.forEach((bar, i) => {
+      const tall = Math.max(sharp, bar[which] * h * 0.92);
+      g.fillRect((from + i) * one, (h - tall) / 2, one - sharp, tall);
+    });
+  };
+  paint(0, "rgba(255, 255, 255, 0.2)");
+  paint(1, getComputedStyle(canvas).color);
 }
 
 // -80 dB, an open stream has noise below that
 const QUIET = 0.0001;
 type Peaks = Map<string, [number, number]>;
+type Raw = { id: string; peak: [number, number]; after?: [number, number] };
 export type AppPeak = { path: string; source: string | null; device: string; peak: number };
-// the flow page draws things the engine has no meter for, it adds them to the map before it is drawn
+// the engine's slider curve, level.rs
+const gain = (level: number) => level ** 1.75;
+// what the engine has no meter for. "after <source>" is behind its effects, "send <source> <mix>" is that
+// with its slider, "in <source> <mix>" with the mix's volume too, "mix <mix>" is what a mix puts out
+function addMixes(map: Peaks, reply: { sources?: Raw[]; mixes?: Raw[]; outs?: Raw[]; master?: [number, number][] }) {
+  for (const s of [...(reply.sources ?? []), ...(reply.mixes ?? [])]) if (s.id) map.set("after " + s.id, s.after ?? s.peak);
+  const outs = new Map((reply.outs ?? []).map((o) => [o.id, o.peak]));
+  for (const m of snap.state?.mixes ?? []) {
+    const parts: [number, number][] = [];
+    for (const s of snap.state!.sources) {
+      const send = s.sends[m.id];
+      const at = !send || send.muted || s.muted || m.muted ? 0 : gain(send.level);
+      const [l, r] = map.get("after " + s.id) ?? [0, 0];
+      map.set(`send ${s.id} ${m.id}`, [l * at, r * at]);
+      const all = at * gain(m.level);
+      map.set(`in ${s.id} ${m.id}`, [l * all, r * all]);
+      parts.push([l * all, r * all]);
+    }
+    const real = outs.get(m.device ?? m.id);
+    map.set("mix " + m.id, real && Math.max(...real) > 0 ? real : [Math.max(0, ...parts.map((p) => p[0])), Math.max(0, ...parts.map((p) => p[1]))]);
+  }
+}
+
+// the flow page adds the apps and the speakers to the map before it is drawn
 let more: ((peaks: Peaks, apps: AppPeak[]) => void) | null = null;
 export const addMeters = (fn: typeof more) => void (more = fn);
 // data-live-of is on or off and not a level, held a moment so speech does not flicker
@@ -185,6 +249,13 @@ export function useMeters(root: React.RefObject<HTMLElement | null>, online: boo
           const map: Peaks = new Map();
           for (const s of reply.sources ?? []) if (s.id) map.set(s.id, s.peak);
           for (const m of reply.mixes ?? []) map.set(m.id, m.peak);
+          addMixes(map, reply);
+          for (const canvas of root.current?.querySelectorAll<HTMLCanvasElement>("canvas[data-voice]") ?? []) {
+            const [key, id] = canvas.dataset.voice!.split(":");
+            const raw = Math.max(...(map.get(id) ?? [0]));
+            const both: [number, number] = [raw, Math.max(...(map.get("after " + id) ?? [0]))];
+            drawVoice(canvas, canvas.dataset.on !== "true" ? [raw, raw] : (reply.mics?.[key]?.voice ?? both));
+          }
           if (more && root.current) more(map, reply.apps ?? []), drawLive(root.current, map);
           for (const node of root.current?.querySelectorAll<HTMLElement>("[data-meter]") ?? []) {
             const p = map.get(node.dataset.meter!) ?? [0, 0];

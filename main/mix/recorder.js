@@ -57,4 +57,20 @@ async function set(clipdip, id, on) {
   return { ok: true };
 }
 
-module.exports = { list, set, innerName };
+// after the setup. the recorder follows windows' default speaker, that is only System from then on, and
+// the game, the voices and the music would be missing in clips. a list somebody picked stays as it is
+async function start(clipdip, ids) {
+  const [{ config }, listed] = await Promise.all([clipdip.getConfig(), clipdip.listAudioDevices()]);
+  const sources = config?.audio?.sources ?? [{ kind: 'system_loopback' }, { kind: 'microphone' }];
+  if (!listed?.ok || sources.some((s) => s.device_id || s.device_name) || !sources.some((s) => s.kind === 'system_loopback')) return { ok: false };
+  const more = looks
+    .devices()
+    .filter((d) => ids.includes(d.id) && d.direction !== 'output')
+    .map((d) => listed.devices.find((e) => e.flow === 'Render' && innerName(e.friendly_name) === d.name.toLowerCase()))
+    .filter(Boolean)
+    .map((e) => ({ kind: 'system_loopback', device_id: e.id, device_name: e.friendly_name }));
+  if (more.length) await clipdip.setConfig({ audio: { sources: [...sources, ...more] } });
+  return { ok: true };
+}
+
+module.exports = { list, set, start, innerName };

@@ -220,6 +220,49 @@ dialog.smo { position: fixed; inset: 0; width: 100vw; height: 100vh; max-width: 
   :where(.sm) .smo-allow button { padding: 0 16px; }
 }
 
+/* the volume keys. the overlay comes up on top of all this, the middle stays clear of its three looks and
+   Next is in it, the strips would cover the corner */
+.smo-keys { grid-row: 2 / 4; min-height: 0; display: flex; flex-direction: column; align-items: center; padding-top: clamp(64px, 12vh, 150px); }
+.smo-keys .smo-words { min-height: 128px; padding: 0; }
+.smo-keys .smo-words p { max-width: 580px; margin-inline: auto; text-wrap: balance; animation: smo-in 0.3s ease-out; }
+.smo-shade { position: absolute; inset: 0; z-index: 5; background: rgba(3, 4, 6, 0.66); opacity: 0; pointer-events: none; transition: opacity 0.38s; }
+.smo-keys[data-dark="true"] .smo-shade { opacity: 1; }
+.smo-keys .smo-words p, .smo-caps, .smo-keys :is(.smo-back, .smo-next, .smo-own):hover, .smo-looks button:hover { position: relative; z-index: 6; }
+.smo-caps, .smo-looks { transition: opacity 0.3s; }
+.smo-caps { display: flex; align-items: flex-start; gap: 10px; margin-top: 18px; }
+.smo-caps > i { width: 20px; line-height: 62px; font-style: normal; font-size: 18px; text-align: center; color: var(--t3); }
+:where(.sm) .smo-caps .smo-cap { width: 86px; display: grid; justify-items: center; gap: 10px; font-size: 12.5px; font-weight: 600; line-height: 1.3; color: var(--t2); touch-action: none; }
+:where(.sm) .smo-caps .smo-cap[data-wide] { width: 122px; }
+.smo-cap small { display: block; font-size: 11px; font-weight: 500; color: var(--t3); }
+.smo-cap kbd { position: relative; width: 70px; height: 62px; display: grid; place-items: center; border-radius: 14px; background: linear-gradient(#20222b, #191b22); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12), 0 5px 0 #0d0e12, 0 10px 20px rgba(0, 0, 0, 0.4); color: var(--t1); font: inherit; font-size: 14px; transition: transform 0.09s, box-shadow 0.09s, background 0.2s; }
+.smo-cap[data-wide] kbd { width: 92px; }
+.smo-cap kbd svg { width: 24px; height: 24px; }
+.smo-cap:hover:enabled kbd { background: linear-gradient(#292c37, #20222b); }
+.smo-cap[data-down="true"] kbd { transform: translateY(4px); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18), 0 1px 0 #0d0e12; }
+.smo-cap[aria-pressed="true"], .smo-cap[aria-pressed="true"] small { color: var(--t1); }
+.smo-cap[aria-pressed="true"]:enabled kbd { background: #f4f4f6; color: #0a0b0e; box-shadow: 0 2px 0 #9a9ba3; }
+.smo-cap[data-hint="true"] kbd::after { content: ""; position: absolute; inset: -4px; border-radius: 18px; box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.8); opacity: 0; animation: smo-hint 1.7s ease-in-out infinite; }
+@keyframes smo-hint { 50% { opacity: 0.8; } }
+.smo-keys[data-off="true"] :is(.smo-caps, .smo-looks) { opacity: 0.3; }
+:where(.sm) .smo-keys .smo-back { height: 26px; margin-top: 10px; font-size: 12.5px; font-weight: 550; color: var(--t2); opacity: 0; transition: opacity 0.25s, color 0.15s; }
+.smo-keys .smo-back[data-on="true"] { opacity: 1; }
+.smo-keys .smo-back:hover { color: var(--t1); }
+.smo-looks { display: flex; gap: 10px; margin-top: 12px; }
+:where(.sm) .smo-looks button { display: grid; justify-items: center; gap: 9px; padding: 11px 14px 10px; border-radius: 14px; background: rgba(255, 255, 255, 0.035); box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.1); font-size: 12.5px; font-weight: 600; color: var(--t2); transition: background 0.2s, color 0.2s, box-shadow 0.2s; }
+.smo-looks button:hover:enabled { background: rgba(255, 255, 255, 0.07); color: var(--t1); }
+.smo-looks button[aria-checked="true"] { color: var(--t1); background: rgba(112, 181, 255, 0.13); box-shadow: inset 0 0 0 1.25px rgba(112, 181, 255, 0.8); }
+.smo-looks span { position: relative; width: 88px; height: 52px; border-radius: 7px; background: #16181f; box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.12); overflow: hidden; }
+.smo-looks span i { position: absolute; }
+:where(.sm) .smo-keys .smo-next { flex: none; height: 42px; min-width: 132px; margin-top: 24px; border-radius: 12px; font-size: 14px; font-weight: 600; background: rgba(255, 255, 255, 0.1); color: var(--t1); transition: background 0.25s, color 0.25s; }
+.smo-keys .smo-next[data-ok="true"] { background: var(--t1); color: #050608; }
+.smo-own { margin-top: 8px; }
+@media (max-height: 760px) {
+  .smo-keys { padding-top: 52px; }
+  .smo-keys .smo-words { min-height: 108px; }
+  .smo-keys .smo-words h1 { font-size: 27px; }
+  :where(.sm) .smo-keys .smo-next { margin-top: 14px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .smo *, .smo *::before, .smo *::after { animation: none !important; transition: none !important; }
 }

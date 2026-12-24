@@ -8,7 +8,9 @@ import { readable } from "../../../openwave/streamdeck/com.setsu.mix.sdPlugin/bi
 export const LOCAL = "com.elgato.mix.local";
 export const STREAM = "com.elgato.mix.stream";
 
-export type Look = { icon?: string; color?: string; name?: string; linked?: boolean };
+export type Look = { icon?: string; color?: string; name?: string; linked?: boolean; link?: Record<string, number> };
+/** what a mix plays on when it plays on nothing. the stream mix has a speaker of its own nobody hears */
+export const NOWHERE = "PCM_IN_01_V_00_SD2";
 export type Send = { level: number; muted: boolean };
 
 /** one row of a source's chain. builtins go by "gate", "shape", "even" and "voice" */
@@ -53,11 +55,12 @@ export interface Source {
   available: boolean;
   bypassed: boolean;
   sends: Record<string, Send>;
-  /** the same level in every mix, the engine keeps them together */
-  linked: boolean;
-  /** in every mix and for what records it, engines from eval.28 on */
+  /** mixes whose volume moves together, with where they stood when they were tied. the engine keeps
+   * how far they are apart */
+  link: string[];
+  /** in every mix and in clips. a mic has it from eval.30 on, or in the mic itself */
   muted: boolean;
-  /** its own volume, windows has it on the device. missing on mics and on engines before eval.28 */
+  /** the volume windows has for it. setsu keeps it at 100, missing on mics */
   level?: number;
   /** exe paths that play here, moved by hand or sorted by their group */
   apps: string[];
@@ -92,6 +95,8 @@ export interface Mix {
   windows: string;
   /** output device id it plays on, "" for nowhere */
   output: string;
+  /** where to go back to from nowhere, only on my mix */
+  was?: string;
   /** the windows default mic */
   isDefault: boolean;
 }
@@ -193,6 +198,7 @@ export function derive(model: Raw, settings: Raw): MixState {
     const device = kind === "custom" ? m.id : devices.find((d) => d.bus === (kind === "headphones" ? "monitor" : "stream"))?.spec?.id;
     const [icon, color, name] = MIX_DEFAULTS[m.name] ?? ["lines", PALETTE[i % PALETTE.length], String(m.name ?? "Mix")];
     const key = kind === "headphones" ? "local" : kind === "stream" ? "stream" : m.id;
+    const output = selected[key] ?? "";
     return {
       id: m.id, kind, device, look,
       windows: String(devices.find((d) => d.spec?.id === device)?.spec?.name ?? m.name),
@@ -201,7 +207,8 @@ export function derive(model: Raw, settings: Raw): MixState {
       icon: look.icon && !look.icon.startsWith("mic-") ? look.icon : icon,
       color: readable(look.color || color),
       level: pct(m.level), muted: !!m.isMuted,
-      output: selected[key] ?? "",
+      output: output === NOWHERE ? "" : output,
+      was: kind === "headphones" ? settings?.monitor_output || "windows-default" : undefined,
       isDefault: !!settings?.lock_capture && settings.lock_capture === m.name,
     };
   });
@@ -238,8 +245,8 @@ export function derive(model: Raw, settings: Raw): MixState {
       available: !!c.isAvailable,
       bypassed: !!c.isBypassed,
       sends,
-      linked: !!look.linked,
-      muted: !!c.canMute && !!c.isMuted,
+      link: (look.linked ? Object.keys(sends) : Object.keys(look.link ?? {}).filter((id) => sends[id])),
+      muted: hardware ? !!c.micMuted || (strip === 0 && !!model?.wave?.muted) : !!c.canMute && !!c.isMuted,
       level: c.canMute ? pct(c.level) : undefined,
       apps: hardware ? [] : [...new Set([...here(routes, c.id), ...here(moved, c.id)])],
       sorted: hardware ? [] : here(moved, c.id),
@@ -278,4 +285,11 @@ function stripIndex(id: string) {
 export const appName = (path: string) => {
   const n = base(path);
   return n.length <= 4 ? n.toUpperCase() : n[0].toUpperCase() + n.slice(1);
+};
+
+// "Headphones (3- Arctis Nova Pro Wireless)" is the part in brackets, "Smart TV (NVIDIA High Definition Audio)" the other
+export const deviceName = (name: string): [string, string | undefined] => {
+  const [, kind, device] = name.match(/^(.*?) \((?:\d+- )?(.+)\)$/) ?? [];
+  if (!kind) return [name, undefined];
+  return /^(\d+- )?(speakers?|headphones?|headset|microphone|lautsprecher|kopfh.rer|mikrofon)\b/i.test(kind) ? [device, kind] : [kind, device];
 };

@@ -37,6 +37,10 @@ async function finish(plan: Plan) {
   const place = (s: { kind: string; device: string }) => (s.kind === "mic" ? 99 : rank.includes(s.device) ? rank.indexOf(s.device) : 50);
   const ids = [...(latest?.state?.sources ?? [])].sort((a, b) => place(a) - place(b)).map((s) => s.id);
   await call({ cmd: "source_order", ids }, true).catch(() => undefined);
+  // System is the default speaker and recorded already. without the defaults everything still plays on the
+  // real speaker, and that is what the recorder has
+  const heard = (latest?.state?.sources ?? []).filter((s) => ["Games", "Voice Chat", "Music", "Browser"].includes(s.device)).map((s) => s.id);
+  if (plan.defaults) await window.setsuMix?.recorder?.start?.(heard).catch(() => undefined);
 }
 
 // a replay draws what is there, a source counts by its group or its name
