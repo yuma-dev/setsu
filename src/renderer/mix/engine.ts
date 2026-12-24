@@ -219,7 +219,7 @@ function addMixes(map: Peaks, reply: { sources?: Raw[]; mixes?: Raw[]; outs?: Ra
 }
 
 // the flow page adds the apps and the speakers to the map before it is drawn
-let more: ((peaks: Peaks, apps: AppPeak[]) => void) | null = null;
+let more: ((peaks: Peaks, apps: AppPeak[], ears: { path: string; at: string }[]) => void) | null = null;
 export const addMeters = (fn: typeof more) => void (more = fn);
 // data-live-of is on or off and not a level, held a moment so speech does not flicker
 const heardAt = new WeakMap<Element, number>();
@@ -256,7 +256,7 @@ export function useMeters(root: React.RefObject<HTMLElement | null>, online: boo
             const both: [number, number] = [raw, Math.max(...(map.get("after " + id) ?? [0]))];
             drawVoice(canvas, canvas.dataset.on !== "true" ? [raw, raw] : (reply.mics?.[key]?.voice ?? both));
           }
-          if (more && root.current) more(map, reply.apps ?? []), drawLive(root.current, map);
+          if (more && root.current) more(map, reply.apps ?? [], reply.ears ?? []), drawLive(root.current, map);
           for (const node of root.current?.querySelectorAll<HTMLElement>("[data-meter]") ?? []) {
             const p = map.get(node.dataset.meter!) ?? [0, 0];
             node.style.setProperty("--l", loud(p[0]).toFixed(3));

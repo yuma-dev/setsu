@@ -1789,7 +1789,11 @@ ipcMain.handle('mix-status', () => require('./main/mix/setsu').status());
 ipcMain.handle('mix-setup', () => require('./main/mix/setsu').setup());
 ipcMain.handle('mix-repair', () => require('./main/mix/setsu').repair());
 ipcMain.handle('mix-restart-engine', () => require('./main/mix/setsu').restartEngine());
-ipcMain.handle('mix-recorder-list', () => require('./main/mix/recorder').list(clipdipModule));
+ipcMain.handle('mix-recorder-list', async () => {
+  // clips are the recorder's, without it there is nothing to say about them
+  if (!(await getSettings())?.clipdip?.enabled) return { recorder: false, devices: [] };
+  return require('./main/mix/recorder').list(clipdipModule);
+});
 ipcMain.handle('mix-recorder-set', (event, id, on) => require('./main/mix/recorder').set(clipdipModule, String(id), Boolean(on)));
 ipcMain.handle('mix-recorder-start', (event, ids) => require('./main/mix/recorder').start(clipdipModule, [].concat(ids).map(String)));
 ipcMain.handle('mix-open-app', () => require('./main/mix/setsu').startApp({ background: false }));

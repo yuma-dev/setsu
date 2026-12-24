@@ -93,6 +93,12 @@ export function useSpring(target: Values | null, draw: (v: Values) => void, { fr
   );
 }
 
+/** a var the same as before still makes the browser look at everything under it */
+export function setVar(el: HTMLElement, name: string, v: number) {
+  const s = String(Math.round(clamp(v) * 1000) / 1000);
+  if (el.style.getPropertyValue(name) !== s) el.style.setProperty(name, s);
+}
+
 export function useSize(ref: RefObject<HTMLElement | null>, key?: unknown) {
   const [size, set] = useState({ w: 0, h: 0 });
   useLayoutEffect(() => {

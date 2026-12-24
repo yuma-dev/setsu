@@ -58,29 +58,25 @@ export default function MixMenu({ mix, state, fresh, close }: { mix: Mix; state:
           onPicture={mine ? () => setPicking(true) : undefined}
         />
       </Fold>
-      {fresh ? <p className="mx-note">A new mix is a new mic in Windows, under this name.</p> : null}
-      <div className="mx-lab">{mine ? "You hear this on" : "Play it out loud on"}</div>
+      <div className="mx-lab">Plays on</div>
       <div className="mx-devs" role="radiogroup" aria-label="Plays on">
         {list.map((o) => row(o.id, glyph(o.name), deviceName(o.name)[0], deviceName(o.name)[1]))}
         {mine ? row(WINDOWS, <Monitor />, "Whatever Windows uses") : null}
-        {row("", <VolumeOff />, "Nowhere", mine ? "you hear nothing, the rest keeps going" : "apps still get it as a mic")}
+        {row("", <VolumeOff />, "Nowhere")}
       </div>
       <div className="mx-tgs">
         {clips ? (
           <Switch on={clips.on} onChange={(on) => void clips.set(on)}>
-            In clips<small>one track, just like it sounds</small>
+            Record in clips<small>with the Setsu recorder</small>
           </Switch>
         ) : null}
         {clips?.note ? <p className="mx-note">{clips.note}</p> : null}
         {state.keepDefaults === undefined || !mix.device ? null : (
           <Switch on={mix.isDefault} onChange={(on) => void call({ cmd: "set_defaults", mic: on ? mix.device : null })}>
-            Default mic<small>what apps listen to in Windows</small>
+            Default mic in Windows
           </Switch>
         )}
       </div>
-      <p className="mx-note">
-        Apps hear this mix when they use <b>{mix.windows}</b> as their mic.
-      </p>
       {mix.kind === "custom" ? (
         mix.isDefault ? null : <Delete label="Delete mix" hint="Its mic is gone from Windows then." run={() => call({ cmd: "devices", op: "remove", id: mix.device }).then(close)} />
       ) : null}

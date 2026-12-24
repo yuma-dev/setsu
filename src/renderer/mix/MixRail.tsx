@@ -63,7 +63,7 @@ export default function MixRail() {
         <div className="rail-section-head">
           <span className="rail-section-title">Played recently</span>
         </div>
-        <p className="sm-rail-hint r-label">The last hour. Drag one onto a source to give it its own fader.</p>
+        <p className="sm-rail-hint r-label">Drag one onto a source</p>
         <div className="rail-collections">
           {recent.length ? (
             recent.map((a) => {

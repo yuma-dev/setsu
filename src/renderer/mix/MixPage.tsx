@@ -87,9 +87,12 @@ export default function MixPage({ dev = false }: { dev?: boolean }) {
   );
 }
 
+// a mic put somewhere else restarts the engine, the page comes back where it was
+let last: Page = "mixer";
+
 function Mixer({ state, opened, onAddMic, onHelp, notice }: { state: MixState; opened: { id: string } | null; onAddMic(): void; onHelp(): void; notice(n: Notice): void }) {
   const { mixes } = state;
-  const [page, setPage] = useState<Page>("mixer");
+  const [page, setPage] = useState<Page>(last);
   const [selected, select] = useState(() => remember("mix-selected"));
   const [menu, setMenu] = useState<Menu>(null);
   const [source, setSource] = useState<{ id: string; fresh?: boolean } | null>(null);
@@ -100,6 +103,7 @@ function Mixer({ state, opened, onAddMic, onHelp, notice }: { state: MixState; o
     select(id);
     remember("mix-selected", id);
   };
+  last = page;
   const go = (to: Page) => {
     setPage(to);
     setMenu(null);
@@ -159,7 +163,7 @@ function Mixer({ state, opened, onAddMic, onHelp, notice }: { state: MixState; o
       {page === "overview" ? (
         <Overview state={state} mix={mix} onSource={open} onAdd={() => void addSource()} onAddMic={onAddMic} />
       ) : page === "path" ? (
-        <Flow state={state} mix={mix} onSource={(s) => open(s.id)} onMix={(m) => (choose(m.id), go("mixer"))} />
+        <Flow state={state} mix={mix} onSource={(s) => open(s.id)} onMix={(m) => (choose(m.id), setMenu({ kind: "mix", id: m.id }))} />
       ) : mix ? (
         <Strips state={state} mix={mix} open={source?.id ?? null} fresh={!!source?.fresh} setOpen={open} onAdd={() => void addSource()} onAddMic={onAddMic} notice={notice} />
       ) : null}

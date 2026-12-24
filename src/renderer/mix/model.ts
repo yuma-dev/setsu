@@ -102,8 +102,11 @@ export interface Mix {
 }
 
 /** kinds of apps the engine sorts on its own, openwave/src/auto_apps.rs */
-export type Group = "games" | "voice" | "music" | "browser";
-export const GROUPS: Record<Group, string> = { games: "Games", voice: "Voice chat", music: "Music", browser: "Browsers" };
+export type Group = "games" | "voice" | "meetings" | "music" | "videos" | "browser" | "launchers" | "boards" | "creative" | "remote";
+export const GROUPS: Record<Group, string> = {
+  games: "Games", voice: "Voice chat", meetings: "Meetings", music: "Music", videos: "Videos", browser: "Browsers",
+  launchers: "Game launchers", boards: "Soundboards", creative: "Music and video making", remote: "Remote PCs",
+};
 
 export interface Output {
   id: string;

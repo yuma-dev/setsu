@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKey } from "react";
+import { AppWindow } from "lucide-react";
 import Icon from "./Icon";
 import { call, deck, refresh, wantSend } from "./engine";
-import type { Mix, Source } from "./model";
+import { appName, type Mix, type Source } from "./model";
 
 export const APP_DRAG = "application/x-setsu-app";
 
@@ -220,6 +221,8 @@ function engineIcon(path: string) {
       for (const a of ask) {
         const icon = got[a.path];
         if (icon) a.done(toUrl(icon));
+        // only a name, and the engine did not find it on this pc. windows would hand out a blank page
+        else if (!/[\\/]/.test(a.path)) a.done(null);
         else a.done((await window.setsuMix?.appIcon(a.path).catch(() => null)) ?? null);
       }
     }, 30);
@@ -233,12 +236,20 @@ function toUrl({ w, h, rgba }: { w: number; h: number; rgba: string }) {
   canvas.getContext("2d")!.putImageData(new ImageData(bytes, w, h), 0, 0);
   return canvas.toDataURL();
 }
+function icon(path: string) {
+  const known = icons.get(path);
+  if (known) return known;
+  const asked = engineIcon(path);
+  icons.set(path, asked);
+  // asked again the next time somebody wants it, the engine can have been busy or away
+  void asked.then((s) => s || icons.delete(path));
+  return asked;
+}
 export function useAppIcon(path: string) {
   const [src, setSrc] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    if (!icons.has(path)) icons.set(path, engineIcon(path));
-    icons.get(path)!.then((s) => live && setSrc(s));
+    icon(path).then((s) => live && setSrc(s));
     return () => {
       live = false;
     };
@@ -252,8 +263,35 @@ export function AppIcon({ path, size = 22 }: { path: string; size?: number }) {
   return src ? (
     <img className="sm-app" src={src} width={size} height={size} alt="" title={name} />
   ) : (
-    <span className="sm-app sm-app-letter" style={{ width: size, height: size }} title={name}>
-      {name[0]?.toUpperCase()}
+    <span className="sm-app sm-app-none" style={{ width: size, height: size }} title={name}>
+      <AppWindow style={{ width: size * 0.55, height: size * 0.55 }} />
+    </span>
+  );
+}
+
+/** what plays in a source, as pictures. a rule for an app that is not on this pc shows nothing */
+export function AppIcons({ paths, size, max }: { paths: string[]; size: number; max: number }) {
+  const [found, setFound] = useState<{ path: string; src: string | null }[]>([]);
+  const key = paths.join("|");
+  useEffect(() => {
+    let live = true;
+    void Promise.all(paths.map(async (path) => ({ path, src: await icon(path) }))).then((all) => {
+      const seen = new Set<string>();
+      const once = (src: string | null) => !src || (!seen.has(src) && !!seen.add(src));
+      if (live) setFound(all.filter((a) => (a.src || /[\\/]/.test(a.path)) && once(a.src)));
+    });
+    return () => {
+      live = false;
+    };
+  }, [key]);
+  // the number takes the place of the last one
+  const show = found.length > max ? found.slice(0, max - 1) : found;
+  return (
+    <span className="mx-ai" data-tip={found.map((a) => appName(a.path)).join(", ") || undefined}>
+      {show.map((a) => (
+        <AppIcon key={a.path} path={a.path} size={size} />
+      ))}
+      {found.length > show.length ? <em>+{found.length - show.length}</em> : null}
     </span>
   );
 }

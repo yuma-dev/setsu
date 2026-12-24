@@ -10,11 +10,11 @@ import { Toggle, useDismiss, useReorder, useThrottle } from "./parts";
 type Patch = { [K in keyof MicDsp]?: Partial<MicDsp[K]> };
 type Edit = (patch: Patch) => void;
 
-const BUILTINS: Record<string, [name: string, kind: string, what: string]> = {
-  shape: ["Shape", "More or less bass, voice and air", "More or less bass, voice and air"],
-  even: ["Even out", "Quiet up, loud down", "Brings loud and quiet closer together"],
-  gate: ["Quiet room", "Silent when nothing is said", "Goes silent when nothing is said"],
-  voice: ["Noise removal", "Takes out fans and keyboards", "Takes out fans and keyboards"],
+const BUILTINS: Record<string, [name: string, what: string]> = {
+  shape: ["Equalizer", "More or less bass, voice and air"],
+  even: ["Compressor", "Evens out loud and quiet"],
+  gate: ["Noise gate", "Silent when nothing is said"],
+  voice: ["Noise suppression", "Takes out fans and keyboards"],
 };
 
 type Key = Source["key"];
@@ -79,7 +79,6 @@ export default function Effects({ source }: { source: Source }) {
     <section className="sm-chain">
       <div className="sm-chain-head">
         <strong>Effects</strong>
-        <small>{source.kind === "mic" ? "They run from top to bottom" : "The built in ones run first, then your VSTs"}</small>
         <button className="sm-chip" data-panel-anchor aria-expanded={adding} onClick={() => setAdding(!adding)}>
           <Plus /> Add effect or VST
         </button>
@@ -112,8 +111,7 @@ export default function Effects({ source }: { source: Source }) {
         {effects.length ? null : (
           <div className="sm-node">
             <div className="mx-none">
-              <p>Nothing changes the sound yet. You could add:</p>
-              {Object.entries(BUILTINS).map(([id, [name, , what]]) => (
+              {Object.entries(BUILTINS).map(([id, [name, what]]) => (
                 <button key={id} onClick={() => void add({ effect: id })}>
                   <Plus />
                   <strong>{name}</strong>
@@ -228,9 +226,9 @@ function curve(bands: Band[], w: number, h: number, points: number) {
   return db.map((v, i) => `${i ? "L" : "M"}${((i / points) * w).toFixed(1)} ${y(v)}`).join("");
 }
 
-function Knob({ label, value, min, max, step = 1, show, onChange }: { label: string; value: number; min: number; max: number; step?: number; show(v: number): string; onChange(v: number): void }) {
+function Knob({ label, tip, value, min, max, step = 1, show, onChange }: { label: string; tip?: string; value: number; min: number; max: number; step?: number; show(v: number): string; onChange(v: number): void }) {
   return (
-    <label className="sm-knob">
+    <label className="sm-knob" data-tip={tip}>
       <span>{label}</span>
       <input
         className="sm-hslider"
@@ -279,13 +277,13 @@ function EvenBody({ dsp, which }: { dsp: Dsp; which: Key }) {
         <circle data-mic={which + ":ball"} data-after={c.makeup_gain_db} r="5" />
       </svg>
       <div className="sm-knobs">
-        <Knob label="Starts at" value={c.threshold_db} min={-60} max={0} step={0.1} show={db} onChange={(threshold_db) => set({ threshold_db })} />
-        <Knob label="Strength" value={c.ratio} min={1} max={12} step={0.5} show={(v) => v.toFixed(1) + ":1"} onChange={(ratio) => set({ ratio })} />
-        <Knob label="Louder after" value={c.makeup_gain_db} min={0} max={24} step={0.5} show={db} onChange={(makeup_gain_db) => set({ makeup_gain_db })} />
-        <Knob label="Grabs in" value={c.attack_ms} min={1} max={100} show={ms} onChange={(attack_ms) => set({ attack_ms })} />
-        <Knob label="Lets go in" value={c.release_ms} min={20} max={1000} step={10} show={ms} onChange={(release_ms) => set({ release_ms })} />
+        <Knob label="Threshold" tip="Where it starts to turn down" value={c.threshold_db} min={-60} max={0} step={0.1} show={db} onChange={(threshold_db) => set({ threshold_db })} />
+        <Knob label="Ratio" tip="How hard it turns down" value={c.ratio} min={1} max={12} step={0.5} show={(v) => v.toFixed(1) + ":1"} onChange={(ratio) => set({ ratio })} />
+        <Knob label="Makeup gain" tip="Louder again afterwards" value={c.makeup_gain_db} min={0} max={24} step={0.5} show={db} onChange={(makeup_gain_db) => set({ makeup_gain_db })} />
+        <Knob label="Attack" tip="How fast it turns down" value={c.attack_ms} min={1} max={100} show={ms} onChange={(attack_ms) => set({ attack_ms })} />
+        <Knob label="Release" tip="How fast it comes back up" value={c.release_ms} min={20} max={1000} step={10} show={ms} onChange={(release_ms) => set({ release_ms })} />
         <div className="sm-even-now">
-          <span>Turning down</span>
+          <span>Gain reduction</span>
           <i className="sm-gr" data-mic={which + ":even"} />
           <span className="sm-db" data-mic={which + ":evenDb"} />
         </div>
@@ -323,9 +321,9 @@ function GateBody({ dsp, which, source }: { dsp: Dsp; which: Key; source: Source
       </div>
       <p className="sm-hint">Opens at {db(g.open_threshold_db)}. {source.kind === "mic" ? "Put the line above the noise of your room and below your voice." : "Put the line above the noise and below what you want to hear."}</p>
       <div className="sm-knobs">
-        <Knob label="Stays open" value={g.hold_ms} min={0} max={800} step={10} show={ms} onChange={(hold_ms) => set({ hold_ms })} />
-        <Knob label="Fades out in" value={g.release_ms} min={10} max={1000} step={10} show={ms} onChange={(release_ms) => set({ release_ms })} />
-        <Knob label="How quiet" value={g.range_db} min={-80} max={0} show={(v) => (v <= -80 ? "Silent" : db(v))} onChange={(range_db) => set({ range_db })} />
+        <Knob label="Hold" tip="How long it stays open after you stop" value={g.hold_ms} min={0} max={800} step={10} show={ms} onChange={(hold_ms) => set({ hold_ms })} />
+        <Knob label="Release" tip="How long it takes to go silent" value={g.release_ms} min={10} max={1000} step={10} show={ms} onChange={(release_ms) => set({ release_ms })} />
+        <Knob label="Range" tip="How quiet it gets" value={g.range_db} min={-80} max={0} show={(v) => (v <= -80 ? "Silent" : db(v))} onChange={(range_db) => set({ range_db })} />
       </div>
     </div>
   );
@@ -340,7 +338,7 @@ function VoiceBody({ dsp, source, on }: { dsp: Dsp; source: Source; on: boolean 
       <div className="sm-knobs">
         <Knob label="Strength" value={Math.round(dsp.voice * 100)} min={0} max={100} show={(v) => v + "%"} onChange={(v) => dsp.setVoice(v / 100)} />
       </div>
-      <p className="sm-hint">{mic ? "Turns the mic mono and adds about 20 ms on top of the 30 ms the first plugin or this costs." : "Made for voices, music suffers. Turns the sound mono and adds about 20 ms."}</p>
+      <p className="sm-hint">{mic ? "Turns the mic mono and adds about 20 ms." : "Made for voices, music suffers. Turns the sound mono and adds about 20 ms."}</p>
     </div>
   );
 }
@@ -355,7 +353,7 @@ function PluginBody({ effect, which }: { effect: ChainEffect; which: Key }) {
     <>
       {effect.error ? <p className="sm-fx-why">{effect.error}</p> : null}
       <p className="sm-hint">
-        {effect.file}. Its settings are in its own window and are saved as you change them.
+        {effect.file}
       </p>
       {name === null ? (
         <button className="sm-link" onClick={() => setName(effect.name)}>
@@ -408,7 +406,7 @@ function AddEffect({ chain, add, close }: { chain: MicChain; add(body: Record<st
       <input className="sm-search" type="search" autoFocus placeholder="Search effects" value={query} onChange={(e) => setQuery(e.target.value)} />
       <div className="sm-addfx-list">
         {builtins.length ? <h3>Built in</h3> : null}
-        {builtins.map(([id, [name, , what]]) => (
+        {builtins.map(([id, [name, what]]) => (
           <button key={id} onClick={() => add({ effect: id })}>
             <strong>{name}</strong>
             <small>{what}</small>

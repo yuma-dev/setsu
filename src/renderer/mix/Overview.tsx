@@ -1,11 +1,11 @@
 import { useEffect, useRef, type CSSProperties } from "react";
 import { Link2, Plus, Volume2, VolumeX, X } from "lucide-react";
 import Icon from "./Icon";
-import { subtitle, useAppDrop } from "./Strips";
+import { useAppDrop } from "./Strips";
 import { MicArt } from "./mics";
 import type { Mix, MixState, Source } from "./model";
-import { clamp, useHand, useSpring } from "./motion";
-import { addSend, moveSource, muteSource, setSend, takeOut, tint, useLevel, useReorder, useWheel } from "./parts";
+import { clamp, setVar, useHand, useSpring } from "./motion";
+import { AppIcons, addSend, moveSource, muteSource, setSend, takeOut, tint, useLevel, useReorder, useWheel } from "./parts";
 
 // every source in every mix at once. a full box is how loud it is there, an empty one puts it in
 export default function Overview({ state, mix, onSource, onAdd, onAddMic }: { state: MixState; mix?: Mix; onSource(id: string): void; onAdd(): void; onAddMic(): void }) {
@@ -52,8 +52,8 @@ function Row({ source: s, mixes, current, open, rowRef, grip, dragging }: { sour
           <span className="mx-tile">{s.kind === "mic" ? <MicArt look={s.mic} /> : <Icon name={s.icon} size={15} />}</span>
           <span className="mx-tx">
             <b>{s.name}</b>
-            <small>{subtitle(s)}</small>
           </span>
+          <AppIcons paths={s.apps} size={18} max={3} />
         </button>
         <button className="mx-ib" aria-pressed={s.muted} aria-label={(s.muted ? "Unmute " : "Mute ") + s.name} data-tip={s.muted ? "Turn it back on" : "Mute, everywhere"} onClick={() => void muteSource(s, !s.muted)}>
           {s.muted ? <VolumeX /> : <Volume2 />}
@@ -77,7 +77,7 @@ function Cell({ source: s, mix: m, current }: { source: Source; mix: Mix; curren
   const hand = useHand({ dir: "x", size: () => box.current!.offsetWidth, get: () => level.value, set: (v) => on && level.set(v), click: () => on || put() });
   useWheel(box, level.wheel, on);
   useSpring({ v: on ? level.value : 0 }, (p) => {
-    box.current?.style.setProperty("--n", String(clamp(p.v)));
+    if (box.current) setVar(box.current, "--n", p.v);
     if (number.current) number.current.textContent = String(Math.round(clamp(p.v) * 100));
   });
   const pos = Math.round(level.value * 100);

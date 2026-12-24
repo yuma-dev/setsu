@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { AudioLines, ChevronRight, Clapperboard, Ellipsis, Link2, Volume2, VolumeX, X } from "lucide-react";
+import { AudioLines, ChevronRight, Clapperboard, Ellipsis, Link2, Plus, Volume2, VolumeX, X } from "lucide-react";
 import Icon from "./Icon";
 import Effects from "./Effects";
 import MicPicker from "./MicPicker";
@@ -8,7 +8,7 @@ import { Delete, Fold, LookPick, NameInput, Switch, Tick } from "./controls";
 import { call, refresh } from "./engine";
 import { MicArt } from "./mics";
 import { GROUPS, appName, deviceName, type Group, type Mix, type MixState, type Source } from "./model";
-import { clamp, useHand, useSpring } from "./motion";
+import { clamp, setVar, useHand, useSpring } from "./motion";
 import { AppIcon, addSend, muteSource, playApp, setLook, setSend, takeOut, tint, toggleLink, useLevel, useWheel } from "./parts";
 import { useAppDrop } from "./Strips";
 import { useRecorded } from "./useRecorded";
@@ -46,7 +46,7 @@ export default function SourcePage({ state, source: s, fresh, close, notice }: {
             />
           </Fold>
           <NameInput value={s.name} fresh={fresh} onName={rename} />
-          <span className="mx-sub">{mic ? deviceName(s.device)[0] : s.isDefault ? "Everything without its own source" : "A speaker your apps can use"}</span>
+          {mic ? <span className="mx-sub">{deviceName(s.device)[0]}</span> : null}
           <div className="mx-lvl" data-meter={s.id} aria-hidden>
             {Array.from({ length: BARS }, (_, i) => (
               <i key={i} style={{ "--i": i / BARS } as CSSProperties} />
@@ -58,12 +58,12 @@ export default function SourcePage({ state, source: s, fresh, close, notice }: {
               <span>{s.muted ? "Muted" : "Mute"}</span>
             </button>
             {wave ? (
-              <button role="switch" aria-checked={wave.clipguard} data-tip="The mic itself holds shouting down" onClick={() => void call({ cmd: "wave", clipguard: !wave.clipguard })}>
+              <button role="switch" aria-checked={wave.clipguard} data-tip="The mic itself turns shouting down" onClick={() => void call({ cmd: "wave", clipguard: !wave.clipguard })}>
                 <AudioLines />
-                <span>Never too loud</span>
+                <span>Clipguard</span>
               </button>
             ) : clips ? (
-              <button role="switch" aria-checked={clips.on} data-tip="Its own track in every clip" onClick={() => void clips.set(!clips.on)}>
+              <button role="switch" aria-checked={clips.on} data-tip="Its own track in clips from the Setsu recorder" onClick={() => void clips.set(!clips.on)}>
                 <Clapperboard />
                 <span>In clips</span>
               </button>
@@ -80,7 +80,7 @@ export default function SourcePage({ state, source: s, fresh, close, notice }: {
           <Fold open={more}>
             {mic || state.keepDefaults === undefined ? null : (
               <Switch on={s.isDefault} onChange={(on) => void call({ cmd: "set_defaults", speaker: on ? s.id : null })}>
-                Default speaker<small>new apps play here</small>
+                Default speaker in Windows
               </Switch>
             )}
             {mic && s.chain ? (
@@ -97,7 +97,7 @@ export default function SourcePage({ state, source: s, fresh, close, notice }: {
               </>
             ) : null}
             {s.isDefault ? (
-              <p className="mx-note">Windows plays everything here that has no source of its own, so it stays.</p>
+              <p className="mx-note">The default speaker can not be deleted.</p>
             ) : (
               <Delete
                 label={mic ? "Remove mic" : "Delete source"}
@@ -122,7 +122,6 @@ export default function SourcePage({ state, source: s, fresh, close, notice }: {
             <GoesTo key={m.id} source={s} mix={m} />
           ))}
         </div>
-        <p className="mx-note">Click one to turn it on or off, drag it for the volume.</p>
       </section>
       <button className="mx-ib mx-close" aria-label="Back to the sliders" data-tip="Back to the sliders" onClick={close}>
         <X />
@@ -142,7 +141,7 @@ function GoesTo({ source: s, mix: m }: { source: Source; mix: Mix }) {
   const hand = useHand({ dir: "x", size: () => box.current!.offsetWidth, get: () => level.value, set: (v) => on && level.set(v), click: flip });
   useWheel(box, level.wheel, on);
   useSpring({ v: on ? level.value : 0 }, (p) => {
-    box.current?.style.setProperty("--n", String(clamp(p.v)));
+    if (box.current) setVar(box.current, "--n", p.v);
     if (number.current) number.current.textContent = String(Math.round(clamp(p.v) * 100));
   });
   const tied = s.link.includes(m.id);
@@ -192,7 +191,7 @@ function Playing({ source: s }: { source: Source }) {
             </span>
           ))
         ) : (
-          <small>{s.isDefault ? "Whatever has no source of its own" : "Drag an app here from the left"}</small>
+          <small>{s.isDefault ? "Everything without its own source" : "Drag an app here"}</small>
         )}
       </div>
     </>
@@ -200,26 +199,40 @@ function Playing({ source: s }: { source: Source }) {
 }
 
 // kinds of apps that come here on their own. each goes to one source only, picking it here takes it from
-// the other
+// the other. the ones that are off fold away, ten of them are too much to look at
 function Fills({ source: s, sources }: { source: Source; sources: Source[] }) {
   const set = async (group: Group, on: boolean) => {
     await call({ cmd: "auto_apps", group, on, ...(on ? { channel: s.id } : {}) }).catch(() => undefined);
     await refresh();
   };
+  const [all, setAll] = useState(false);
+  const [found, setFound] = useState<Partial<Record<Group, { name: string }[]>>>({});
+  useEffect(() => {
+    if (all) call({ cmd: "auto_found" }, true).then((r) => setFound(r.found ?? {}), () => {});
+  }, [all]);
+  const chip = (group: Group) => {
+    const on = s.groups.includes(group);
+    const other = on ? undefined : sources.find((o) => o.id !== s.id && o.groups.includes(group));
+    const here = found[group]?.slice(0, 4).map((a) => a.name).join(", ");
+    return (
+      <button key={group} aria-pressed={on} data-tip={[here, other && `goes to ${other.name} now`].filter(Boolean).join(", ") || undefined} onClick={() => void set(group, !on)}>
+        {GROUPS[group]}
+      </button>
+    );
+  };
+  const kinds = Object.keys(GROUPS) as Group[];
   return (
     <>
-      <div className="mx-lab">Comes here on its own</div>
-      <div className="mx-cs" role="group" aria-label="Comes here on its own">
-        {(Object.keys(GROUPS) as Group[]).map((group) => {
-          const on = s.groups.includes(group);
-          const other = on ? undefined : sources.find((o) => o.id !== s.id && o.groups.includes(group));
-          return (
-            <button key={group} aria-pressed={on} data-tip={other ? `Goes to ${other.name} now` : undefined} onClick={() => void set(group, !on)}>
-              {GROUPS[group]}
-            </button>
-          );
-        })}
+      <div className="mx-lab">Goes here automatically</div>
+      <div className="mx-cs" role="group" aria-label="Goes here automatically">
+        {kinds.filter((g) => s.groups.includes(g)).map(chip)}
+        <button className="mx-cs-more" aria-expanded={all} aria-label={all ? "Fewer kinds" : "More kinds of apps"} data-tip={all ? undefined : "More kinds of apps"} onClick={() => setAll(!all)}>
+          <Plus />
+        </button>
       </div>
+      <Fold open={all}>
+        <div className="mx-cs mx-cs-off">{kinds.filter((g) => !s.groups.includes(g)).map(chip)}</div>
+      </Fold>
     </>
   );
 }

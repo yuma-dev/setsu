@@ -3,9 +3,9 @@ import { Link2, Plus, Settings2, Volume2, VolumeX, X } from "lucide-react";
 import Icon from "./Icon";
 import SourcePage from "./SourcePage";
 import { MicArt } from "./mics";
-import { appName, deviceName, type Mix, type MixState, type Source } from "./model";
-import { clamp, inert, useHand, useSize, useSpring } from "./motion";
-import { APP_DRAG, AppIcon, addSend, moveSource, muteSource, playApp, setSend, setSource, takeOut, tint, useLevel, useReorder, useWheel } from "./parts";
+import { type Mix, type MixState, type Source } from "./model";
+import { clamp, setVar, inert, useHand, useSize, useSpring } from "./motion";
+import { APP_DRAG, AppIcons, addSend, moveSource, muteSource, playApp, setSend, setSource, takeOut, tint, useLevel, useReorder, useWheel } from "./parts";
 import type { Notice } from "./Backup";
 
 // strips take the room there is, the list of what is not in the mix stays on the right. with a source
@@ -14,9 +14,6 @@ const FOLD = 78;
 const SIDE = 190;
 const GAP = 10;
 const CHIP = 42;
-
-export const subtitle = (s: Source) =>
-  s.kind === "mic" ? deviceName(s.device)[0].replace(/^Elgato /, "") : s.isDefault ? "everything else" : s.apps.length ? s.apps.map(appName).join(", ") : "No apps yet";
 
 /** an app dragged from the sidebar onto a source */
 export const useAppDrop = (source: Source) => {
@@ -93,11 +90,11 @@ export default function Strips({ state, mix, open, fresh, setOpen, onAdd, onAddM
             const on = isIn(s);
             const at = on ? order.indexOf(s.id) : away.indexOf(s);
             // out of the mix it goes back into its place in the list, and comes from there
-            const spot = { left: edge + (scroll.current?.scrollLeft ?? 0) + 8 + (fold ? at * step : 0), top: fold ? 32 : 34 + at * CHIP, wide: fold ? 38 : SIDE - 16, high: 38, o: 0, d: fold ? 1 : 0 };
+            const spot = { left: edge + (scroll.current?.scrollLeft ?? 0) + 8 + (fold ? at * step : 0), top: fold ? 32 : 34 + at * CHIP, wide: fold ? 38 : SIDE - 16, high: 38, o: 0 };
             return (
               <Strip
                 key={s.id} source={s} mix={mix} on={on} fold={fold} open={open === s.id}
-                place={on ? { left: at * (wide + GAP), top: 0, wide, high: tall, o: 1, d: fold ? 1 : 0 } : spot}
+                place={on ? { left: at * (wide + GAP), top: 0, wide, high: tall, o: 1 } : spot}
                 late={settled.current} rowRef={row(s.id)} grip={handle(s.id)} dragging={dragging === s.id}
                 toggle={() => setOpen(open === s.id ? null : s.id)}
               />
@@ -125,7 +122,7 @@ export default function Strips({ state, mix, open, fresh, setOpen, onAdd, onAddM
   );
 }
 
-type Place = { left: number; top: number; wide: number; high: number; o: number; d: number };
+type Place = { left: number; top: number; wide: number; high: number; o: number };
 
 function Strip({ source: s, mix, on, fold, open, place, late, rowRef, grip, dragging, toggle }: {
   source: Source; mix: Mix; on: boolean; fold: boolean; open: boolean; place: Place; late: boolean;
@@ -135,6 +132,8 @@ function Strip({ source: s, mix, on, fold, open, place, late, rowRef, grip, drag
   const number = useRef<HTMLSpanElement>(null);
   const small = useRef<HTMLDivElement>(null);
   const fader = useRef<HTMLDivElement>(null);
+  const inner = useRef<HTMLDivElement>(null);
+  const fill = useRef<HTMLDivElement>(null);
   const send = s.sends[mix.id];
   const level = useLevel(send?.level ?? 0, (v) => void setSend(s, mix.id, { level: v }));
   const { over, drop } = useAppDrop(s);
@@ -148,10 +147,11 @@ function Strip({ source: s, mix, on, fold, open, place, late, rowRef, grip, drag
       el.style.height = Math.max(0, p.high) + "px";
       el.style.opacity = String(clamp(p.o));
       el.style.visibility = p.o < 0.01 ? "hidden" : "";
-      // too narrow for its own content on the way out
-      el.style.setProperty("--c", String(clamp((p.wide - 90) / 40)));
-      el.style.setProperty("--n", String(clamp(p.v)));
-      el.style.setProperty("--d", String(clamp(p.d)));
+      // --c: too narrow for its own content on the way out
+      if (inner.current) setVar(inner.current, "--c", (p.wide - 90) / 40);
+      // on the two that show it, not on the strip, or every frame goes through all that is in it
+      if (fader.current) setVar(fader.current, "--n", p.v);
+      if (fill.current) setVar(fill.current, "--n", p.v);
       const text = String(Math.round(clamp(p.v) * 100));
       if (number.current) number.current.textContent = text;
       if (small.current) small.current.textContent = text;
@@ -194,10 +194,10 @@ function Strip({ source: s, mix, on, fold, open, place, late, rowRef, grip, drag
       {...drop}
     >
       <div className="mx-glow" aria-hidden />
-      <div className="mx-hf" aria-hidden />
+      <div className="mx-hf" ref={fill} aria-hidden />
       <div className="mx-hl" data-meter={`in ${s.id} ${mix.id}`} aria-hidden />
       <div className="mx-hn" ref={small} aria-hidden />
-      <div className="mx-in">
+      <div className="mx-in" ref={inner}>
         <header {...(fold ? {} : grip)}>
           <span className="mx-tile">{s.kind === "mic" ? <MicArt look={s.mic} /> : <Icon name={s.icon} />}</span>
           <button className="mx-ib" aria-expanded={open} aria-label={s.name + " settings"} data-tip="Settings and effects" onClick={toggle}>
@@ -209,7 +209,9 @@ function Strip({ source: s, mix, on, fold, open, place, late, rowRef, grip, drag
         </header>
         <div className="mx-tx">
           <b>{s.name}</b>
-          <small>{subtitle(s)}</small>
+          <div className="mx-apps">
+            <AppIcons paths={s.apps} size={20} max={Math.max(2, Math.floor((place.wide - 22) / 25))} />
+          </div>
         </div>
         <div
           className="mx-fw"
@@ -237,9 +239,7 @@ function Strip({ source: s, mix, on, fold, open, place, late, rowRef, grip, drag
             <button className="mx-own" data-tip="Windows has it turned down, that counts everywhere. Click for 100" onClick={() => void setSource(s, 1)}>
               Windows {Math.round(s.level * 100)}%
             </button>
-          ) : (
-            s.apps.slice(0, 4).map((p) => <AppIcon key={p} path={p} size={22} />)
-          )}
+          ) : null}
           <button className="mx-ib" aria-pressed={s.muted} aria-label={(s.muted ? "Unmute " : "Mute ") + s.name} data-tip={s.muted ? "Turn it back on" : s.kind === "mic" ? "Mute, for everyone" : "Mute, everywhere"} onClick={() => void muteSource(s, !s.muted)}>
             {s.muted ? <VolumeX /> : <Volume2 />}
           </button>
