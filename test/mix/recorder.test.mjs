@@ -23,19 +23,32 @@ const fake = (sources) => {
   };
 };
 
-test("a recorder with its two defaults gets the new sources too", async () => {
+const pin = (id, name) => ({ kind: "system_loopback", device_id: id, device_name: `Speakers (${name} (Setsu Mix))` });
+
+test("the plan says what is recorded now and what windows does not have yet", async () => {
   const clipdip = fake(null);
-  assert.deepEqual(await recorder.start(clipdip, ["g", "m", "x"]), { ok: true });
-  assert.deepEqual(clipdip.saved, [[
-    { kind: "system_loopback" },
-    { kind: "microphone" },
-    { kind: "system_loopback", device_id: "{games}", device_name: "Speakers (Games (Setsu Mix))" },
-    { kind: "system_loopback", device_id: "{music}", device_name: "Speakers (Music (Setsu Mix))" },
-  ]]);
+  const r = await recorder.plan(clipdip, ["g", "x"]);
+  assert.deepEqual(r.now.map((t) => [t.kind, t.id, t.name]), [["system_loopback", null, null], ["microphone", null, null]]);
+  assert.deepEqual(r.next.map((t) => [t.id, t.name, t.available]), [["g", "Games", true], ["x", "Mic FX", false]]);
+  assert.equal(clipdip.saved.length, 0);
 });
 
-test("a list somebody picked stays", async () => {
-  const clipdip = fake([{ kind: "system_loopback", device_id: "{a}", device_name: "TV" }]);
-  assert.deepEqual(await recorder.start(clipdip, ["g"]), { ok: false });
-  assert.equal(clipdip.saved.length, 0);
+test("a device of somebody else keeps its name in the plan, ours is found again", async () => {
+  const r = await recorder.plan(fake([{ kind: "system_loopback", device_id: "{tv}", device_name: "TV (NVIDIA)" }, pin("{old}", "Music")]), []);
+  assert.deepEqual(r.now.map((t) => [t.id, t.name]), [[null, "TV (NVIDIA)"], ["m", "Music"]]);
+});
+
+test("replacing takes out what was there and keeps the fallbacks of one that stays", async () => {
+  const music = { ...pin("{music}", "Music"), fallbacks: ["default"] };
+  const clipdip = fake([{ kind: "microphone" }, { kind: "system_loopback", device_id: "{tv}", device_name: "TV" }, music]);
+  assert.deepEqual(await recorder.replace(clipdip, ["g", "m"]), { ok: true });
+  assert.deepEqual(clipdip.saved, [[pin("{games}", "Games"), music]]);
+});
+
+test("nothing is replaced while one of them is missing", async () => {
+  for (const ids of [["g", "x"], ["g", "gone"], []]) {
+    const clipdip = fake(null);
+    assert.equal((await recorder.replace(clipdip, ids)).ok, false);
+    assert.equal(clipdip.saved.length, 0);
+  }
 });

@@ -442,7 +442,7 @@ if (!window.mixStudy && ipcRenderer.sendSync("mix-enabled")) {
         return overlay.set(patch);
       },
     },
-    recorder: { list: invoke("mix-recorder-list"), set: invoke("mix-recorder-set"), start: invoke("mix-recorder-start") },
+    recorder: { list: invoke("mix-recorder-list"), set: invoke("mix-recorder-set"), plan: invoke("mix-recorder-plan"), replace: invoke("mix-recorder-replace") },
     installed: require("fs").existsSync(require("path").join(process.env.ProgramFiles || "C:\\Program Files", "Setsu Audio", "Setsu Audio.exe")),
   };
 }

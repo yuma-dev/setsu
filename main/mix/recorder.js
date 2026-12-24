@@ -13,6 +13,9 @@ const looks = require('./looks');
 const ENDPOINT = /\(([^()]+) \((?:Setsu Mix|OpenWave)\)\)\s*$/;
 const innerName = (friendly) => ENDPOINT.exec(friendly || '')?.[1]?.toLowerCase() ?? null;
 
+// what it records without a config
+const DEFAULTS = [{ kind: 'system_loopback' }, { kind: 'microphone' }];
+
 async function list(clipdip) {
   const [{ config }, listed] = await Promise.all([clipdip.getConfig(), clipdip.listAudioDevices()]);
   const sources = config?.audio?.sources ?? [];
@@ -40,7 +43,7 @@ async function set(clipdip, id, on) {
   const [{ config }, listed] = await Promise.all([clipdip.getConfig(), clipdip.listAudioDevices()]);
   const endpoint = (listed?.ok ? listed.devices : []).find((e) => e.flow === flow && innerName(e.friendly_name) === name);
   // no config yet means the recorder records its defaults, keep them when adding
-  const sources = config?.audio?.sources ?? [{ kind: 'system_loopback' }, { kind: 'microphone' }];
+  const sources = config?.audio?.sources ?? DEFAULTS;
   const mine = (s) => s.kind === kind && ((endpoint && s.device_id === endpoint.id) || innerName(s.device_name) === name);
   let next;
   if (on) {
@@ -57,20 +60,40 @@ async function set(clipdip, id, on) {
   return { ok: true };
 }
 
-// after the setup. the recorder follows windows' default speaker, that is only System from then on, and
-// the game, the voices and the music would be missing in clips. a list somebody picked stays as it is
-async function start(clipdip, ids) {
+// our devices as the recorder wants them, in the order asked for
+function pins(ids, endpoints) {
+  const ours = looks.devices();
+  return ids.map((id) => ours.find((d) => d.id === id)).filter(Boolean).map((d) => {
+    const kind = d.direction === 'output' ? 'microphone' : 'system_loopback';
+    const flow = kind === 'microphone' ? 'Capture' : 'Render';
+    const name = d.name.toLowerCase();
+    const endpoint = endpoints.find((e) => e.flow === flow && innerName(e.friendly_name) === name);
+    return { d, kind, endpoint, is: (s) => s.kind === kind && ((endpoint && s.device_id === endpoint.id) || innerName(s.device_name) === name) };
+  });
+}
+
+// after the setup: what is recorded now, next to what could be. an entry without a name follows windows'
+// default device, and that is only System from then on, without the game or the music
+async function plan(clipdip, ids) {
   const [{ config }, listed] = await Promise.all([clipdip.getConfig(), clipdip.listAudioDevices()]);
-  const sources = config?.audio?.sources ?? [{ kind: 'system_loopback' }, { kind: 'microphone' }];
-  if (!listed?.ok || sources.some((s) => s.device_id || s.device_name) || !sources.some((s) => s.kind === 'system_loopback')) return { ok: false };
-  const more = looks
-    .devices()
-    .filter((d) => ids.includes(d.id) && d.direction !== 'output')
-    .map((d) => listed.devices.find((e) => e.flow === 'Render' && innerName(e.friendly_name) === d.name.toLowerCase()))
-    .filter(Boolean)
-    .map((e) => ({ kind: 'system_loopback', device_id: e.id, device_name: e.friendly_name }));
-  if (more.length) await clipdip.setConfig({ audio: { sources: [...sources, ...more] } });
+  if (!listed?.ok) return { ok: false };
+  const all = pins(looks.devices().map((d) => d.id), listed.devices);
+  const now = (config?.audio?.sources ?? DEFAULTS).map((s) => {
+    const mine = all.find((p) => p.is(s))?.d;
+    return { kind: s.kind, id: mine?.id ?? null, color: mine?.color ?? null, name: mine?.name ?? s.device_name ?? listed.devices.find((e) => e.id === s.device_id)?.friendly_name ?? null };
+  });
+  return { ok: true, now, next: pins(ids, listed.devices).map(({ d, kind, endpoint }) => ({ kind, id: d.id, color: d.color, name: d.name, available: Boolean(endpoint) })) };
+}
+
+// all or nothing, one that windows does not have yet would be missing in clips without a word
+async function replace(clipdip, ids) {
+  const [{ config }, listed] = await Promise.all([clipdip.getConfig(), clipdip.listAudioDevices()]);
+  const next = pins(ids, listed?.ok ? listed.devices : []);
+  if (!next.length || next.length !== ids.length || next.some((p) => !p.endpoint)) return { ok: false, error: 'not_available' };
+  // one that is recorded already keeps its fallbacks
+  const sources = next.map(({ kind, endpoint, is }) => (config?.audio?.sources ?? []).find(is) ?? { kind, device_id: endpoint.id, device_name: endpoint.friendly_name });
+  await clipdip.setConfig({ audio: { sources } });
   return { ok: true };
 }
 
-module.exports = { list, set, start, innerName };
+module.exports = { list, set, plan, replace, innerName };

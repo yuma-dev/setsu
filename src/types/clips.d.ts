@@ -1237,7 +1237,7 @@ declare global {
         list(): Promise<{ recorder: boolean; devices: MixRecorderDevice[] }>;
         set(id: string, on: boolean): Promise<{ ok: boolean; error?: string }>;
         /** adds these to a recorder that still has its two defaults */
-        start?(ids: string[]): Promise<{ ok: boolean }>;
+        plan?(ids: string[]): Promise<{ ok: boolean; now: import("../renderer/mix/onboarding/plan").ClipTrack[]; next: (import("../renderer/mix/onboarding/plan").ClipTrack & { available: boolean })[] }>; replace?(ids: string[]): Promise<{ ok: boolean; error?: string }>;
       };
     };
     __benchmarkConfig?: { enabled: boolean; scenarios: string[] };

@@ -16,6 +16,17 @@ export interface InstallResult {
   restartWindows?: boolean;
   error?: string;
 }
+/** one track of the recorder. id is only there for a device of ours, no name = follows windows' default */
+export interface ClipTrack {
+  kind: "system_loopback" | "microphone";
+  id: string | null;
+  name: string | null;
+  color: string | null;
+}
+export interface ClipPlan {
+  now: ClipTrack[];
+  next: ClipTrack[];
+}
 /** all data and actions, the page around it implements this */
 export interface Setup {
   installed: boolean;
@@ -27,6 +38,9 @@ export interface Setup {
   install(): Promise<InstallResult>;
   /** creates it, rejects with an Error to show */
   finish(plan: Plan): Promise<void>;
+  /** the recorder's tracks after finish, null when there is nothing to say about clips */
+  clips(plan: Plan): Promise<ClipPlan | null>;
+  record(ids: string[]): Promise<void>;
   /** what runs right now, so a replay draws the real setup and not the defaults */
   current?: Plan;
 }

@@ -266,3 +266,26 @@ dialog.smo { position: fixed; inset: 0; width: 100vw; height: 100vh; max-width: 
 @media (prefers-reduced-motion: reduce) {
   .smo *, .smo *::before, .smo *::after { animation: none !important; transition: none !important; }
 }
+
+/* the recorder's tracks, now and after */
+.smo-clips { grid-row: 2 / 4; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; align-items: center; padding-top: clamp(24px, 9vh, 110px); }
+.smo-clips .smo-words { flex: none; min-height: 0; padding: 0; }
+.smo-clips .smo-words p { max-width: 580px; margin-inline: auto; text-wrap: balance; }
+.smo-swap { flex: none; display: grid; grid-template-columns: 290px auto 290px; gap: 22px; margin-top: clamp(20px, 5vh, 46px); }
+.smo-swap > svg { width: 20px; height: 20px; margin-top: 60px; color: var(--t3); }
+.smo-swap section { padding: 14px 10px 10px; border-radius: 14px; background: #0c0c0c; box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.1); }
+.smo-swap section:first-child { color: var(--t2); }
+.smo-swap h2 { padding: 0 8px 8px; font-size: 12.5px; font-weight: 600; color: var(--t2); }
+.smo-swap li, :where(.sm) .smo-swap li button { display: flex; align-items: center; justify-content: flex-start; gap: 11px; width: 100%; height: 44px; padding: 0 8px; border-radius: 10px; font-size: 13.5px; font-weight: 550; text-align: left; }
+.smo-swap li:has(button) { padding: 0; }
+.smo-swap li span:not(.sm-tile) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.smo-swap li small { display: block; font-size: 11.5px; font-weight: 450; color: var(--t3); }
+.smo-swap li button:hover:enabled { background: rgba(255, 255, 255, 0.06); }
+.smo-swap li button > :is(.sm-tile, span) { transition: opacity 0.18s; }
+.smo-swap li button[aria-checked="false"] > :is(.sm-tile, span) { opacity: 0.4; }
+.smo-swap li i { display: grid; place-items: center; width: 20px; height: 20px; margin-left: auto; flex: none; border-radius: 6px; color: #0c0c0c; background: var(--t1); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.24); transition: background 0.18s; }
+.smo-swap li i svg { width: 13px; height: 13px; stroke-width: 3; transition: opacity 0.18s; }
+.smo-swap li button[aria-checked="false"] i { background: transparent; }
+.smo-swap li button[aria-checked="false"] i svg { opacity: 0; }
+.smo-quiet { flex: none; margin-top: 16px; font-size: 13px; color: var(--t2); opacity: 0; transition: opacity 0.2s; }
+.smo-quiet[data-on="true"] { opacity: 1; }

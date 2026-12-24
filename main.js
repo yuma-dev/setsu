@@ -1795,7 +1795,11 @@ ipcMain.handle('mix-recorder-list', async () => {
   return require('./main/mix/recorder').list(clipdipModule);
 });
 ipcMain.handle('mix-recorder-set', (event, id, on) => require('./main/mix/recorder').set(clipdipModule, String(id), Boolean(on)));
-ipcMain.handle('mix-recorder-start', (event, ids) => require('./main/mix/recorder').start(clipdipModule, [].concat(ids).map(String)));
+ipcMain.handle('mix-recorder-plan', async (event, ids) => {
+  if (!(await getSettings())?.clipdip?.enabled) return { ok: false };
+  return require('./main/mix/recorder').plan(clipdipModule, [].concat(ids).map(String));
+});
+ipcMain.handle('mix-recorder-replace', (event, ids) => require('./main/mix/recorder').replace(clipdipModule, [].concat(ids).map(String)));
 ipcMain.handle('mix-open-app', () => require('./main/mix/setsu').startApp({ background: false }));
 ipcMain.handle('mix-start-app', () => require('./main/mix/setsu').startApp());
 ipcMain.handle('experiments-list', () => require('./main/experiments').list());

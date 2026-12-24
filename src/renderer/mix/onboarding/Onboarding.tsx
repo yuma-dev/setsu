@@ -4,14 +4,15 @@ import { micFor } from "../micLibrary";
 import { micLookFor } from "../model";
 import { micLookOf } from "../mics";
 import { useAppIcon } from "../parts";
+import Clips, { picked, settled } from "./Clips";
 import Keys from "./Keys";
 import Scene, { DOES, START, todo, type Demo } from "./scenes";
-import { GROUPS, MIXES, ORDER, SOURCES, fresh, plain, planOf, restore, store, type Device, type Draft, type Found, type Group, type InstallResult, type Setup, type SourceKey } from "./plan";
+import { GROUPS, MIXES, ORDER, SOURCES, fresh, plain, planOf, restore, store, type ClipPlan, type Device, type Draft, type Found, type Group, type InstallResult, type Setup, type SourceKey } from "./plan";
 import { useDevices } from "./useDevices";
 import "../mix.css";
 import "./onboarding.css";
 
-export type { Device, Found, Group, InstallResult, Plan, Setup } from "./plan";
+export type { ClipPlan, Device, Found, Group, InstallResult, Plan, Setup } from "./plan";
 
 /** what every step gets to see */
 export interface Ctx {
@@ -77,6 +78,7 @@ const STEPS = [
   ["obs", "OBS"],
   ["defaults", "Default devices"],
   ["map", "Your setup"],
+  ["clips", "Your clips"],
   ["keys", "Volume keys"],
   ["apps", "Your other apps"],
 ] as const;
@@ -96,6 +98,7 @@ export function TestRun({ setup, close }: { setup: Setup; close(): void }) {
       return { ok: true };
     },
     finish: () => wait(1500),
+    record: () => wait(600),
   };
   return <Onboarding setup={fake} close={close} test />;
 }
@@ -119,6 +122,10 @@ export default function Onboarding({ setup: given, close, replay = false, test =
   const [note, setNote] = useState("");
   const [made, setMade] = useState<"no" | "busy" | "yes">("no");
   const [failed, setFailed] = useState("");
+  // the recorder's tracks, there until the user said yes or no
+  const [tracks, setTracks] = useState<ClipPlan | null>(null);
+  const [clips, setClips] = useState<string[]>([]);
+  const [recording, setRecording] = useState(false);
   const locked = replay || made === "yes";
 
   const set = (next: Partial<Draft>) => setDraft((d) => ({ ...d, ...next }));
@@ -157,7 +164,7 @@ export default function Onboarding({ setup: given, close, replay = false, test =
   const chores: Todo[] = [...(draft.mic ? (["voice"] as const) : []), ...(draft.stream ? (["obs"] as const) : [])];
   // it works on the real volumes, so they have to be there
   const keys = locked && !!window.setsuMix?.overlay;
-  const steps = STEPS.filter(([id]) => !(id === "voice" && draft.mic === null) && !((id === "phones" || id === "mic" || id === "defaults") && locked) && !(id === "obs" && !draft.stream) && !(id === "keys" && !keys) && !(id === "apps" && (!locked || !chores.length)));
+  const steps = STEPS.filter(([id]) => !(id === "voice" && draft.mic === null) && !((id === "phones" || id === "mic" || id === "defaults") && locked) && !(id === "obs" && !draft.stream) && !(id === "clips" && !tracks) && !(id === "keys" && !keys) && !(id === "apps" && (!locked || !chores.length)));
   const at = Math.max(0, steps.findIndex(([id]) => id === draft.step));
   const step = steps[at][0];
   const visit = (id: StepId, more?: Partial<Draft>) => setDraft((d) => ({ ...d, ...more, step: id, seen: [...new Set([...d.seen, id])] }));
@@ -204,15 +211,42 @@ export default function Onboarding({ setup: given, close, replay = false, test =
     setFailed("");
     try {
       // the one on screen, picked or found by name
-      await setup.finish(planOf({ ...draft, phones: { look: c.outputLook || undefined, color: draft.phones.color } }));
+      const plan = planOf({ ...draft, phones: { look: c.outputLook || undefined, color: draft.phones.color } });
+      await setup.finish(plan);
       if (!test) store(null);
+      const now = await setup.clips(plan).catch(() => null);
       setMade("yes");
-      if (window.setsuMix?.overlay) visit("keys");
-      else if (chores.length) visit("apps");
+      if (now && !settled(now)) {
+        setTracks(now);
+        setClips(picked(now));
+        visit("clips");
+      } else rest();
     } catch (e) {
       setFailed((e as Error).message || "That did not work.");
       setMade("no");
     }
+  }
+
+  // what comes after the clips
+  function rest() {
+    if (window.setsuMix?.overlay) visit("keys");
+    else if (chores.length) visit("apps");
+    else visit("map");
+  }
+  function leaveClips() {
+    rest();
+    setTracks(null);
+  }
+  async function record() {
+    setRecording(true);
+    setFailed("");
+    try {
+      await setup.record(tracks!.next.map((t) => t.id!).filter((id) => clips.includes(id)));
+      leaveClips();
+    } catch (e) {
+      setFailed((e as Error).message);
+    }
+    setRecording(false);
   }
 
   const asks = !ready && (phase === "idle" || phase === "failed");
@@ -235,6 +269,7 @@ export default function Onboarding({ setup: given, close, replay = false, test =
     else main = { label: busy ? "Starting" : failed ? "Try again" : "Finish", run: busy ? undefined : () => void create() };
   }
 
+  if (step === "clips") main = { label: recording ? "Changing" : "Change my clips", run: recording || !clips.length ? undefined : () => void record() };
   if (step === "apps" && chores.some((a) => !did.includes(a))) main = { label: "I'll do it later", run: close };
   if (held) main.run = () => setNudge((n) => n + 1);
 
@@ -247,7 +282,8 @@ export default function Onboarding({ setup: given, close, replay = false, test =
     else if (DOES.includes(step)) says = "Just to try it, nothing changes on your PC.";
     else if (step === "map") [says, bad] = [failed || (busy ? "Starting your sources and mixes" : ready ? "Your sound is gone for about 2 seconds" : "Not installed yet, Windows asks once"), !!failed];
   }
-  const ahead = step === "pile" && !ready && !held ? (phase === "running" ? "Go on meanwhile" : phase === "restart" ? "" : "Look around first") : "";
+  if (step === "clips") [says, bad] = [failed || "The recorder restarts for this. The last minutes it holds are gone.", !!failed];
+  const ahead = step === "clips" ? (recording ? "" : "Keep it as it is") : step === "pile" && !ready && !held ? (phase === "running" ? "Go on meanwhile" : phase === "restart" ? "" : "Look around first") : "";
 
   return (
     <dialog
@@ -265,7 +301,7 @@ export default function Onboarding({ setup: given, close, replay = false, test =
       <div className="smo-bar" aria-hidden>
         Setsu Mix{test ? <b>Demonstration only</b> : null}
       </div>
-      {step === "keys" ? <Keys fresh={!replay && !test} next={main.label} done={main.run ?? close} /> : <Scene c={c} id={step} state={busy ? "busy" : "live"} demo={demo} change={(next) => setDemo((d) => ({ ...d, ...next }))} nudge={nudge} />}
+      {step === "keys" ? <Keys fresh={!replay && !test} next={main.label} done={main.run ?? close} /> : step === "clips" && tracks ? <Clips plan={tracks} on={clips} set={setClips} busy={recording} /> : <Scene c={c} id={step} state={busy ? "busy" : "live"} demo={demo} change={(next) => setDemo((d) => ({ ...d, ...next }))} nudge={nudge} />}
       <nav>
         <button className="smo-later" disabled={busy} style={{ visibility: locked && main.label === "Done" ? "hidden" : undefined }} onClick={close}>
           {locked ? "Close" : "Finish later"}
@@ -284,14 +320,14 @@ export default function Onboarding({ setup: given, close, replay = false, test =
               {says}
             </p>
           ) : null}
-          {ahead ? <button onClick={() => go(at + 1)}>{ahead}</button> : null}
-          {at ? (
+          {ahead ? <button onClick={() => (step === "clips" ? leaveClips() : go(at + 1))}>{ahead}</button> : null}
+          {at && step !== "clips" ? (
             <button aria-label="Back" title="Back" disabled={busy} onClick={() => go(at - 1)}>
               <ArrowLeft />
             </button>
           ) : null}
           {step === "keys" ? null : <button className="smo-next" disabled={!main.run} aria-disabled={held} data-done={DOES.includes(step) && !task} onClick={main.run}>
-            {busy ? <LoaderCircle className="sm-spin" /> : null}
+            {busy || recording ? <LoaderCircle className="sm-spin" /> : null}
             {main.label}
             {main.label === "Done" ? <Check /> : main.label === "Next" ? <ArrowRight /> : null}
           </button>}
