@@ -704,6 +704,22 @@ pub(crate) fn edit_inputs(config: &mut crate::config::Settings, body: &Value) ->
             config.strips[index] = strip;
             index
         }
+        // another mic into this source, with its effects and volumes as they are. a mic that sits in
+        // another source already trades places with this one
+        "swap" => {
+            let index = body["strip"].as_u64().map(|i| i as usize).ok_or("strip")?;
+            let device = body["device"].as_str().filter(|d| !d.is_empty() && d.len() <= 200 && !d.contains(',')).ok_or("device")?;
+            let old = config.strips.get(index).filter(|s| s.external_input.is_some()).ok_or("That mic is gone")?;
+            let old = (old.external_input.clone(), old.alias.clone());
+            let name = body["name"].as_str().unwrap_or_default().trim();
+            let mut new = (Some(device.to_owned()), (!name.is_empty()).then(|| name.chars().take(120).collect()));
+            if let Some(other) = config.strips.iter_mut().find(|s| s.external_input.as_deref() == Some(device)) {
+                new.1 = other.alias.clone();
+                (other.external_input, other.alias) = old;
+            }
+            (config.strips[index].external_input, config.strips[index].alias) = new;
+            return Ok(index);
+        }
         "remove" => {
             let index = body["strip"].as_u64().map(|i| i as usize).ok_or("strip")?;
             if config.strips.get(index).is_none_or(|s| s.external_input.is_none()) {
@@ -773,9 +789,19 @@ mod tests {
         assert!(add(&mut c, "d").is_err());
         assert!(c.strips[7].stream.muted && c.strips[7].monitor.muted);
         assert_eq!(c.strips[7].alias.as_deref(), Some("Desk"));
+        // two sources trade their mics, and one gets a mic nobody had
+        c.strips[7].external_input = Some("other".into());
+        let name = c.strips[0].alias.clone();
+        let old = c.strips[0].external_input.clone();
+        assert_eq!(edit_inputs(&mut c, &json!({ "op": "swap", "strip": 0, "device": "other" })), Ok(0));
+        assert_eq!((c.strips[0].external_input.as_deref(), &c.strips[7].external_input), (Some("other"), &old));
+        assert_eq!(c.strips[7].alias, name);
+        edit_inputs(&mut c, &json!({ "op": "swap", "strip": 7, "device": "cam", "name": "Cam" })).unwrap();
+        assert_eq!((c.strips[7].external_input.as_deref(), c.strips[7].alias.as_deref()), (Some("cam"), Some("Cam")));
+        assert!(edit_inputs(&mut c, &json!({ "op": "swap", "strip": 1, "device": "cam" })).is_err());
         assert_eq!(edit_inputs(&mut c, &json!({ "op": "remove", "strip": 0 })), Ok(0));
         // the others stay on their own strip
-        assert_eq!(audio::capture_list(&c.strips), ",b,c,,,,,,");
+        assert_eq!(audio::capture_list(&c.strips), ",cam,c,,,,,,");
         assert_eq!(add(&mut c, "d"), Ok(0));
     }
 

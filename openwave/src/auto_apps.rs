@@ -1,13 +1,16 @@
-// apps that find their source on their own: games, voice chat, music and browsers. each kind has one
-// source it goes to and a switch. what the user moved by hand (auto_app_routes) always wins, and an app
-// that got its output picked in windows' own volume mixer is left alone too
+// apps that find their source on their own: games, voice chat, music, browsers and so on. each kind has
+// one source it goes to and a switch. what the user moved by hand (auto_app_routes) always wins, and an
+// app that got its output picked in windows' own volume mixer is left alone too
+//
+// an app is one kind only, the first of these that knows it says which: our own lists, windows' list of
+// browsers, the game matcher, winget's app directory, what it opens
 //
 // games are matched by the recorder's own matcher (clipdip/crates/gamedb) against the list the recorder
 // keeps in %LOCALAPPDATA%\clipdip, the engine itself never goes online
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -15,7 +18,7 @@ use serde_json::{Value, json};
 use windows::Win32::Foundation::{HWND, LPARAM};
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
-    RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW,
+    RegCloseKey, RegEnumKeyExW, RegEnumValueW, RegGetValueW, RegOpenKeyExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
@@ -29,19 +32,42 @@ use crate::app_routing::SavedRoute;
 pub enum Group {
     Games,
     Voice,
+    Meetings,
     Music,
+    Videos,
     Browser,
+    Launchers,
+    Boards,
+    Creative,
+    Remote,
 }
 
 impl Group {
-    pub const ALL: [Self; 4] = [Self::Games, Self::Voice, Self::Music, Self::Browser];
+    pub const ALL: [Self; 10] = [
+        Self::Games,
+        Self::Voice,
+        Self::Meetings,
+        Self::Music,
+        Self::Videos,
+        Self::Browser,
+        Self::Launchers,
+        Self::Boards,
+        Self::Creative,
+        Self::Remote,
+    ];
 
     pub fn key(self) -> &'static str {
         match self {
             Self::Games => "games",
             Self::Voice => "voice",
+            Self::Meetings => "meetings",
             Self::Music => "music",
+            Self::Videos => "videos",
             Self::Browser => "browser",
+            Self::Launchers => "launchers",
+            Self::Boards => "boards",
+            Self::Creative => "creative",
+            Self::Remote => "remote",
         }
     }
 
@@ -49,13 +75,24 @@ impl Group {
         Self::ALL.into_iter().find(|group| group.key() == key)
     }
 
+    /// where it goes while its own group has no source
+    fn wider(self) -> Option<Self> {
+        (self == Self::Meetings).then_some(Self::Voice)
+    }
+
     /// the name a new setup gives the source
     pub fn source(self) -> &'static str {
         match self {
             Self::Games => "Games",
             Self::Voice => "Voice Chat",
+            Self::Meetings => "Meetings",
             Self::Music => "Music",
+            Self::Videos => "Videos",
             Self::Browser => "Browser",
+            Self::Launchers => "Launchers",
+            Self::Boards => "Soundboard",
+            Self::Creative => "Creative",
+            Self::Remote => "Remote",
         }
     }
 
@@ -64,8 +101,12 @@ impl Group {
         match name.trim().to_lowercase().as_str() {
             "game" | "games" => Some(Self::Games),
             "voice chat" | "voice" | "chat" => Some(Self::Voice),
+            "meeting" | "meetings" | "calls" => Some(Self::Meetings),
             "music" => Some(Self::Music),
+            "video" | "videos" | "movies" => Some(Self::Videos),
             "browser" | "browsers" => Some(Self::Browser),
+            "launcher" | "launchers" => Some(Self::Launchers),
+            "soundboard" | "soundboards" => Some(Self::Boards),
             _ => None,
         }
     }
@@ -79,51 +120,187 @@ pub struct Auto {
     pub channel: String,
 }
 
-// exe names without .exe, lowercase
+// what we looked up ourselves, exe names without .exe. case, spaces and a version at the end do not matter
+const GAMES: &[&str] = &[
+    "geforcenow", "moonlight", "chiaki", "chiaki-ng", "remoteplay", "hd-player", "bluestacks", "ldplayer",
+    "dnplayer", "nox", "memu", "mumuplayer", "ryujinx", "yuzu", "citron", "eden", "rpcs3", "pcsx2", "pcsx2-qt",
+    "xenia_canary", "dolphin", "cemu", "retroarch", "ppssppwindows64", "javaw",
+];
 const VOICE: &[&str] = &[
     "discord", "discordptb", "discordcanary", "discorddevelopment", "vesktop", "equibop", "legcord",
     "armcord", "webcord", "ripcord", "revolt-desktop", "stoat-desktop", "guilded", "teamspeak",
-    "teamspeak3", "ts3client_win64", "ts3client_win32", "mumble", "ventrilo", "skype", "zoom", "teams",
-    "ms-teams", "slack", "telegram", "whatsapp", "whatsapp.root", "signal", "element", "viber", "wire",
-    "ciscocollabhost", "webex", "jitsi meet", "curseforge voice",
+    "ts3client_win64", "ts3client_win32", "mumble", "ventrilo", "skype", "slack", "telegram", "ayugram",
+    "64gram", "whatsapp", "whatsapp.root", "signal", "element", "viber", "wire", "wechat", "weixin", "qq",
+    "line", "kakaotalk", "zalo", "messenger", "caprine", "beeper", "curseforge voice", "phoneexperiencehost",
+    "microsip", "linphone",
+];
+const MEETINGS: &[&str] = &[
+    "zoom", "teams", "ms-teams", "ciscocollabhost", "webex", "webexmta", "atmgr", "jitsi meet", "jitsi",
+    "chime", "g2mcomm", "g2mlauncher", "goto", "bluejeans", "ringcentral", "lync", "wemeetapp", "voovmeeting",
+    "feishu", "lark", "dingtalk", "gather",
 ];
 const MUSIC: &[&str] = &[
-    "spotify", "tidal", "tidalplayer", "deezer", "cider", "applemusic", "itunes", "amazon music",
-    "qobuz", "soundcloud", "youtube music", "youtube-music", "youtube music desktop app",
-    "ytmdesktop", "pear-desktop", "foobar2000", "musicbee", "winamp", "aimp", "mediamonkey", "wmplayer",
-    "microsoft.media.player", "plexamp", "roon", "audirvana", "strawberry", "clementine", "dopamine",
-    "nuclear", "feishin", "supersonic", "spotube", "tauon", "harmonoid", "monochrome",
+    "spotify", "tidal", "tidalplayer", "deezer", "cider", "applemusic", "itunes", "amazon music", "qobuz",
+    "soundcloud", "youtube music", "youtube music desktop app", "ytmdesktop", "pear-desktop", "foobar2000",
+    "musicbee", "winamp", "wacup", "aimp", "mediamonkey", "wmplayer", "microsoft.media.player", "plexamp",
+    "roon", "audirvana", "audirvana studio", "strawberry", "clementine", "dopamine", "nuclear", "feishin",
+    "supersonic", "spotube", "tauon", "harmonoid", "monochrome", "cloudmusic", "qqmusic", "kugou",
+    "yandex music", "pocket casts", "audible", "tunein",
+];
+const VIDEOS: &[&str] = &[
+    "vlc", "mpv", "mpvnet", "mpc-hc", "mpc-be", "mpc-qt", "potplayer", "potplayermini", "kmplayer", "gom",
+    "smplayer", "kodi", "plex", "plex htpc", "jellyfinmediaplayer", "jellyfin media player",
+    "jellyfin desktop", "emby.theater", "stremio", "stremio-shell-ng", "stremio-runtime", "netflix",
+    "disney+", "disneyplus", "prime video", "primevideo", "hulu", "crunchyroll", "video.ui", "freetube",
+    "streamlink-twitch-gui", "5kplayer",
 ];
 const BROWSERS: &[&str] = &[
     "chrome", "msedge", "firefox", "brave", "opera", "opera_gx", "vivaldi", "zen", "arc", "librewolf",
     "waterfox", "floorp", "thorium", "chromium", "iexplore", "helium", "browser", "palemoon",
 ];
-// ours, and what a store folder would otherwise pass off as a game
-const NEVER: &[&str] = &[
-    "setsu", "setsu recorder", "setsu audio", "steam", "steamwebhelper", "epicgameslauncher",
-    "epicwebhelper", "obs64", "obs32",
+const LAUNCHERS: &[&str] = &[
+    "steam", "steamwebhelper", "epicgameslauncher", "epicwebhelper", "battle.net", "eadesktop", "ea desktop",
+    "ealauncher", "origin", "galaxyclient", "galaxyclient helper", "ubisoftconnect", "upc", "uplaywebcore",
+    "riotclientux", "riotclientuxrender", "riot client", "playnite.desktopapp", "playnite.fullscreenapp",
+    "itch", "heroic", "xboxpcapp", "prismlauncher", "curseforge", "modrinth app", "overwolf",
+    "overwolfbrowser", "socialclubhelper", "amazon games", "minecraftlauncher",
 ];
+const BOARDS: &[&str] = &[
+    "soundpad", "voicemod", "voicemoddesktop", "resanance", "soundux", "exp soundboard", "voice.ai",
+    "morphvoxpro", "clownfishvoicechanger", "streamdeck", "stream deck",
+];
+const CREATIVE: &[&str] = &[
+    "fl", "fl studio", "bitwig studio", "reaper", "cubase", "nuendo", "studio one", "pro tools", "protools",
+    "cakewalk", "reason", "renoise", "lmms", "musescore", "guitarpro", "maschine", "traktor",
+    "serato dj pro", "rekordbox", "virtualdj", "audacity", "adobe audition", "adobe audition cc",
+    "ocenaudio", "adobe premiere pro", "afterfx", "resolve", "vegas", "capcut", "shotcut", "kdenlive",
+    "filmora", "wondershare filmora", "camtasiastudio", "blender", "lightworks", "olive-editor",
+];
+const REMOTE: &[&str] = &[
+    "parsecd", "parsec", "mstsc", "msrdc", "windowsapp", "vmconnect", "virtualboxvm", "vmware", "vmware-vmx",
+    "vmplayer", "anydesk", "teamviewer", "rustdesk", "scrcpy", "vysor", "wfica32", "cdviewer",
+];
+// they record what others play. their sound is a copy, moving it would be an echo
+const RECORDERS: &[&str] = &[
+    "obs", "streamlabs obs", "streamlabs desktop", "xsplit.core", "sunshine", "medal", "medalencoder",
+    "nvcontainer", "nvidia overlay", "nvidia share", "elgato.wavelink", "wavelink", "voicemeeter",
+    "voicemeeterpro", "steelseriessonar", "steelseriesgg", "bandicam", "fraps", "sharex", "ledfx",
+];
+// ours, and what sits in so many apps that its name says nothing
+const NEVER: &[&str] = &["setsu", "setsu recorder", "setsu audio", "msedgewebview2", "explorer", "svchost"];
+
+/// the names out of winget's app directory, tools/app-list.py makes it
+const DIRECTORY: &str = include_str!("app_list.txt");
 
 fn stem(path: &str) -> String {
     let file = path.rsplit(['\\', '/']).next().unwrap_or(path).to_lowercase();
     file.strip_suffix(".exe").unwrap_or(&file).to_owned()
 }
 
-// None = the lists do not know it, the game matcher decides
-fn listed(path: &str) -> Option<Option<Group>> {
-    let stem = stem(path);
-    let has = |list: &[&str]| list.contains(&stem.as_str());
-    if has(NEVER) {
-        Some(None)
-    } else if has(VOICE) {
-        Some(Some(Group::Voice))
-    } else if has(MUSIC) {
-        Some(Some(Group::Music))
-    } else if has(BROWSERS) {
-        Some(Some(Group::Browser))
-    } else {
-        None
+/// letters and digits, no version at the end. "PotPlayerMini64", "Deezer 7.1.70". same as in app-list.py
+fn plain(name: &str) -> String {
+    let mut name = name.to_lowercase();
+    while let Some(open) = name.find('(') {
+        let Some(len) = name[open..].find(')') else { break };
+        name.replace_range(open..=open + len, " ");
     }
+    let drop = ["x64", "x86", "64-bit", "32-bit", "version", "portable", "beta", "nightly", "preview", "setup"];
+    let words: Vec<_> = name.split_whitespace().filter(|word| !drop.contains(word)).collect();
+    let name = words.join(" ");
+    let mut short = name.trim_end_matches(|c: char| c.is_ascii_digit() || ".-_ ".contains(c));
+    if short.len() < name.len() {
+        short = short.strip_suffix(" v").unwrap_or(short);
+    }
+    // a game called 1942
+    let short = if short.is_empty() { &name } else { short };
+    short.chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+type Names = HashMap<String, Option<Group>>;
+static OWN: LazyLock<Names> = LazyLock::new(|| {
+    let lists = [
+        (NEVER, None),
+        (RECORDERS, None),
+        (GAMES, Some(Group::Games)),
+        (VOICE, Some(Group::Voice)),
+        (MEETINGS, Some(Group::Meetings)),
+        (MUSIC, Some(Group::Music)),
+        (VIDEOS, Some(Group::Videos)),
+        (BROWSERS, Some(Group::Browser)),
+        (LAUNCHERS, Some(Group::Launchers)),
+        (BOARDS, Some(Group::Boards)),
+        (CREATIVE, Some(Group::Creative)),
+        (REMOTE, Some(Group::Remote)),
+    ];
+    lists.into_iter().flat_map(|(names, group)| names.iter().map(move |name| (plain(name), group))).collect()
+});
+static WINGET: LazyLock<Names> = LazyLock::new(|| {
+    let line = |line: &'static str| {
+        let (key, names) = line.split_once(' ').unwrap_or_default();
+        names.split(' ').map(move |name| (name.to_owned(), Group::from_key(key)))
+    };
+    DIRECTORY.lines().flat_map(line).collect()
+});
+
+// None = we never looked at it
+fn listed(path: &str) -> Option<Option<Group>> {
+    let name = plain(&stem(path));
+    // "Ableton Live 12 Suite.exe"
+    if name.starts_with("abletonlive") {
+        return Some(Some(Group::Creative));
+    }
+    OWN.get(&name).copied()
+}
+
+/// setsu's own, its tracks are in the clips and not in the way here
+pub fn recorder(path: &str) -> bool {
+    stem(path) == "setsu recorder"
+}
+
+/// whether an app is one that makes sound, Some(false) for the ones that record it
+pub fn plays(path: &str) -> Option<bool> {
+    let name = plain(&stem(path));
+    if RECORDERS.iter().any(|recorder| plain(recorder) == name) {
+        return Some(false);
+    }
+    listed(path).flatten().or_else(|| groups(&[(0, path.to_owned())]).into_values().next()).map(|_| true)
+}
+
+/// for what the lists and the game matcher do not know: its name in winget's directory, then what it opens
+fn guessed(path: &str, programs: &[Program]) -> Option<Group> {
+    let inside = |dir: &str| {
+        // some write "C:\Program Files" as their folder, that is not all theirs
+        dir.matches('\\').count() >= 2
+            && path.get(..dir.len()).is_some_and(|start| start.eq_ignore_ascii_case(dir))
+            && path[dir.len()..].starts_with('\\')
+    };
+    let owner = programs.iter().filter(|p| inside(&p.dir)).max_by_key(|p| p.dir.len());
+    let names = [Some(stem(path)), owner.map(|p| p.name.clone())];
+    let known = names.iter().flatten().find_map(|name| WINGET.get(&plain(name)).copied().flatten());
+    known.or_else(|| opens(path))
+}
+
+// players register what they open. an editor does not take over .mkv and .flac
+fn opens(path: &str) -> Option<Group> {
+    const APPS: &str = r"Software\RegisteredApplications";
+    for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        for name in values(root, APPS) {
+            let Some(at) = text(root, APPS, &name) else { continue };
+            let opener = |ext| {
+                let id = text(root, &format!(r"{at}\FileAssociations"), ext).filter(|id| !id.is_empty())?;
+                let class = format!(r"Software\Classes\{id}\shell\open\command");
+                let command = text(HKEY_CURRENT_USER, &class, "").or_else(|| text(HKEY_LOCAL_MACHINE, &class, ""))?;
+                exe_in(&command).filter(|exe| exe.eq_ignore_ascii_case(path))
+            };
+            if opener(".mkv").is_some() {
+                return Some(Group::Videos);
+            }
+            if opener(".flac").is_some() {
+                return Some(Group::Music);
+            }
+        }
+    }
+    None
 }
 
 struct Known {
@@ -142,6 +319,7 @@ pub fn groups(apps: &[(u32, String)]) -> HashMap<String, Group> {
     let now = Instant::now();
     let mut games = None;
     let mut browsers = None;
+    let mut programs = None;
     for (pid, path) in apps {
         let key = path.to_lowercase();
         if known.get(&key).is_some_and(|k| k.ask.is_none_or(|at| at > now)) {
@@ -153,10 +331,13 @@ pub fn groups(apps: &[(u32, String)]) -> HashMap<String, Group> {
             if browsers.iter().any(|(_, exe)| exe.eq_ignore_ascii_case(path)) {
                 return Some(Group::Browser);
             }
-            games
+            let game = games
                 .get_or_insert_with(clipdip_gamedb::GameDb::open)
-                .resolve(Some(Path::new(path)), None, &mut || window_title(*pid))
-                .map(|_| Group::Games)
+                .resolve(Some(Path::new(path)), None, &mut || window_title(*pid));
+            if game.is_some() {
+                return Some(Group::Games);
+            }
+            guessed(path, programs.get_or_insert_with(programs_in_windows))
         });
         let again = Duration::from_secs((5 << tries.min(7)).min(600));
         let ask = (group.is_none() && listed(path).is_none()).then(|| now + again);
@@ -230,8 +411,9 @@ pub fn decide(
     if by_hand {
         return Move::Leave;
     }
+    let source = |group: Group| autos.iter().find(|auto| auto.on && auto.group == group);
     let target = group
-        .and_then(|group| autos.iter().find(|auto| auto.on && auto.group == group))
+        .and_then(|group| source(group).or_else(|| source(group.wider()?)))
         .map(|auto| auto.channel.as_str());
     match (target, ours, at) {
         (Some(to), _, Some(Some(at))) if to == at => Move::Ours(to.into()),
@@ -275,9 +457,12 @@ pub fn found(heard: Vec<(u32, String)>) -> Value {
     for (name, path) in installed_browsers() {
         add(Group::Browser, name, path);
     }
-    for (name, path) in installed_programs() {
-        if let Some(Some(group)) = listed(&path) {
-            add(group, name, path);
+    for program in programs_in_windows() {
+        if let Some((group, exe)) = program.kind() {
+            // "Deezer 7.1.70", "Stremio version 5.0"
+            let short = program.name.split(" version ").next().unwrap_or_default();
+            let short = short.trim_end_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | ' '));
+            add(group, if short.is_empty() { &program.name } else { short }.to_owned(), exe);
         }
     }
     let kinds = groups(&heard);
@@ -319,7 +504,28 @@ fn installed_browsers() -> Vec<(String, String)> {
     out
 }
 
-fn installed_programs() -> Vec<(String, String)> {
+/// one line of windows' list of installed apps
+struct Program {
+    name: String,
+    icon: Option<String>,
+    dir: String,
+}
+
+impl Program {
+    fn kind(&self) -> Option<(Group, String)> {
+        let by_name = || WINGET.get(&plain(&self.name)).copied().flatten();
+        if let Some(icon) = &self.icon
+            && let Some(group) = listed(icon).unwrap_or_else(by_name)
+        {
+            return Some((group, icon.clone()));
+        }
+        let file = format!("{}.exe", self.name.replace(' ', ""));
+        let group = listed(&file).unwrap_or_else(by_name)?;
+        Some((group, newest(Path::new(&self.dir), &file)?))
+    }
+}
+
+fn programs_in_windows() -> Vec<Program> {
     const LISTS: [(HKEY, &str); 3] = [
         (HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
         (HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
@@ -330,38 +536,82 @@ fn installed_programs() -> Vec<(String, String)> {
         for key in subkeys(root, list) {
             let base = format!(r"{list}\{key}");
             let Some(name) = text(root, &base, "DisplayName").filter(|n| !n.is_empty()) else { continue };
+            // the icon of an uninstaller says nothing about the app
+            let app = |exe: &String| !stem(exe).contains("unins") && !stem(exe).contains("setup");
             let icon = text(root, &base, "DisplayIcon").and_then(|c| exe_in(&c));
-            let dir = text(root, &base, "InstallLocation").filter(|d| !d.is_empty());
-            let exe = icon
-                .filter(|exe| matches!(listed(exe), Some(Some(_))))
-                .or_else(|| newest_exe(Path::new(dir?.trim_matches('"')), &name));
-            if let Some(exe) = exe {
-                // "Deezer 7.1.70"
-                let version = |c: char| c.is_ascii_digit() || matches!(c, '.' | ' ');
-                let short = name.trim_end_matches(version);
-                out.push((if short.is_empty() { &name } else { short }.to_owned(), exe));
+            let dir = text(root, &base, "InstallLocation").unwrap_or_default();
+            let mut dir = dir.trim_matches('"').trim_end_matches('\\').to_owned();
+            if dir.is_empty()
+                && let Some(at) = icon.as_deref().and_then(|icon| Path::new(icon).parent())
+            {
+                dir = at.to_string_lossy().into_owned();
             }
+            out.push(Program { name, icon: icon.filter(app), dir });
         }
     }
     out
 }
 
 // discord and other squirrel apps: <dir>\app-1.0.9275\Discord.exe, the icon points at an .ico
-fn newest_exe(dir: &Path, name: &str) -> Option<String> {
-    let file = format!("{}.exe", name.replace(' ', ""));
-    if !matches!(listed(&file), Some(Some(_))) {
+fn newest(dir: &Path, file: &str) -> Option<String> {
+    if dir.as_os_str().is_empty() {
         return None;
     }
     let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
         .ok()?
         .flatten()
         .filter(|entry| entry.file_name().to_string_lossy().starts_with("app-"))
-        .map(|entry| entry.path().join(&file))
-        .chain([dir.join(&file)])
+        .map(|entry| entry.path().join(file))
+        .chain([dir.join(file)])
         .filter(|path| path.is_file())
         .collect();
     found.sort_by_key(|path| std::fs::metadata(path).and_then(|m| m.modified()).ok());
     found.pop().map(|path| path.to_string_lossy().into_owned())
+}
+
+/// where these exes are on this pc. a rule out of wave link is only a name, and an app with a folder per
+/// version is gone from its old one after an update
+pub fn locate(files: &[String], heard: &[(u32, String)]) -> HashMap<String, String> {
+    let same = |path: &str, file: &str| path.rsplit('\\').next().is_some_and(|name| name.eq_ignore_ascii_case(file));
+    let browsers = installed_browsers();
+    let programs = programs_in_windows();
+    let roots: Vec<PathBuf> = [("LOCALAPPDATA", ""), ("LOCALAPPDATA", "Programs"), ("APPDATA", "")]
+        .iter()
+        .filter_map(|(var, sub)| Some(PathBuf::from(std::env::var_os(var)?).join(sub)))
+        .collect();
+    let app_path = |file: &str| {
+        let key = format!(r"Software\Microsoft\Windows\CurrentVersion\App Paths\{file}");
+        [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].iter().find_map(|&root| exe_in(&text(root, &key, "")?))
+    };
+    // not everybody says where they are. tidal: %LOCALAPPDATA%\TIDAL\app-2.39.4\TIDAL.exe, and what plays
+    // is a TIDALPlayer.exe somewhere under it
+    let by_folder = |file: &str| {
+        let name = plain(&stem(file));
+        let dirs = roots.iter().filter_map(|root| std::fs::read_dir(root).ok()).flatten().flatten();
+        dirs.filter(|dir| {
+            let dir = plain(&dir.file_name().to_string_lossy());
+            dir.len() >= 3 && name.starts_with(&dir)
+        })
+        .find_map(|dir| {
+            let app = format!("{}.exe", dir.file_name().to_string_lossy());
+            newest(&dir.path(), file).or_else(|| newest(&dir.path(), &app))
+        })
+    };
+    let mut out = HashMap::new();
+    for file in files {
+        let known = heard.iter().map(|(_, path)| path).chain(browsers.iter().map(|(_, path)| path));
+        let mut known = known.chain(programs.iter().filter_map(|p| p.icon.as_ref()));
+        let found = known
+            .find(|path| same(path, file) && Path::new(path).is_file())
+            .cloned()
+            .or_else(|| programs.iter().find_map(|p| newest(Path::new(&p.dir), file)))
+            .or_else(|| app_path(file))
+            .or_else(|| by_folder(file));
+        if let Some(path) = found {
+            out.insert(file.clone(), path);
+        }
+    }
+    out
 }
 
 // "C:\x\app.exe",0 or "C:\x\app.exe" --flag or a bare path
@@ -387,6 +637,25 @@ fn subkeys(root: HKEY, path: &str) -> Vec<String> {
             RegEnumKeyExW(key, out.len() as u32, Some(PWSTR(name.as_mut_ptr())), &mut len, None, None, None, None)
         };
         if next.is_err() {
+            break;
+        }
+        out.push(String::from_utf16_lossy(&name[..len as usize]));
+    }
+    let _ = unsafe { RegCloseKey(key) };
+    out
+}
+
+fn values(root: HKEY, path: &str) -> Vec<String> {
+    let mut key = HKEY::default();
+    if unsafe { RegOpenKeyExW(root, &HSTRING::from(path), None, KEY_READ, &mut key) }.is_err() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    loop {
+        let mut name = [0u16; 256];
+        let mut len = name.len() as u32;
+        let to = Some(PWSTR(name.as_mut_ptr()));
+        if unsafe { RegEnumValueW(key, out.len() as u32, to, &mut len, None, None, None, None) }.is_err() {
             break;
         }
         out.push(String::from_utf16_lossy(&name[..len as usize]));
@@ -424,8 +693,33 @@ mod tests {
         assert_eq!(listed(r"C:\Users\x\AppData\Local\Discord\app-1.0.9275\Discord.exe"), Some(Some(Group::Voice)));
         assert_eq!(listed(r"C:\Users\x\AppData\Roaming\Spotify\Spotify.exe"), Some(Some(Group::Music)));
         assert_eq!(listed(r"C:\Program Files\Mozilla Firefox\firefox.exe"), Some(Some(Group::Browser)));
-        assert_eq!(listed(r"C:\Program Files (x86)\Steam\steamwebhelper.exe"), Some(None));
+        assert_eq!(listed(r"C:\Program Files (x86)\Steam\steamwebhelper.exe"), Some(Some(Group::Launchers)));
+        assert_eq!(listed(r"C:\Program Files\obs-studio\bin\64bit\obs64.exe"), Some(None));
+        assert_eq!(listed(r"C:\Program Files\Ableton\Ableton Live 12 Suite.exe"), Some(Some(Group::Creative)));
+        assert_eq!(listed(r"C:\Program Files\DAUM\PotPlayer\PotPlayerMini64.exe"), Some(Some(Group::Videos)));
         assert_eq!(listed(r"X:\SteamLibrary\steamapps\common\rocketleague\Binaries\Win64\RocketLeague.exe"), None);
+    }
+
+    #[test]
+    fn names_lose_their_version() {
+        for (name, short) in [
+            ("Deezer 7.1.70", "deezer"),
+            ("mpv", "mpv"),
+            ("Zoom Workplace (64-bit)", "zoomworkplace"),
+            ("Kodi v21.1", "kodi"),
+            ("1942", "1942"),
+        ] {
+            assert_eq!(plain(name), short);
+        }
+    }
+
+    #[test]
+    fn the_directory_fills_in_what_the_lists_miss() {
+        assert!(WINGET.len() > 700 && WINGET.values().all(Option::is_some));
+        let programs = [Program { name: "Kazumi 1.9".into(), icon: None, dir: r"D:\Apps\Kz".into() }];
+        assert_eq!(guessed(r"d:\apps\kz\bin\main.exe", &programs), Some(Group::Videos));
+        assert_eq!(guessed(r"D:\Apps\Kzz\main.exe", &programs), None);
+        assert_eq!(guessed(r"D:\x\muffon.exe", &[]), Some(Group::Music));
     }
 
     #[test]
@@ -453,6 +747,10 @@ mod tests {
         assert_eq!(decide(game, false, None, Some(Some("g")), &autos), Move::Ours("g".into()));
         // we put it on m, the group moved to g since
         assert_eq!(decide(game, false, Some("m"), Some(Some("m")), &autos), Move::Send("g".into()));
+        // meetings are voice chat until they have a source of their own
+        let calls = [auto(Group::Voice, true, "v"), auto(Group::Meetings, true, "z")];
+        assert_eq!(decide(Some(Group::Meetings), false, None, None, &calls[..1]), Move::Send("v".into()));
+        assert_eq!(decide(Some(Group::Meetings), false, None, None, &calls), Move::Send("z".into()));
         // turned off: only what we moved goes back
         assert_eq!(decide(Some(Group::Music), false, Some("m"), Some(Some("m")), &autos), Move::Release);
         assert_eq!(decide(Some(Group::Music), false, None, Some(Some("m")), &autos), Move::Leave);
@@ -493,5 +791,7 @@ mod tests {
     fn this_pc() {
         let heard = vec![(0, r"X:\SteamLibrary\steamapps\common\rocketleague\Binaries\Win64\RocketLeague.exe".to_owned())];
         println!("{:#}", found(heard));
+        let names = ["brave.exe", "Spotify.exe", "TIDALPlayer.exe", "Deezer.exe", "Cider.exe", "msedgewebview2.exe", "Discord.exe"];
+        println!("{:#?}", locate(&names.map(str::to_owned), &[]));
     }
 }

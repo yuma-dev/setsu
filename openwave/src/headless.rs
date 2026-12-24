@@ -6,7 +6,7 @@
 // a source's page uses "mic_effect" (strip for a mic, source for the rest. add, remove, enable, move, rename, set, window) and "plugins", the vst scan
 // "auto_apps" is the switch per kind of app (auto_apps.rs), "auto_found" what this pc has of each,
 // "starter" the onboarding's setup (starter.rs),
-// "mic_input" adds or removes a hardware mic, "inputs" lists them, "eq_preset" saves or removes one
+// "mic_input" adds or removes a hardware mic or puts another one into a source, "inputs" lists them, "eq_preset" saves or removes one
 // "mic_file" saves one mic to a file or loads one, on another mic only its effects (mic_file.rs)
 // "keys" hands the volume keys to this connection until it closes, one line per press (keys.rs)
 // "backup" saves the setup to a file or restores one, a restore and mic_input end the engine so it starts on the new config
@@ -253,6 +253,7 @@ fn event_loop(
                     }
                     if request.body["apps"] == true {
                         reply["apps"] = crate::app_levels::now();
+                        reply["ears"] = crate::app_levels::ears();
                     }
                     if !request.body["spectrum"].is_null() {
                         reply["spectrum"] = json!(mixer.chain_spectrum(&request.body["spectrum"]));
@@ -390,9 +391,10 @@ fn serve_client(stream: TcpStream, token: &str, tx: &Sender<Request>) {
         // routing talks to windows' audio policy, keep that off the event loop
         if body["cmd"] == "route" {
             let reply = match crate::stream_deck::route_foreground(body["channel"].as_str().unwrap_or_default()) {
-                Ok(()) => json!({ "ok": true, "id": id }),
-                Err(error) => json!({ "error": error, "id": id }),
+                Ok(()) => json!({ "ok": true }),
+                Err(error) => json!({ "error": error }),
             };
+            let reply = answer_to(id, reply);
             if writeln!(writer, "{reply}").is_err() {
                 return;
             }
@@ -400,21 +402,20 @@ fn serve_client(stream: TcpStream, token: &str, tx: &Sender<Request>) {
         }
         // the app list and app moves talk to windows too, only the remembered rule goes to the loop
         if body["cmd"] == "app_icons" {
-            let mut reply = app_icons(&body);
-            reply["id"] = id;
+            let reply = answer_to(id, app_icons(&body));
             if writeln!(writer, "{reply}").is_err() {
                 return;
             }
             continue;
         }
         if ["plugins", "inputs", "auto_found", "defaults"].iter().any(|cmd| body["cmd"] == *cmd) {
-            let mut reply = match body["cmd"].as_str() {
+            let reply = match body["cmd"].as_str() {
                 Some("inputs") => crate::mic_effects::inputs(),
                 Some("defaults") => crate::vdev_failsafe::now(),
                 Some("auto_found") => json!({ "ok": true, "found": crate::auto_apps::found(recent::paths()) }),
                 _ => crate::mic_effects::installed(),
             };
-            reply["id"] = id;
+            let reply = answer_to(id, reply);
             if writeln!(writer, "{reply}").is_err() {
                 return;
             }
@@ -430,8 +431,7 @@ fn serve_client(stream: TcpStream, token: &str, tx: &Sender<Request>) {
                 Ok(None) => list_apps().unwrap_or_else(|error| json!({ "error": error })),
                 Err(error) => json!({ "error": error }),
             };
-            let mut reply = reply;
-            reply["id"] = id;
+            let reply = answer_to(id, reply);
             if writeln!(writer, "{reply}").is_err() {
                 return;
             }
@@ -441,12 +441,21 @@ fn serve_client(stream: TcpStream, token: &str, tx: &Sender<Request>) {
         if tx.send(Request { body, reply: reply_tx }).is_err() {
             return;
         }
-        let Ok(mut reply) = reply_rx.recv() else { return };
-        reply["id"] = id;
+        let Ok(reply) = reply_rx.recv() else { return };
+        let reply = answer_to(id, reply);
         if writeln!(writer, "{reply}").is_err() {
             return;
         }
     }
+}
+
+// the page numbers nothing, and "devices add" answers with the id of the new one. a null written over that
+// was the error "id" on every new mix and source
+fn answer_to(id: Value, mut reply: Value) -> Value {
+    if !id.is_null() {
+        reply["id"] = id;
+    }
+    reply
 }
 
 fn wait_apps(update: &crate::app_routing::Update) -> Result<crate::app_routing::State, String> {
@@ -466,13 +475,14 @@ fn list_apps() -> Result<Value, String> {
         .iter()
         .map(|app| {
             let key = app.exe_path().to_string_lossy().to_lowercase();
-            let played = heard.get(&key).map(|(_, at)| *at);
+            let listens = crate::app_levels::listens(&key);
+            let played = heard.get(&key).map(|(_, at)| *at).filter(|_| !listens);
             running.insert(key);
-            json!({ "name": app.name, "path": app.exe_path(), "pid": app.pid, "route": app.route, "active": app.active, "played": played })
+            json!({ "name": app.name, "path": app.exe_path(), "pid": app.pid, "route": app.route, "active": app.active && !listens, "played": played })
         })
         .collect();
     for (key, (path, at)) in &heard {
-        if running.contains(key) {
+        if running.contains(key) || crate::app_levels::listens(key) {
             continue;
         }
         let name = std::path::Path::new(path).file_stem().and_then(|n| n.to_str()).unwrap_or("Application");
@@ -516,6 +526,10 @@ mod recent {
         let before = map.len();
         for app in apps.iter().filter(|a| a.active) {
             let path = app.exe_path().to_string_lossy().into_owned();
+            // open all day, it only records what others play
+            if crate::app_levels::listens(&path) {
+                continue;
+            }
             map.insert(path.to_lowercase(), (path, now));
         }
         map.retain(|_, (_, at)| now.saturating_sub(*at) <= KEEP_SECS);
@@ -548,23 +562,25 @@ mod recent {
 // exes (hynite, helium, tv view), the shell lookup the panel uses does not
 fn app_icons(body: &Value) -> Value {
     use base64::Engine as _;
-    let paths: Vec<String> = body["paths"]
-        .as_array()
+    let asked = body["paths"].as_array().into_iter().flatten().filter_map(|p| p.as_str());
+    let asked: Vec<&str> = asked.filter(|p| p.to_ascii_lowercase().ends_with(".exe")).take(64).collect();
+    let file = |path: &str| path.rsplit(['\\', '/']).next().unwrap_or(path).to_owned();
+    let gone = |path: &str| !path.contains(['\\', '/']) || !std::path::Path::new(path).is_file();
+    let lost: Vec<String> = asked.iter().filter(|p| gone(p)).map(|p| file(p)).collect();
+    let found = if lost.is_empty() { Default::default() } else { crate::auto_apps::locate(&lost, &recent::paths()) };
+    // what the page asked for, and where it is
+    let paths: Vec<(String, String)> = asked
         .into_iter()
-        .flatten()
-        .filter_map(|p| p.as_str())
-        .filter(|p| p.to_ascii_lowercase().ends_with(".exe") && std::path::Path::new(p).is_file())
-        .take(64)
-        .map(str::to_owned)
+        .filter_map(|p| Some((p.to_owned(), if gone(p) { found.get(&file(p))?.clone() } else { p.to_owned() })))
         .collect();
     let icons = std::thread::spawn(move || {
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
         let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
         let mut icons = serde_json::Map::new();
-        for path in paths {
+        for (asked, path) in paths {
             if let Some((w, h, rgba)) = crate::app_icons::rgba(std::path::Path::new(&path)) {
                 let data = base64::engine::general_purpose::STANDARD.encode(rgba);
-                icons.insert(path, json!({ "w": w, "h": h, "rgba": data }));
+                icons.insert(asked, json!({ "w": w, "h": h, "rgba": data }));
             }
         }
         if com {
