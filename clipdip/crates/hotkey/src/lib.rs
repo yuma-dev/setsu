@@ -1,30 +1,47 @@
 //! Global hotkey listener that works inside games. Switched from
 //! `RegisterHotKey` (`WM_HOTKEY` gets swallowed by fullscreen games grabbing
 //! input, e.g. League of Legends) to Raw Input + `RIDEV_INPUTSINK`.
+//! Raw Input hears nothing while an app running as admin is in front, so
+//! `RegisterHotKey` is back for exactly that time. It takes the key away from
+//! everyone else, that is why it is not always on.
 
 use anyhow::{anyhow, Context, Result};
 use crossbeam_channel::{Receiver, Sender};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::OnceLock;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use tracing::info;
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_ACCESS_DENIED, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM,
+};
+use windows::Win32::Security::{
+    GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TokenIntegrityLevel,
+    TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_NOREPEAT,
+};
 use windows::Win32::UI::Input::{
     GetRawInputData, RegisterRawInputDevices, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE,
     RAWINPUTHEADER, RIDEV_INPUTSINK, RID_INPUT, RIM_TYPEKEYBOARD,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-    PostThreadMessageW, RegisterClassExW, TranslateMessage, HMENU, HWND_MESSAGE, MSG,
-    RI_KEY_BREAK, RI_KEY_E0, WINDOW_EX_STYLE, WINDOW_STYLE, WM_INPUT, WM_QUIT, WNDCLASSEXW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow,
+    GetMessageW, GetWindowThreadProcessId, PostThreadMessageW, RegisterClassExW, TranslateMessage,
+    EVENT_SYSTEM_FOREGROUND, HMENU, HWND_MESSAGE, MSG, RI_KEY_BREAK, RI_KEY_E0,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WM_HOTKEY, WM_INPUT, WM_QUIT,
+    WNDCLASSEXW,
 };
 
-/// mirrors `MOD_*` from `winuser.h`, kept for parsing even though we no
-/// longer call `RegisterHotKey`
+/// mirrors `MOD_*` from `winuser.h`
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Modifiers(pub u32);
 
@@ -97,6 +114,18 @@ impl HotkeyBinding {
             modifiers,
             vk: vk.ok_or_else(|| anyhow!("hotkey '{s}' has no key (only modifiers)"))?,
         })
+    }
+}
+
+impl HotkeyBinding {
+    /// whether windows may take this key from every other app. not esc, not what people type
+    /// with, and not ctrl+alt with a typing key, that is AltGr on many layouts
+    fn can_be_taken(&self) -> bool {
+        // function keys, the paging block, printscreen, pause, scroll lock, numpad
+        let types = !matches!(self.vk, 0x13 | 0x21..=0x24 | 0x2C..=0x2E | 0x60..=0x87 | 0x91);
+        let alt = self.modifiers.contains(Modifiers::ALT);
+        let ctrl = self.modifiers.contains(Modifiers::CONTROL);
+        !types || (self.vk != 0x1B && (alt != ctrl || self.modifiers.contains(Modifiers::WIN)))
     }
 }
 
@@ -275,6 +304,8 @@ pub struct Press {
     pub held: Held,
     /// fired on a key-up whose down never arrived
     pub orphan: bool,
+    /// came from `RegisterHotKey`, an app running as admin was in front
+    pub backup: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -386,6 +417,8 @@ struct ListenerState {
     missed_at: Vec<Option<Instant>>,
     press_txs: Vec<Sender<Press>>,
     near_tx: Sender<NearMiss>,
+    /// per-binding: when `RegisterHotKey` last fired it
+    taken_at: Vec<Option<Instant>>,
     held: Held,
     /// per side bit
     down_at: [Option<Instant>; 8],
@@ -393,6 +426,9 @@ struct ListenerState {
     up_at: [Option<Instant>; 4],
     started: Instant,
 }
+
+/// raw input telling us about a press `RegisterHotKey` already had, some admin apps let it through
+const SAME_PRESS: Duration = Duration::from_secs(2);
 
 /// a key held while the listener (re)starts, e.g. while rebinding it in settings,
 /// releases as an orphan up; don't treat that as a press
@@ -410,12 +446,41 @@ impl ListenerState {
             bindings,
             key_pressed: vec![false; n],
             missed_at: vec![None; n],
+            taken_at: vec![None; n],
             press_txs,
             near_tx,
             held: Held::default(),
             down_at: [None; 8],
             up_at: [None; 4],
             started,
+        }
+    }
+
+    /// a press windows matched itself
+    fn on_taken(&mut self, i: usize, now: Instant) {
+        // raw input was first
+        if i >= self.bindings.len() || self.key_pressed[i] {
+            return;
+        }
+        self.taken_at[i] = Some(now);
+        let _ = self.press_txs[i].send(Press { held: self.held, orphan: false, backup: true });
+    }
+
+    /// another window came to the front. a key let go over an admin app never told us, and a
+    /// modifier stuck like that keeps every hotkey from matching
+    fn let_go_of_stale(&mut self, is_down: impl Fn(u32) -> bool) {
+        const SIDE_KEYS: [u32; 8] = [0xA2, 0xA3, 0xA4, 0xA5, 0xA0, 0xA1, 0x5B, 0x5C];
+        for (i, vk) in SIDE_KEYS.into_iter().enumerate() {
+            if self.held.0 & (1 << i) != 0 && !is_down(vk) {
+                self.held.0 &= !(1 << i);
+                self.down_at[i] = None;
+            }
+        }
+        for i in 0..self.bindings.len() {
+            if self.key_pressed[i] && !is_down(self.bindings[i].vk) {
+                self.key_pressed[i] = false;
+                self.missed_at[i] = None;
+            }
         }
     }
 
@@ -459,16 +524,20 @@ impl ListenerState {
         };
         // bindings on the same key share one physical key state
         let was_down = self.key_pressed[first];
+        let mut taken = false;
         for i in 0..self.bindings.len() {
             if self.bindings[i].vk == vk {
                 self.key_pressed[i] = is_down;
+                taken |= self.taken_at[i].is_some_and(|at| now.duration_since(at) < SAME_PRESS);
                 if !is_down {
                     self.missed_at[i] = None;
+                    // a second press right after counts again
+                    self.taken_at[i] = None;
                 }
             }
         }
-        // auto-repeat, or the up after a normal down
-        if was_down {
+        // auto-repeat, the up after a normal down, or windows had it already
+        if was_down || taken {
             return;
         }
         if !is_down {
@@ -513,6 +582,7 @@ impl ListenerState {
                 let _ = tx.send(Press {
                     held: self.held,
                     orphan,
+                    backup: false,
                 });
                 fired = true;
             }
@@ -610,6 +680,97 @@ fn window_class_name() -> PCWSTR {
     PCWSTR(buf.as_ptr())
 }
 
+fn integrity(process: HANDLE) -> windows::core::Result<u32> {
+    unsafe {
+        let mut token = HANDLE::default();
+        OpenProcessToken(process, TOKEN_QUERY, &mut token)?;
+        // u64s, the struct in it holds a pointer
+        let mut buf = [0u64; 16];
+        let mut len = 0;
+        let got = GetTokenInformation(
+            token,
+            TokenIntegrityLevel,
+            Some(buf.as_mut_ptr().cast()),
+            std::mem::size_of_val(&buf) as u32,
+            &mut len,
+        );
+        let _ = CloseHandle(token);
+        got?;
+        let sid = (*buf.as_ptr().cast::<TOKEN_MANDATORY_LABEL>()).Label.Sid;
+        let last = u32::from(*GetSidSubAuthorityCount(sid)).saturating_sub(1);
+        Ok(*GetSidSubAuthority(sid, last))
+    }
+}
+
+/// whether raw input is deaf while this process is in front. one that won't even be looked at
+/// counts as above us
+fn is_above_us(pid: u32) -> bool {
+    let theirs = unsafe {
+        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).and_then(|process| {
+            let level = integrity(process);
+            let _ = CloseHandle(process);
+            level
+        })
+    };
+    match theirs {
+        Ok(theirs) => integrity(unsafe { GetCurrentProcess() }).is_ok_and(|ours| theirs > ours),
+        Err(e) => e.code() == ERROR_ACCESS_DENIED.to_hresult(),
+    }
+}
+
+thread_local! {
+    static WINDOW: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
+    static TAKING: Cell<bool> = const { Cell::new(false) };
+}
+
+fn on_foreground() {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid)) };
+    // between two windows there is none for a moment
+    if pid == 0 {
+        return;
+    }
+    let above = is_above_us(pid);
+    LISTENER.with(|cell| {
+        let mut state_ref = cell.borrow_mut();
+        let Some(state) = state_ref.as_mut() else { return };
+        if !above {
+            state.let_go_of_stale(|vk| unsafe { GetAsyncKeyState(vk as i32) } < 0);
+        }
+        if above != TAKING.replace(above) {
+            take_keys(&state.bindings, above);
+        }
+    });
+}
+
+fn take_keys(bindings: &[HotkeyBinding], take: bool) {
+    let hwnd = WINDOW.get();
+    for (i, b) in bindings.iter().enumerate().filter(|(_, b)| b.can_be_taken()) {
+        unsafe {
+            if !take {
+                let _ = UnregisterHotKey(hwnd, i as i32);
+            } else if let Err(e) =
+                RegisterHotKey(hwnd, i as i32, HOT_KEY_MODIFIERS(b.modifiers.0) | MOD_NOREPEAT, b.vk)
+            {
+                // another app has it
+                info!("no backup for hotkey {i} over an admin app: {e}");
+            }
+        }
+    }
+}
+
+extern "system" fn foreground_changed(
+    _: HWINEVENTHOOK,
+    _: u32,
+    _: HWND,
+    _: i32,
+    _: i32,
+    _: u32,
+    _: u32,
+) {
+    on_foreground();
+}
+
 fn run_thread(
     bindings: Vec<HotkeyBinding>,
     press_txs: Vec<Sender<Press>>,
@@ -676,6 +837,20 @@ fn run_thread(
         return;
     }
 
+    WINDOW.set(hwnd);
+    let foreground = unsafe {
+        SetWinEventHook(
+            EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_FOREGROUND,
+            None,
+            Some(foreground_changed),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT,
+        )
+    };
+    on_foreground();
+
     let mut msg = MSG::default();
     loop {
         let res = unsafe { GetMessageW(&mut msg, None, 0, 0) };
@@ -689,6 +864,8 @@ fn run_thread(
     }
 
     unsafe {
+        let _ = UnhookWinEvent(foreground);
+        // its hotkeys go with it
         let _ = DestroyWindow(hwnd);
     }
     LISTENER.with(|cell| *cell.borrow_mut() = None);
@@ -697,6 +874,12 @@ fn run_thread(
 extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if msg == WM_INPUT {
         unsafe { handle_raw_input(HRAWINPUT(lparam.0 as *mut _)) };
+    } else if msg == WM_HOTKEY {
+        LISTENER.with(|cell| {
+            if let Some(state) = cell.borrow_mut().as_mut() {
+                state.on_taken(wparam.0, Instant::now());
+            }
+        });
     }
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
@@ -1000,6 +1183,60 @@ mod tests {
         let p = r.presses(0);
         assert_eq!(p.len(), 1);
         assert!(p[0].orphan);
+    }
+
+    #[test]
+    fn a_press_seen_twice_fires_once() {
+        let f10 = 0x79;
+        let mut r = Rig::new(&["Ctrl+F10"]);
+        r.mod_(L_CTRL, true, 3000);
+        // windows first, raw input right after
+        r.state.on_taken(0, r.at(3100));
+        r.state.on_key(f10, true, r.at(3101));
+        r.state.on_key(f10, false, r.at(3180));
+        // raw input first
+        r.state.on_key(f10, true, r.at(3400));
+        r.state.on_taken(0, r.at(3401));
+        r.state.on_key(f10, false, r.at(3480));
+        let p = r.presses(0);
+        assert_eq!(p.iter().map(|p| p.backup).collect::<Vec<_>>(), [true, false]);
+    }
+
+    #[test]
+    fn only_the_up_arrives_after_a_taken_press() {
+        let mut r = Rig::new(&["F8"]);
+        r.state.on_taken(0, r.at(3000));
+        r.state.on_key(0x77, false, r.at(3100));
+        assert_eq!(r.presses(0).len(), 1);
+        r.state.on_key(0x77, true, r.at(3300));
+        assert_eq!(r.presses(0).len(), 1);
+    }
+
+    #[test]
+    fn a_modifier_let_go_over_an_admin_app_is_forgotten() {
+        let mut r = Rig::new(&["F8"]);
+        r.mod_(L_ALT, true, 3000);
+        r.state.let_go_of_stale(|_| false);
+        r.state.on_key(0x77, true, r.at(9000));
+        assert_eq!(r.presses(0).len(), 1);
+    }
+
+    #[test]
+    fn keys_people_type_with_are_not_taken() {
+        let taken = |s: &str| HotkeyBinding::parse(s).unwrap().can_be_taken();
+        for s in ["Ctrl+Alt+F10", "Ctrl+F10", "F8", "Alt+X", "Ctrl+Shift+S", "Num5", "Pause"] {
+            assert!(taken(s), "{s}");
+        }
+        for s in ["Esc", "K", "Shift+K", "Ctrl+Alt+Q", "Space", "Up"] {
+            assert!(!taken(s), "{s}");
+        }
+    }
+
+    #[test]
+    fn a_system_process_is_above_us_and_we_are_not() {
+        assert!(!is_above_us(std::process::id()));
+        // pid 4 is always the kernel's
+        assert!(is_above_us(4));
     }
 
     #[test]

@@ -2,6 +2,8 @@
 //! into the shared `PacketRing` with a distinct `stream_id`. Raw PCM until
 //! FFmpeg/ffmpeg-next lands (task #5); until then use [`AudioCapture::format`] for `.wav` sidecars.
 
+mod mix_gain;
+
 use anyhow::{anyhow, Context, Result};
 use clipdip_ringbuf::{EncodedPacket, MediaClock, PacketRing};
 use crossbeam_channel::{bounded, Sender};
@@ -290,6 +292,10 @@ fn run_capture(
 
     // format sizes sidecars; endpoint id tracks default-device drift
     let opened_id = unsafe { read_device_id(&device) }.unwrap_or_default();
+    let mut mix_gain = match kind {
+        AudioKind::SystemLoopback => Some(mix_gain::MixGain::new(&opened_id)),
+        AudioKind::Microphone => None,
+    };
     let _ = fmt_tx.try_send(Ok(StreamInfo {
         format: fmt,
         device_id: opened_id,
@@ -307,9 +313,12 @@ fn run_capture(
 
     let frame_bytes = fmt.frame_bytes();
 
+    let mut last_gain: Option<f32> = None;
+
     while !stop.load(Ordering::Relaxed) {
         let mut next = unsafe { capture.GetNextPacketSize() }.context("GetNextPacketSize")?;
         let gain = if next != 0 { current_gain(endpoint_volume.as_ref(), hardware_volume) } else { 1.0 };
+        let gain = gain * mix_gain.as_mut().and_then(|mix| mix.now()).unwrap_or(1.0);
         while next != 0 {
             let mut data_ptr: *mut u8 = std::ptr::null_mut();
             let mut num_frames: u32 = 0;
@@ -331,7 +340,7 @@ fn run_capture(
                 let byte_count = (num_frames * frame_bytes) as usize;
                 let bytes: Arc<[u8]> = if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0
                     || data_ptr.is_null()
-                    || gain == 0.0
+                    || (gain == 0.0 && last_gain == Some(0.0))
                 {
                     // SILENT, muted, or null: emit zeros to keep the timeline continuous
                     vec![0u8; byte_count].into()
@@ -339,11 +348,14 @@ fn run_capture(
                     // SAFETY: data_ptr is valid for num_frames * frame_bytes until ReleaseBuffer.
                     let mut buf = unsafe { std::slice::from_raw_parts(data_ptr, byte_count) }
                         .to_vec();
-                    if gain != 1.0 {
-                        apply_gain(&mut buf, &fmt, gain);
+                    let from = last_gain.unwrap_or(gain);
+                    if gain != 1.0 || from != 1.0 {
+                        apply_gain(&mut buf, &fmt, from, gain);
                     }
                     buf.into()
                 };
+
+                last_gain = Some(gain);
 
                 if flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32 != 0 {
                     // TRACE not DEBUG: some setups flag this on nearly every buffer
@@ -389,22 +401,27 @@ fn current_gain(vol: Option<&IAudioEndpointVolume>, hardware_volume: bool) -> f3
 }
 
 /// Scales PCM in-place; handles 32-bit float and 16-bit int, others pass through.
-fn apply_gain(buf: &mut [u8], fmt: &WaveFormat, gain: f32) {
+/// Runs from the last packet's gain to this one's, a dragged slider clicked at every step.
+fn apply_gain(buf: &mut [u8], fmt: &WaveFormat, from: f32, to: f32) {
+    let channels = usize::from(fmt.channels.max(1));
+    let frames = buf.len() / fmt.frame_bytes().max(1) as usize;
+    let step = (to - from) / frames.max(1) as f32;
+    let at = |sample: usize| from + step * (sample / channels + 1) as f32;
     if fmt.is_float && fmt.bits_per_sample == 32 {
         // SAFETY: WASAPI float buffers are 4-byte aligned; buf is a freshly
         // allocated Vec<u8> (8-byte aligned), so the f32 cast is sound.
         let samples = unsafe {
             std::slice::from_raw_parts_mut(buf.as_mut_ptr() as *mut f32, buf.len() / 4)
         };
-        for s in samples {
-            *s *= gain;
+        for (i, s) in samples.iter_mut().enumerate() {
+            *s *= at(i);
         }
     } else if !fmt.is_float && fmt.bits_per_sample == 16 {
         let samples = unsafe {
             std::slice::from_raw_parts_mut(buf.as_mut_ptr() as *mut i16, buf.len() / 2)
         };
-        for s in samples {
-            let scaled = (*s as f32) * gain;
+        for (i, s) in samples.iter_mut().enumerate() {
+            let scaled = (*s as f32) * at(i);
             *s = scaled.clamp(i16::MIN as f32, i16::MAX as f32) as i16;
         }
     }

@@ -20,7 +20,7 @@ members = [
 ]
 
 [workspace.package]
-version = "3.10.2"
+version = "3.11.0"
 edition = "2021"
 rust-version = "1.75"
 license = "MIT OR Apache-2.0"
@@ -71,9 +71,11 @@ windows = { version = "0.58", features = [
     "Win32_System_Performance",
     "Win32_System_SystemInformation",
     "Win32_System_Variant",
+    "Win32_System_Memory",
     "Win32_System_WinRT",
     "Win32_System_WinRT_Direct3D11",
     "Win32_System_WinRT_Graphics_Capture",
+    "Win32_UI_Accessibility",
     "Win32_UI_Input",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",

@@ -1504,7 +1504,13 @@ fn spawn_hotkey_listener(
                     while let Ok(press) = rx.recv() {
                         // esc fires on every press in every game, it's only ours while the update toast is up
                         if !matches!(event, LoopEvent::UpdateEscape) {
-                            let orphan = if press.orphan { " on orphan key-up" } else { "" };
+                            let orphan = if press.orphan {
+                                " on orphan key-up"
+                            } else if press.backup {
+                                " over an admin app"
+                            } else {
+                                ""
+                            };
                             info!("{name} hotkey fired{orphan}, held {}", press.held);
                         }
                         if tx.send(event).is_err() {
