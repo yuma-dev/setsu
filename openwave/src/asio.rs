@@ -37,6 +37,7 @@ struct AtomicBuiltinMeters {
     gate_attenuation_bits: AtomicU32,
     gate_level_bits: AtomicU32,
     compressor_gr_bits: AtomicU32,
+    compressor_level_bits: AtomicU32,
 }
 
 impl AtomicBuiltinMeters {
@@ -46,6 +47,7 @@ impl AtomicBuiltinMeters {
             gate_attenuation_bits: AtomicU32::new(0),
             gate_level_bits: AtomicU32::new(0),
             compressor_gr_bits: AtomicU32::new(0),
+            compressor_level_bits: AtomicU32::new(0),
         }
     }
 
@@ -55,6 +57,7 @@ impl AtomicBuiltinMeters {
         self.gate_level_bits.store(meters.gate_level_db.to_bits(), Ordering::Relaxed);
         self.compressor_gr_bits
             .store(meters.compressor_gain_reduction_db.to_bits(), Ordering::Relaxed);
+        self.compressor_level_bits.store(meters.compressor_level_db.to_bits(), Ordering::Relaxed);
     }
 
     fn load(&self) -> BuiltinEffectMeters {
@@ -65,6 +68,7 @@ impl AtomicBuiltinMeters {
             compressor_gain_reduction_db: f32::from_bits(
                 self.compressor_gr_bits.load(Ordering::Relaxed),
             ),
+            compressor_level_db: f32::from_bits(self.compressor_level_bits.load(Ordering::Relaxed)),
         }
     }
 }
@@ -86,6 +90,7 @@ pub fn builtin_dsp_meters(channel: usize) -> BuiltinEffectMeters {
         gate_attenuation_db: 0.0,
         gate_level_db: 0.0,
         compressor_gain_reduction_db: 0.0,
+        compressor_level_db: 0.0,
     })
 }
 
@@ -1082,6 +1087,7 @@ mod tests {
             gate_attenuation_db: 42.5,
             gate_level_db: -51.0,
             compressor_gain_reduction_db: 6.25,
+            compressor_level_db: -18.0,
         };
         storage.store(sample);
         assert_eq!(storage.load(), sample);

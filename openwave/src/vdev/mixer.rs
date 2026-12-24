@@ -224,6 +224,7 @@ pub(crate) struct Input {
     pub stream_playback: crate::audio::DriftBuffer,
     pub mix: ChannelMix,
     pub peak: [f32; 2],
+    pub after: [f32; 2],
     pub dsp: BuiltinEffectChain,
     pending: crate::audio::DriftBuffer,
     period: Option<usize>,
@@ -280,6 +281,7 @@ pub(crate) struct Output {
     master: Option<Level>,
     pub playback: Option<String>,
     pub playback_buf: crate::audio::DriftBuffer,
+    pub peak: [f32; 2],
     gains: Vec<Option<f32>>,
     physical: Vec<Option<f32>>,
 }
@@ -372,6 +374,7 @@ impl Mixer {
                         .labeled(format!("{} to stream", endpoint.spec.name)),
                         mix,
                         peak: [0.0; 2],
+                        after: [0.0; 2],
                         dsp,
                         pending: crate::audio::DriftBuffer::new(crate::audio::queue_capacity(rate))
                             .adaptive()
@@ -426,6 +429,7 @@ impl Mixer {
                     playback_buf: crate::audio::DriftBuffer::new(rate)
                         .adaptive()
                         .labeled(format!("{} playback", spec.name)),
+                    peak: [0.0; 2],
                     gains: Vec::new(),
                     physical: Vec::new(),
                 });
@@ -558,6 +562,11 @@ impl Mixer {
             input.monitor.queue_playback(bus_samples(Bus::Monitor), monitoring);
             input.stream_playback.queue_playback(bus_samples(Bus::Stream), stream_playback);
             input.tap.write(bus_samples(Bus::Stream).iter().step_by(ratio));
+            for sample in bus_samples(Bus::Stream) {
+                for (peak, amplitude) in input.after.iter_mut().zip(sample) {
+                    *peak = peak.max(amplitude.abs());
+                }
+            }
             for &sample in samples.iter() {
                 for (peak, amplitude) in input.peak.iter_mut().zip(sample) {
                     *peak = peak.max(amplitude.abs());
@@ -611,6 +620,9 @@ impl Mixer {
                 continue;
             };
             let peaks = output.pcm.push_mix(mixed, ratio, gain, master);
+            for (peak, value) in output.peak.iter_mut().zip(peaks) {
+                *peak = peak.max(value);
+            }
             if output.playback.is_some() {
                 output.playback_buf.queue_scaled_playback(mixed, gain * master);
             } else {

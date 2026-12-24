@@ -409,6 +409,45 @@ pub struct Foreground {
     pub name: String,
 }
 
+/// the window the user had in front before `exe`, the setup page of setsu asks about other apps
+pub fn foreground_behind(exe: &str) -> Foreground {
+    let Some((window, pid)) = foreground_window() else { return Foreground::default() };
+    let is = |pid| process_path(pid).is_some_and(|path| {
+        Path::new(&path).file_stem().is_some_and(|name| name.eq_ignore_ascii_case(exe))
+    });
+    if !is(pid) {
+        return foreground();
+    }
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GW_HWNDNEXT, GWL_EXSTYLE, GetWindow, GetWindowLongW, GetWindowTextLengthW, GetWindowThreadProcessId,
+        IsIconic, IsWindowVisible, WS_EX_TOOLWINDOW,
+    };
+    let mut next = unsafe { GetWindow(HWND(window), GW_HWNDNEXT) };
+    while let Ok(window) = next {
+        let real = unsafe {
+            // a store app that sleeps still has a visible window, only cloaked
+            let mut cloaked = 0u32;
+            let _ = DwmGetWindowAttribute(window, DWMWA_CLOAKED, (&raw mut cloaked).cast(), 4);
+            IsWindowVisible(window).as_bool()
+                && !IsIconic(window).as_bool()
+                && cloaked == 0
+                && GetWindowTextLengthW(window) > 0
+                && GetWindowLongW(window, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 == 0
+        };
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
+        // the desktop is explorer's and always last
+        if real && pid != std::process::id() && !is(pid) && let Some(path) = process_path(pid) {
+            let name = Path::new(&path).file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            return Foreground { channel: foreground_route(pid).ok().flatten(), name };
+        }
+        next = unsafe { GetWindow(window, GW_HWNDNEXT) };
+    }
+    Foreground::default()
+}
+
 pub fn foreground() -> Foreground {
     let Some((window, pid)) = foreground_window() else {
         return Foreground::default();

@@ -142,6 +142,20 @@ fn fft(re: &mut [f32], im: &mut [f32]) {
     }
 }
 
+static MUTED: [AtomicBool; crate::driver_mix::CHANNELS.len()] =
+    [const { AtomicBool::new(false) }; crate::driver_mix::CHANNELS.len()];
+
+pub fn mute(strip: usize, on: bool) {
+    MUTED[strip].store(on, Ordering::Relaxed);
+}
+
+pub fn muted(strip: usize) -> bool {
+    MUTED[strip].load(Ordering::Relaxed)
+}
+
+// per block, down to a tenth in about 80 ms
+const FALL: f32 = 0.75;
+
 #[derive(Default)]
 pub struct Status {
     tap: Tap,
@@ -153,6 +167,9 @@ pub struct Status {
     gate_db: AtomicU32,
     gate_level: AtomicU32,
     reduction_db: AtomicU32,
+    even_level: AtomicU32,
+    // peaks before and after noise removal, falling slowly so a page that asks 30 times a second sees them
+    voice: [AtomicU32; 2],
     // someone is looking at the page, worth asking windows for plugin cpu times
     watched: AtomicBool,
 }
@@ -172,6 +189,12 @@ impl Status {
 
     pub fn misses(&self) -> u64 {
         self.misses.load(Ordering::Relaxed)
+    }
+
+    /// level the compressor measures, then the peaks before and after noise removal
+    pub fn levels(&self) -> (f32, [f32; 2]) {
+        let read = |bits: &AtomicU32| f32::from_bits(bits.load(Ordering::Relaxed));
+        (read(&self.even_level), [read(&self.voice[0]), read(&self.voice[1])])
     }
 
     /// gate open, gate attenuation, level at the gate, compressor reduction of the builtins that run in here
@@ -766,6 +789,8 @@ impl Audio {
                         BuiltinKind::Even => {
                             let db = meters.compressor_gain_reduction_db.to_bits();
                             status.reduction_db.store(db, Ordering::Relaxed);
+                            let db = meters.compressor_level_db.to_bits();
+                            status.even_level.store(db, Ordering::Relaxed);
                         }
                         BuiltinKind::Shape => {}
                     }
@@ -774,6 +799,11 @@ impl Audio {
                     let mono: [f32; N] = std::array::from_fn(|i| (audio[i][0] + audio[i][1]) * 0.5);
                     let mut out = [0.; N];
                     voice.process_block(&mono, &mut out);
+                    for (held, block) in self.status.voice.iter().zip([&mono, &out]) {
+                        let peak = block.iter().fold(0.0f32, |peak, s| peak.max(s.abs()));
+                        let was = f32::from_bits(held.load(Ordering::Relaxed)) * FALL;
+                        held.store(peak.max(was).to_bits(), Ordering::Relaxed);
+                    }
                     for (frame, sample) in audio.iter_mut().zip(out) {
                         *frame = [sample; 2];
                     }

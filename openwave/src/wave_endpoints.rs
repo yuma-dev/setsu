@@ -83,6 +83,57 @@ impl Drop for MicGainLock {
     }
 }
 
+/// wakes the thread that made it when a device comes or goes. at boot the engine can be up before
+/// windows' audio is and signing up fails, it has to be asked for again
+pub(crate) struct DeviceWatch {
+    changed: Arc<AtomicBool>,
+    thread: std::thread::Thread,
+    live: Option<(DeviceEnumerator, wasapi::DeviceEventRegistration)>,
+}
+
+impl DeviceWatch {
+    pub fn new() -> Self {
+        Self { changed: Arc::new(AtomicBool::new(true)), thread: std::thread::current(), live: None }
+    }
+
+    fn wake(&self) -> impl Fn() + Send + Sync + 'static {
+        let (changed, thread) = (self.changed.clone(), self.thread.clone());
+        move || {
+            changed.store(true, Ordering::Release);
+            thread.unpark();
+        }
+    }
+
+    /// false when windows does not tell us yet, ask again in a second
+    pub fn listen(&mut self) -> bool {
+        if self.live.is_some() {
+            return true;
+        }
+        let mut callbacks = DeviceEventCallbacks::new();
+        let added = self.wake();
+        callbacks.set_device_added_callback(move |_| added());
+        let state = self.wake();
+        callbacks.set_device_state_callback(move |_, _| state());
+        let live = DeviceEnumerator::new()
+            .and_then(|e| e.register_notification_callback(callbacks).map(|registration| (e, registration)));
+        match live {
+            Ok(live) => self.live = Some(live),
+            Err(error) => eprintln!("device changes: {error}"),
+        }
+        // whatever came before this was not told
+        self.changed.store(true, Ordering::Release);
+        self.live.is_some()
+    }
+
+    pub fn changed(&self) -> bool {
+        self.changed.swap(false, Ordering::AcqRel)
+    }
+
+    pub fn look_again(&self) {
+        self.changed.store(true, Ordering::Release);
+    }
+}
+
 /// keeps the windows volume of our own mics at 0 db. apps with automatic gain (anything on chrome's
 /// voice code) turn the default mic down while they listen and leave it there. the mix fader is the
 /// volume, it sits before this
@@ -90,31 +141,16 @@ pub fn hold_mix_volumes() {
     let held = std::thread::Builder::new().name("mic volumes".into()).spawn(|| {
         let _ = wasapi::initialize_mta().ok();
         let pending = Arc::new(AtomicBool::new(true));
-        let relist = Arc::new(AtomicBool::new(true));
         // asleep until windows says a volume or a device changed, nothing in here polls
-        let wake = |relist: &Arc<AtomicBool>| {
-            let (relist, waiting) = (relist.clone(), std::thread::current());
-            move || {
-                relist.store(true, Ordering::Release);
-                waiting.unpark();
-            }
-        };
-        let mut callbacks = DeviceEventCallbacks::new();
-        let added = wake(&relist);
-        callbacks.set_device_added_callback(move |_| added());
-        let state = wake(&relist);
-        callbacks.set_device_state_callback(move |_, _| state());
-        let enumerator = DeviceEnumerator::new().ok();
-        let _registration =
-            enumerator.as_ref().and_then(|e| e.register_notification_callback(callbacks).ok());
+        let mut watch = DeviceWatch::new();
         let mut mics = Vec::new();
         loop {
-            let mut retry = false;
-            if relist.swap(false, Ordering::AcqRel)
+            let mut retry = !watch.listen();
+            if watch.changed()
                 && let Err(error) = find_mix_volumes(&mut mics, &pending)
             {
                 eprintln!("mic volumes: {error}");
-                relist.store(true, Ordering::Release);
+                watch.look_again();
                 retry = true;
             }
             if pending.swap(false, Ordering::AcqRel) {

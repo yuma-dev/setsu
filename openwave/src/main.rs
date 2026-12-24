@@ -12,6 +12,7 @@ mod auto_apps;
 mod audio;
 #[path = "vdev/authenticode.rs"]
 mod authenticode;
+mod clip_gain;
 mod config;
 mod deck_profile;
 mod download;
@@ -19,6 +20,7 @@ mod driver_mix;
 mod effect_rack;
 mod headless;
 mod instance;
+mod keys;
 mod latest;
 mod legacy_effects;
 mod level;
@@ -509,6 +511,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         virtual_requested,
         direct_headphones_requested: None,
         pending_effects_restore: false,
+        clip_gains: clip_gain::ClipGains::open(),
         source_volumes: source_volumes::SourceVolumes::start().inspect_err(|error| eprintln!("source volumes: {error}")).ok(),
     };
     wave_endpoints::hold_mix_volumes();
@@ -606,6 +609,7 @@ pub(crate) struct Mixer {
     pub(crate) direct_headphones_requested: Option<Bus>,
     pub(crate) pending_effects_restore: bool,
     pub(crate) source_volumes: Option<source_volumes::SourceVolumes>,
+    clip_gains: Option<clip_gain::ClipGains>,
 }
 
 fn edit_virtual_channel(
@@ -688,19 +692,22 @@ impl Mixer {
         self.device
             .as_ref()
             .and_then(|r| r.settings.as_ref().ok())
-            .map_or_else(|| self.config.strips[0].stream.muted, |s| s.muted)
+            .map_or_else(|| self.config.strips[0].mic.muted, |s| s.muted)
     }
 
     pub(crate) fn toggle_mic_mute(&mut self) {
         if let Some(report) = self.device.as_ref().filter(|r| r.settings.is_ok()) {
             self.hardware.toggle_mute(report);
         } else {
-            // stream only. touching the monitor send unmuted the mic into the user's own
-            // headphones when it had been muted there on purpose
-            let strip = &mut self.config.strips[0];
-            strip.stream.muted = !strip.stream.muted;
-            apply_channel_level(&self.controls, &self.hardware, Bus::Stream, 0, strip.stream);
+            self.mute_strip(0, !self.config.strips[0].mic.muted);
         }
+    }
+
+    // not its sends, those stay what the user picked for each mix
+    pub(crate) fn mute_strip(&mut self, strip: usize, muted: bool) {
+        self.config.strips[strip].mic.muted = muted;
+        crate::mic_chain::mute(strip, muted);
+        self.persist_config();
     }
 
     pub(crate) fn push_sound_check_effects(&self) {
@@ -1073,6 +1080,8 @@ impl Mixer {
                 report.settings.is_ok() && report.bus(Bus::Stream).enabled,
                 false,
             );
+        } else {
+            self.sync_stream_playback(true, false);
         }
         if self.routing_update.is_none() {
             self.routing_update = Some(app_routing::update(None));
@@ -1260,6 +1269,7 @@ impl Mixer {
                     .controls
                     .send(audio::Control::ExternalInput(index, strip.external_input.clone()));
             }
+            crate::mic_chain::mute(index, strip.mic.muted);
             let _ = self
                 .controls
                 .send(audio::Control::ChannelBuiltinDsp(index, self.capture_dsp(index)));
@@ -1285,8 +1295,9 @@ impl Mixer {
 
     pub(crate) fn select_stream_output(&mut self, output: Option<String>) {
         self.config.stream_output = output;
+        // without a wave driver the mix is all ours and always there
         let active =
-            self.device.as_ref().is_some_and(|r| r.settings.is_ok() && r.bus(Bus::Stream).enabled);
+            self.device.as_ref().is_none_or(|r| r.settings.is_ok() && r.bus(Bus::Stream).enabled);
         self.sync_stream_playback(active, true);
     }
 
@@ -1350,6 +1361,7 @@ impl Mixer {
                 loaded.virtual_mixer = self.config.virtual_mixer.clone();
                 loaded.virtual_channel_mix = self.config.virtual_channel_mix.clone();
                 loaded.source_volumes = self.config.source_volumes.clone();
+                loaded.sources_at_full = self.config.sources_at_full;
                 loaded.virtual_racks = self.config.virtual_racks.clone();
                 loaded.daily_backups = self.config.daily_backups;
                 self.config = loaded;

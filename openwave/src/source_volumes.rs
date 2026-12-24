@@ -1,13 +1,13 @@
 // the volume of a source is the windows volume of its device. windows takes it off before anything
-// records the device, so the mixes, obs on the source and our recorder all get it, and the volume keys
-// and windows' own mixer move the same slider
+// records the device, so the mixes, obs on the source and our recorder all get it. nobody knew they had
+// it next to the sliders in the mixes, so it stays at full and only a mute uses it. without the volume
+// keys (keys.rs) windows still moves it, and the page then says so
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use wasapi::{DeviceEnumerator, DeviceEventCallbacks, Direction};
+use wasapi::{DeviceEnumerator, Direction};
 use windows::Win32::Media::Audio::AUDIO_VOLUME_NOTIFICATION_DATA;
 use windows::Win32::Media::Audio::Endpoints::{
     IAudioEndpointVolume, IAudioEndpointVolumeCallback, IAudioEndpointVolumeCallback_Impl,
@@ -26,6 +26,10 @@ const HANDS_OFF: Duration = Duration::from_millis(400);
 // from setting it in windows until the mixer hears it, with room. a move from old settings waits for
 // it, else the source is far too loud for that long
 const ARRIVED: Duration = Duration::from_millis(250);
+
+// for a source without a device. looking lists every device, so less and less often
+const FIRST_WAIT: Duration = Duration::from_secs(1);
+const LAST_WAIT: Duration = Duration::from_secs(60);
 
 enum Heard {
     /// a device came up, this is what windows had
@@ -127,6 +131,7 @@ fn find(
         seen.push(endpoint);
     }
     speakers.retain(|s| seen.contains(&s.endpoint));
+    crate::clip_gain::endpoints(speakers.iter().map(|s| (s.id.clone(), s.endpoint.clone())));
     Ok(())
 }
 
@@ -139,6 +144,7 @@ pub(crate) struct SourceVolumes {
     /// from settings that had no own volume yet. None until the first look
     old: Option<HashSet<String>>,
     moving_over: HashMap<String, (Instant, f32, Level)>,
+    keys: bool,
 }
 
 impl SourceVolumes {
@@ -158,6 +164,7 @@ impl SourceVolumes {
             moved: HashMap::new(),
             old: None,
             moving_over: HashMap::new(),
+            keys: false,
         })
     }
 
@@ -173,32 +180,25 @@ impl SourceVolumes {
 
 fn run(asked: &mpsc::Receiver<(String, Level)>, heard: &mpsc::Sender<Heard>) {
     let _ = wasapi::initialize_mta().ok();
-    let relist = Arc::new(AtomicBool::new(true));
-    let wake = || {
-        let (relist, waiting) = (relist.clone(), std::thread::current());
-        move || {
-            relist.store(true, Ordering::Release);
-            waiting.unpark();
-        }
-    };
-    let mut callbacks = DeviceEventCallbacks::new();
-    let added = wake();
-    callbacks.set_device_added_callback(move |_| added());
-    let state = wake();
-    callbacks.set_device_state_callback(move |_, _| state());
-    let enumerator = DeviceEnumerator::new().ok();
-    let _registration =
-        enumerator.as_ref().and_then(|e| e.register_notification_callback(callbacks).ok());
-    let mut speakers = Vec::new();
+    let mut watch = crate::wave_endpoints::DeviceWatch::new();
+    let mut speakers: Vec<Speaker> = Vec::new();
     // kept for a device that is not up yet or comes back
     let mut wanted = HashMap::new();
+    let mut wait = FIRST_WAIT;
+    let mut look = false;
     loop {
-        let mut retry = false;
-        if relist.swap(false, Ordering::AcqRel)
+        let mut retry = !watch.listen();
+        if watch.changed() {
+            // a device that was gone for a moment comes back under the same name, the old handle is dead
+            speakers.clear();
+            wait = FIRST_WAIT;
+            look = true;
+        }
+        if std::mem::take(&mut look)
             && let Err(error) = find(&mut speakers, heard)
         {
             eprintln!("source volumes: {error}");
-            relist.store(true, Ordering::Release);
+            watch.look_again();
             retry = true;
         }
         wanted.extend(asked.try_iter());
@@ -206,13 +206,21 @@ fn run(asked: &mpsc::Receiver<(String, Level)>, heard: &mpsc::Sender<Heard>) {
             Ok(()) => true,
             Err(error) => {
                 eprintln!("source volumes: {error}");
-                relist.store(true, Ordering::Release);
+                watch.look_again();
                 retry = true;
                 false
             }
         });
         if retry {
             std::thread::park_timeout(Duration::from_secs(1));
+        } else if wanted.keys().any(|id| !speakers.iter().any(|s| s.id == *id)) {
+            // windows can say a device is there before it can be told whose it is, and says nothing after
+            let asleep = Instant::now();
+            std::thread::park_timeout(wait);
+            look = asleep.elapsed() >= wait;
+            if look {
+                wait = (wait * 2).min(LAST_WAIT);
+            }
         } else {
             std::thread::park();
         }
@@ -291,6 +299,37 @@ impl Mixer {
         self.config.source_volumes.insert(id.to_owned(), own);
     }
 
+    // its own volume goes into the sliders of the mixes, sounds the same
+    fn to_full(&mut self, id: &str) {
+        let own = self.source_volume(id);
+        if own.gain > 0.995 {
+            return;
+        }
+        let down = |level: Level| Level { gain: level.gain * own.gain, ..level };
+        crate::edit_virtual_channel(self, id, |mix| mix.levels = mix.levels.map(down));
+        let mixer = &self.config.virtual_mixer;
+        let custom: Vec<_> = mixer
+            .custom_outputs()
+            .filter(|out| mixer.routes.iter().any(|r| r.input == id && r.output == out.spec.id))
+            .filter_map(|out| Some((out.spec.id.clone(), mixer.custom_level(&out.spec.id, id)?)))
+            .collect();
+        for (mix, level) in custom {
+            self.set_custom_level(&mix, id, down(level));
+        }
+        self.config.source_volumes.insert(id.to_owned(), Level { gain: 1.0, ..own });
+        self.finish_autosave();
+    }
+
+    /// a source that is not in My Mix was still picked for the clip, it goes in as loud as it came
+    pub(crate) fn tell_recorder(&mut self) {
+        let Some(mut gains) = self.clip_gains.take() else { return };
+        gains.set(|id| {
+            let heard = self.config.virtual_channel_mix.get(id).map(|mix| mix.levels[Bus::Monitor as usize].sanitize());
+            heard.filter(|level| !level.muted).map_or(1.0, |level| level.gain)
+        });
+        self.clip_gains = Some(gains);
+    }
+
     /// runs every tick, windows follows the sliders and the sliders follow windows
     pub(crate) fn follow_source_volumes(&mut self) {
         let Some(mut volumes) = self.source_volumes.take() else { return };
@@ -326,8 +365,12 @@ impl Mixer {
                     volumes.asked.remove(&id);
                     volumes.moved.insert(id.clone(), Instant::now());
                     let was = self.source_volume(&id);
+                    let full = crate::keys::held();
                     self.edit_source_volume(&id, |own| {
                         own.muted = level.muted;
+                        if full {
+                            return;
+                        }
                         // windows rounds, that is not a move
                         if !only_mute(was.muted, level) && (level.position() - was.position()).abs() > 0.004 {
                             own.gain = level.gain;
@@ -350,6 +393,15 @@ impl Mixer {
         if !arrived.is_empty() {
             // half of it on disk would be the wrong volume on the next start
             self.finish_autosave();
+        }
+        // windows moved them until now
+        let took_keys = crate::keys::held() && !volumes.keys;
+        volumes.keys = crate::keys::held();
+        if old.is_empty() && !ids.is_empty() && (!self.config.sources_at_full || took_keys) {
+            for id in &ids {
+                self.to_full(id);
+            }
+            self.config.sources_at_full = true;
         }
         volumes.moved.retain(|_, at| at.elapsed() < HANDS_OFF);
         for id in ids.iter().filter(|id| !volumes.moved.contains_key(*id) && !old.contains(*id)).cloned().collect::<Vec<_>>() {

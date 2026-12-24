@@ -381,6 +381,7 @@ impl Mixer {
         strip.builtin_dsp = mix.dsp;
         strip.rack = self.config.virtual_racks.get(id).cloned().unwrap_or_default();
         strip.mic = crate::config::MicChain {
+            muted: strip.mic.muted,
             order: mix.order,
             voice_enabled: mix.voice_enabled,
             voice_strength: mix.voice_strength,
@@ -594,6 +595,7 @@ impl Mixer {
             let from = split(strip, &order);
             let hosted = |id: &str| order.iter().skip(from).any(|other| other == id);
             let (open, gate, level, reduction) = host.status.meters();
+            let (even, voice) = host.status.levels();
             let capture = match &self.snapshot {
                 Some(Ok(levels)) => levels.builtin_meters[index],
                 _ => Default::default(),
@@ -614,6 +616,8 @@ impl Mixer {
                     "gateDb": round(if in_host { gate } else { capture.gate_attenuation_db }),
                     "gateLevel": round(if in_host { level } else { capture.gate_level_db }),
                     "reductionDb": round(if hosted("even") { reduction } else { capture.compressor_gain_reduction_db }),
+                    "evenLevel": round(if hosted("even") { even } else { capture.compressor_level_db }),
+                    "voice": voice,
                     "dropouts": host.status.misses(),
                     "take": self.controls.take.progress(index),
                     "cpu": cpu,
@@ -631,6 +635,7 @@ impl Mixer {
                         "gateDb": round(m.gate_attenuation_db),
                         "gateLevel": round(m.gate_level_db),
                         "reductionDb": round(m.compressor_gain_reduction_db),
+                        "evenLevel": round(m.compressor_level_db),
                     }),
                 );
             }

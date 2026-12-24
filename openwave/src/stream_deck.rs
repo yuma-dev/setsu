@@ -860,6 +860,41 @@ fn one_level<'a>(params: &Value, mixes: impl Iterator<Item = &'a str>) -> Value 
     spread
 }
 
+// one of the tied sliders moved, the others go along and keep how far apart they are. counted from
+// where they stood when they were tied, so one that hit the end comes back to its place
+fn tied_levels(
+    params: &Value,
+    link: &std::collections::BTreeMap<String, f32>,
+    there: impl Fn(&str) -> bool,
+) -> Option<Value> {
+    let link: Vec<(&str, f32)> =
+        link.iter().filter(|(id, _)| there(id)).map(|(id, at)| (id.as_str(), at.clamp(0.01, 1.0))).collect();
+    if link.len() < 2 {
+        return None;
+    }
+    let find = |id: &str| link.iter().find(|(mix, _)| *mix == id || same_bus(mix, id)).copied();
+    let mut entries = params["mixes"].as_array().cloned().unwrap_or_default();
+    let key = |entry: &Value| entry["id"].as_str().or_else(|| entry["mixId"].as_str()).map(str::to_owned);
+    let moved = entries
+        .iter()
+        .find_map(|entry| Some((find(&key(entry)?)?, entry["level"].as_f64()?)))
+        .or_else(|| {
+            let mix = params["mixId"].as_str().or_else(|| params["mixerID"].as_str())?;
+            Some((find(mix)?, params["level"].as_f64()?))
+        });
+    let ((mix, at), level) = moved?;
+    for (other, stood) in link.iter().filter(|(id, _)| *id != mix) {
+        let level = (level * f64::from(stood / at)).clamp(0.0, 100.0);
+        match entries.iter_mut().find(|entry| key(entry).is_some_and(|id| id == *other || same_bus(&id, other))) {
+            Some(entry) => entry["level"] = json!(level),
+            None => entries.push(json!({ "id": other, "level": level })),
+        }
+    }
+    let mut spread = params.clone();
+    spread["mixes"] = json!(entries);
+    Some(spread)
+}
+
 fn same_bus(a: &str, b: &str) -> bool {
     wl3_bus(a).is_some_and(|bus| wl3_bus(b) == Some(bus))
 }
@@ -1346,6 +1381,11 @@ impl super::Mixer {
                         .find(|output| deck_output_id(output) == id || output.id == id)
                 });
                 match params["mixerID"].as_str() {
+                    // nowhere, monitor_output stays so it can go back there
+                    Some(DECK_LOCAL) if matches!(id, "" | "off") => {
+                        self.config.listen = false;
+                        self.apply_monitor_request();
+                    }
                     Some(DECK_LOCAL) => {
                         let target = if id == audio::WINDOWS_DEFAULT {
                             audio::WINDOWS_DEFAULT.to_owned()
@@ -1354,6 +1394,8 @@ impl super::Mixer {
                         };
                         self.config.monitor_output = Some(target.clone());
                         let _ = self.controls.send(audio::Control::Output(target));
+                        self.config.listen = true;
+                        self.apply_monitor_request();
                     }
                     Some(DECK_STREAM) => {
                         let output = if id == STREAM_ENDPOINT {
@@ -1539,11 +1581,14 @@ impl super::Mixer {
         }
         let params = own.as_ref().unwrap_or(params);
         // in here and not in the page, so a stream deck dial keeps them together too
-        let linked = self.config.looks.get(&deck_id(input)).is_some_and(|look| look.linked);
-        let spread = linked.then(|| {
-            let custom = self.config.virtual_mixer.custom_outputs().map(|o| o.spec.id.as_str());
-            one_level(params, [DECK_LOCAL, DECK_STREAM].into_iter().chain(custom))
-        });
+        let look = self.config.looks.get(&deck_id(input));
+        let custom = || self.config.virtual_mixer.custom_outputs().map(|o| o.spec.id.as_str());
+        let spread = if look.is_some_and(|look| look.linked) {
+            Some(one_level(params, [DECK_LOCAL, DECK_STREAM].into_iter().chain(custom())))
+        } else {
+            let there = |id: &str| [DECK_LOCAL, DECK_STREAM].contains(&id) || custom().any(|mix| mix == id);
+            look.and_then(|look| tied_levels(params, &look.link, there))
+        };
         let params = spread.as_ref().unwrap_or(params);
         let mut ordinary = params.clone();
         let mut updates = Vec::new();
@@ -1599,6 +1644,8 @@ impl super::Mixer {
             "isAvailable": available,
             "level": monitor_level,
             "isMuted": strip.monitor.muted,
+            // isMuted is its send into my mix, this is the mic itself
+            "micMuted": strip.mic.muted,
             "mixes": [
                 {
                     "id": DECK_LOCAL,
@@ -1837,7 +1884,7 @@ impl super::Mixer {
                         }));
                     }
                 }
-                let mut chosen = json!({ "local": selected[0], "stream": selected[1] });
+                let mut chosen = json!({ "local": if self.config.listen { &selected[0] } else { "" }, "stream": selected[1] });
                 for output in self.config.virtual_mixer.custom_outputs() {
                     chosen[&output.spec.id] = json!(output.playback.as_deref().unwrap_or_default());
                 }
@@ -2266,6 +2313,21 @@ mod tests {
         for value in [-0.1, 100.1] {
             assert_eq!(wl3_gain(&json!({"level": value})), Err(BAD_PARAMS));
         }
+    }
+
+    #[test]
+    fn tied_sliders_keep_their_distance() {
+        let link = [(DECK_LOCAL.to_owned(), 0.25), ("tv".to_owned(), 1.0), ("gone".to_owned(), 0.5)].into();
+        let there = |id: &str| id != "gone";
+        let moved = tied_levels(&json!({"id":"music","mixes":[{"id":DECK_LOCAL,"level":20}]}), &link, there).unwrap();
+        assert_eq!(moved["mixes"], json!([{"id":DECK_LOCAL,"level":20},{"id":"tv","level":80.0}]));
+        let past = tied_levels(&json!({"id":"music","mixId":"local","level":60}), &link, there).unwrap();
+        assert_eq!(past["mixes"], json!([{"id":"tv","level":100.0}]));
+        for untied in [json!({"id":"music","mixes":[{"id":DECK_STREAM,"level":20}]}), json!({"id":"music","mixes":[{"id":"tv","isMuted":true}]})] {
+            assert!(tied_levels(&untied, &link, there).is_none());
+        }
+        let one = [("tv".to_owned(), 1.0)].into();
+        assert!(tied_levels(&json!({"id":"music","mixes":[{"id":"tv","level":20}]}), &one, there).is_none());
     }
 
     #[test]

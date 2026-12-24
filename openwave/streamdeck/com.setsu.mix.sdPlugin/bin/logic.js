@@ -49,11 +49,10 @@ export function target(model, kind, settings) {
     const all = sends(channel, settings.mix)
     if (!channel || !all.length) return null
     const open = all.filter(s => !s.isMuted)
-    // engines from eval.28 on have a volume and a mute on the source itself, obs and clips follow it.
-    // "all mixes" is that one then. not a mic
+    // engines from eval.28 on have a mute on the source itself, obs and clips follow it. a mic has none.
+    // its volume there stays at full, so all mixes moves the sliders in the mixes
     const canMute = !!channel.canMute
     const off = canMute && channel.isMuted
-    const own = canMute && (!settings.mix || settings.mix === ALL)
     return {
       kind,
       id: channel.id,
@@ -65,9 +64,8 @@ export function target(model, kind, settings) {
       open,
       canMute,
       off,
-      own,
       muted: off || open.length === 0,
-      level: own ? channel.level : Math.max(...(open.length ? open : all).map(s => s.level)),
+      level: Math.max(...(open.length ? open : all).map(s => s.level)),
     }
   }
   const mix = findMix(model, settings.mix)
@@ -115,7 +113,7 @@ export function press(model, kind, settings) {
     }
   }
   const out = keep === settings ? {} : {settings: keep}
-  if (kind === 'mix' || t.own) return level === t.level ? null : {...out, request: {id: t.id, level}}
+  if (kind === 'mix') return level === t.level ? null : {...out, request: {id: t.id, level}}
   // steps move every open send by the same amount, closed sends keep their level for later
   const moving = t.open.length ? t.open : t.sends
   const mixes = moving
@@ -168,8 +166,8 @@ export function apply(model, kind, request) {
 // post fader peaks for the key, left and right on a 60 db scale like wave link's meters
 export function meterOf(meters, t) {
   if (!meters || !t) return [0, 0]
-  // the slider's curve, openwave/src/level.rs. a source's own volume is in its peak already
-  let peak, gain = t.muted ? 0 : t.own ? 1 : (t.level / 100) ** 1.75
+  // the slider's curve, openwave/src/level.rs
+  let peak, gain = t.muted ? 0 : (t.level / 100) ** 1.75
   if (t.kind === 'channel') {
     peak = meters.mixes?.find(m => m.id === t.id)?.peak ?? meters.sources?.find(s => s.id === t.id)?.peak
   } else {

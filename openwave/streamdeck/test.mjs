@@ -70,11 +70,13 @@ function logic() {
   assert.equal(L.target(whole, 'channel', {channel: 'music', mix: LOCAL}).muted, true)
   assert.deepEqual(L.press(whole, 'channel', s).request, {id: 'music', isMuted: false})
   whole.channels[2].isMuted = false
-  // all mixes is the source's own volume, one mix stays its own
-  assert.equal(L.target(whole, 'channel', s).level, 27)
-  assert.deepEqual(L.press(whole, 'channel', {...s, press: 'adjust', step: 5}), {request: {id: 'music', level: 32}})
-  L.apply(whole, 'channel', {id: 'music', level: 32})
-  assert.equal(L.target(whole, 'channel', s).level, 32)
+  // the volume on the source itself stays, all mixes moves the sliders people see in the mixer
+  Object.assign(whole.channels[2].mixes.find(m => m.id === LOCAL), {level: 7, isMuted: false})
+  const louder = L.press(whole, 'channel', {...s, press: 'adjust', step: 5})
+  assert.equal(louder.request.level, undefined)
+  assert.equal(louder.request.mixes.find(m => m.id === LOCAL).level, 12)
+  L.apply(whole, 'channel', louder.request)
+  assert.equal(whole.channels[2].level, 27)
   assert.equal(L.target(whole, 'channel', {...s, mix: LOCAL}).level, 12)
   assert.deepEqual(L.press(whole, 'channel', {...s, mix: LOCAL}).request.mixes, [{id: LOCAL, isMuted: true}])
 

@@ -688,6 +688,10 @@ impl BuiltinCompressor {
         if !self.config.enabled { 0.0 } else { self.gr_db as f32 }
     }
 
+    fn level_db(&self) -> f32 {
+        linear_to_db(self.level) as f32
+    }
+
     #[inline]
     pub fn process_frame(&mut self, left: f32, right: f32) -> (f32, f32) {
         let l = sanitize_sample(left);
@@ -1099,6 +1103,8 @@ pub struct BuiltinEffectMeters {
     pub gate_attenuation_db: f32,
     pub gate_level_db: f32,
     pub compressor_gain_reduction_db: f32,
+    /// what it measures, the dot on its curve
+    pub compressor_level_db: f32,
 }
 
 pub struct BuiltinEffectChain {
@@ -1189,6 +1195,7 @@ impl BuiltinEffectChain {
                 gate_attenuation_db: 0.0,
                 gate_level_db: MIN_DB as f32,
                 compressor_gain_reduction_db: 0.0,
+                compressor_level_db: MIN_DB as f32,
             }
         } else {
             BuiltinEffectMeters {
@@ -1196,6 +1203,7 @@ impl BuiltinEffectChain {
                 gate_attenuation_db: self.noise_gate.attenuation_db(),
                 gate_level_db: self.noise_gate.level_db(),
                 compressor_gain_reduction_db: self.compressor.gain_reduction_db(),
+                compressor_level_db: self.compressor.level_db(),
             }
         }
     }

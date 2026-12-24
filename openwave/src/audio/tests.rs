@@ -79,12 +79,14 @@ fn delayed_ui_receives_newest_state_and_all_meter_peaks() {
             VirtualReading {
                 id: "a".into(),
                 peak,
+                after: peak,
                 dsp_meters: Default::default(),
                 tap: Default::default(),
             },
             VirtualReading {
                 id: "b".into(),
                 peak: [0.0; 2],
+                after: [0.0; 2],
                 dsp_meters: Default::default(),
                 tap: Default::default(),
             },
@@ -112,6 +114,7 @@ fn delayed_ui_receives_newest_state_and_all_meter_peaks() {
             external_status: std::array::from_fn(|_| Off),
             topology_changed: false,
             mix_peak: [peak; 2],
+            custom_peak: Vec::new(),
             wave_endpoints: Default::default(),
             endpoint_error: None,
             builtin_meters: Default::default(),

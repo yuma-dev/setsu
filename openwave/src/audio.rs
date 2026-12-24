@@ -158,6 +158,8 @@ pub struct Reading {
     pub channel: Option<usize>,
     pub peak: f32,
     pub stereo_peak: [f32; 2],
+    /// what the mixes get, after the effects
+    pub after: [f32; 2],
     pub monitor: Level,
     stream: Level,
     pub error: Option<String>,
@@ -199,6 +201,7 @@ pub struct Levels {
     pub external_status: [MonitorStatus; driver_mix::CHANNELS.len()],
     pub topology_changed: bool,
     pub mix_peak: [[f32; 2]; 2],
+    pub custom_peak: Vec<(String, [f32; 2])>,
     pub wave_endpoints: Arc<[Option<wave_endpoints::Endpoint>]>,
     pub endpoint_error: Option<(usize, String)>,
     pub builtin_meters: [openwave::builtin_dsp::BuiltinEffectMeters; driver_mix::CHANNELS.len()],
@@ -209,6 +212,7 @@ pub struct Levels {
 pub struct VirtualReading {
     pub id: Arc<str>,
     pub peak: [f32; 2],
+    pub after: [f32; 2],
     pub dsp_meters: openwave::builtin_dsp::BuiltinEffectMeters,
     pub tap: Arc<crate::mic_chain::Tap>,
 }
@@ -237,6 +241,7 @@ impl Reading {
             channel,
             peak: 0.0,
             stereo_peak: [0.0; 2],
+            after: [0.0; 2],
             monitor: Level::new(if name == "Mic In" { 0.0 } else { 1.0 }),
             stream: Level::new(1.0),
             error,
@@ -261,6 +266,7 @@ fn merge_peaks(previous: &Snapshot, next: &mut Snapshot) {
         if before.name == after.name {
             after.peak = after.peak.max(before.peak);
             hold_peak(&mut after.stereo_peak, before.stereo_peak);
+            hold_peak(&mut after.after, before.after);
         }
     }
     for (i, after) in new.virtual_readings.iter_mut().enumerate() {
@@ -271,10 +277,16 @@ fn merge_peaks(previous: &Snapshot, next: &mut Snapshot) {
             .or_else(|| old.virtual_readings.iter().find(|r| r.id == after.id))
         {
             hold_peak(&mut after.peak, before.peak);
+            hold_peak(&mut after.after, before.after);
         }
     }
     for (before, after) in old.mix_peak.iter().zip(&mut new.mix_peak) {
         hold_peak(after, *before);
+    }
+    for (id, after) in &mut new.custom_peak {
+        if let Some((_, before)) = old.custom_peak.iter().find(|(other, _)| other == id) {
+            hold_peak(after, *before);
+        }
     }
 }
 
@@ -938,6 +950,7 @@ fn run_audio_session(
                     .then_some(&mut *sound_check);
                 let take =
                     (reading.channel == Some(take.strip) && take.active()).then_some(&mut *take);
+                stream.muted = reading.channel.is_some_and(crate::mic_chain::muted);
                 match stream.read(source_render, filter, dsp, check, take) {
                     Ok(peak) => {
                         hold_peak(&mut held_source_peaks[index], peak);
@@ -1112,13 +1125,18 @@ fn run_audio_session(
             HIDDEN_SNAPSHOT_INTERVAL
         };
         if snapshot_due(&mut last_snapshot, Instant::now(), snapshot_interval, state_changed) {
-            for (index, (reading, _)) in sources.iter_mut().enumerate() {
+            for (index, (reading, capture)) in sources.iter_mut().enumerate() {
                 let peak = std::mem::take(&mut held_source_peaks[index]);
+                reading.after = capture.as_mut().map_or([0.0; 2], |c| std::mem::take(&mut c.after));
                 reading.stereo_peak = peak;
                 reading.peak = peak[0].max(peak[1]);
             }
             let mix_peak = std::mem::take(&mut held_mix_peak);
+            let custom_peak = virtual_mix.as_mut().map_or_else(Vec::new, |mixer| {
+                mixer.outputs.iter_mut().map(|o| (o.id.clone(), std::mem::take(&mut o.peak))).collect()
+            });
             let snapshot = Levels {
+                custom_peak,
                 sources: sources.iter().map(|(reading, _)| reading.clone()).collect(),
                 virtual_readings: virtual_mix.as_mut().map_or_else(Vec::new, |mixer| {
                     mixer
@@ -1127,6 +1145,7 @@ fn run_audio_session(
                         .map(|input| VirtualReading {
                             id: input.id.clone(),
                             peak: std::mem::take(&mut input.peak),
+                            after: std::mem::take(&mut input.after),
                             dsp_meters: input.dsp.meters(),
                             tap: input.tap.clone(),
                         })
@@ -2149,6 +2168,9 @@ pub(crate) struct Capture {
     client: AudioClient,
     buffer: Vec<[f32; 2]>,
     pending: DriftBuffer,
+    after: [f32; 2],
+    muted: bool,
+    open: f32,
 }
 
 fn read_packet<'a>(
@@ -2189,6 +2211,9 @@ impl Capture {
             pending: DriftBuffer::new(pending_limit),
             rack: None,
             virtual_tap: None,
+            after: [0.0; 2],
+            muted: false,
+            open: 1.0,
         })
     }
 
@@ -2264,6 +2289,15 @@ impl Capture {
             if let Some(take) = take.as_deref_mut() {
                 take.hear(packet, self.rack.as_ref().map_or(0, |rack| rack.latency()));
             }
+            // last, so the meter before the effects still shows that the mic works. 5 ms or it clicks
+            if self.muted || self.open < 1.0 {
+                let step = if self.muted { -1.0 / 240.0 } else { 1.0 / 240.0 };
+                for frame in packet.iter_mut() {
+                    self.open = (self.open + step).clamp(0.0, 1.0);
+                    *frame = frame.map(|sample| sample * self.open);
+                }
+            }
+            self.after = scan_capture::<false>(packet, self.after);
             if let Some(target) = render {
                 largest = largest.max(packet.len());
                 self.pending.queue_forward(packet, target);

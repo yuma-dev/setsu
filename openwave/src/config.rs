@@ -59,6 +59,9 @@ pub struct Settings {
     /// a source's own volume, windows has it on the device. one that is missing is from before eval.28
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub source_volumes: HashMap<String, crate::level::Level>,
+    /// the own volumes went into the sliders of the mixes once, since then a source stays at full
+    #[serde(default)]
+    pub sources_at_full: bool,
     #[serde(default = "default_true")]
     pub restore_virtual_default: bool,
     #[serde(default)]
@@ -186,6 +189,9 @@ pub struct Look {
     // a source only: one level for all mixes, a change in one sets it in every other
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub linked: bool,
+    // a source only: the mixes that move together, with where each slider stood when it was tied (0 to 1)
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub link: std::collections::BTreeMap<String, f32>,
 }
 
 fn default_true() -> bool {
@@ -223,11 +229,13 @@ pub struct MicChain {
     pub order: Vec<String>,
     pub voice_enabled: bool,
     pub voice_strength: f32,
+    /// silent in every mix, for mics that have no mute of their own
+    pub muted: bool,
 }
 
 impl Default for MicChain {
     fn default() -> Self {
-        Self { order: Vec::new(), voice_enabled: false, voice_strength: 0.8 }
+        Self { order: Vec::new(), voice_enabled: false, voice_strength: 0.8, muted: false }
     }
 }
 
@@ -238,6 +246,7 @@ impl Default for Settings {
             virtual_racks: Default::default(),
             virtual_channel_mix: Default::default(),
             source_volumes: Default::default(),
+            sources_at_full: false,
             restore_virtual_default: true,
             daily_backups: false,
             strips: std::array::from_fn(|index| Strip {

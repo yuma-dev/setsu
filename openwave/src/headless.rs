@@ -8,6 +8,7 @@
 // "starter" the onboarding's setup (starter.rs),
 // "mic_input" adds or removes a hardware mic, "inputs" lists them, "eq_preset" saves or removes one
 // "mic_file" saves one mic to a file or loads one, on another mic only its effects (mic_file.rs)
+// "keys" hands the volume keys to this connection until it closes, one line per press (keys.rs)
 // "backup" saves the setup to a file or restores one, a restore and mic_input end the engine so it starts on the new config
 
 use crate::wave_hid::WaveHid;
@@ -43,10 +44,32 @@ struct Request {
 // their own rates both see every peak instead of taking them from each other
 #[derive(Default)]
 struct MeterHold {
-    sources: Vec<(String, Option<usize>, [f32; 2])>,
-    mixes: Vec<(Arc<str>, [f32; 2])>,
+    sources: Vec<(String, Option<usize>, [[f32; 2]; 2])>,
+    mixes: Vec<(Arc<str>, [[f32; 2]; 2])>,
+    outs: Vec<(String, [f32; 2])>,
     master: [[f32; 2]; 2],
     until: Option<Instant>,
+}
+
+// how loud each source has been lately, for the volume keys. a pause between two words is not silence
+#[derive(Default)]
+struct Loud(HashMap<String, f32>);
+
+const FORGET_AFTER: f32 = 2.5;
+
+impl Loud {
+    fn fold(&mut self, levels: &crate::audio::Levels, passed: Duration) {
+        let fade = (-passed.as_secs_f32() / FORGET_AFTER).exp();
+        self.0.values_mut().for_each(|loud| *loud *= fade);
+        let strips = levels.sources.iter().filter_map(|r| {
+            Some((crate::stream_deck::deck_id(crate::driver_mix::CHANNELS[r.channel?]), r.after))
+        });
+        let sources = levels.virtual_readings.iter().map(|r| (r.id.to_string(), r.after));
+        for (id, [left, right]) in strips.chain(sources) {
+            let loud = self.0.entry(id).or_default();
+            *loud = loud.max(left).max(right);
+        }
+    }
 }
 
 fn max2(held: &mut [f32; 2], peak: [f32; 2]) {
@@ -60,18 +83,28 @@ impl MeterHold {
         if self.sources.len() != levels.sources.len()
             || self.sources.iter().zip(&levels.sources).any(|(held, r)| held.0 != r.name || held.1 != r.channel)
         {
-            self.sources = levels.sources.iter().map(|r| (r.name.to_string(), r.channel, [0.0; 2])).collect();
+            self.sources = levels.sources.iter().map(|r| (r.name.to_string(), r.channel, [[0.0; 2]; 2])).collect();
         }
         for (held, r) in self.sources.iter_mut().zip(&levels.sources) {
-            max2(&mut held.2, r.stereo_peak);
+            max2(&mut held.2[0], r.stereo_peak);
+            max2(&mut held.2[1], r.after);
         }
         if self.mixes.len() != levels.virtual_readings.len()
             || self.mixes.iter().zip(&levels.virtual_readings).any(|(held, r)| held.0 != r.id)
         {
-            self.mixes = levels.virtual_readings.iter().map(|r| (r.id.clone(), [0.0; 2])).collect();
+            self.mixes = levels.virtual_readings.iter().map(|r| (r.id.clone(), [[0.0; 2]; 2])).collect();
         }
         for (held, r) in self.mixes.iter_mut().zip(&levels.virtual_readings) {
-            max2(&mut held.1, r.peak);
+            max2(&mut held.1[0], r.peak);
+            max2(&mut held.1[1], r.after);
+        }
+        if self.outs.len() != levels.custom_peak.len()
+            || self.outs.iter().zip(&levels.custom_peak).any(|(held, r)| held.0 != r.0)
+        {
+            self.outs = levels.custom_peak.iter().map(|r| (r.0.clone(), [0.0; 2])).collect();
+        }
+        for (held, r) in self.outs.iter_mut().zip(&levels.custom_peak) {
+            max2(&mut held.1, r.1);
         }
         for (held, peak) in self.master.iter_mut().zip(levels.mix_peak) {
             max2(held, peak);
@@ -85,15 +118,25 @@ impl MeterHold {
             .map(|(name, channel, peak)| {
                 // the deck plugin knows strips by their wl3 id
                 let id = channel.map(|c| crate::stream_deck::deck_id(crate::driver_mix::CHANNELS[c]));
-                json!({ "name": name, "channel": channel, "id": id, "peak": std::mem::take(peak) })
+                let [peak, after] = std::mem::take(peak);
+                json!({ "name": name, "channel": channel, "id": id, "peak": peak, "after": after })
             })
             .collect();
         let mixes: Vec<Value> = self
             .mixes
             .iter_mut()
-            .map(|(id, peak)| json!({ "id": &**id, "peak": std::mem::take(peak) }))
+            .map(|(id, peak)| {
+                let [peak, after] = std::mem::take(peak);
+                json!({ "id": &**id, "peak": peak, "after": after })
+            })
             .collect();
-        json!({ "ok": true, "sources": sources, "mixes": mixes, "master": std::mem::take(&mut self.master) })
+        // "mixes" are the virtual sources, older pages read them there. these are the mixes
+        let outs: Vec<Value> = self
+            .outs
+            .iter_mut()
+            .map(|(id, peak)| json!({ "id": id, "peak": std::mem::take(peak) }))
+            .collect();
+        json!({ "ok": true, "sources": sources, "mixes": mixes, "outs": outs, "master": std::mem::take(&mut self.master) })
     }
 }
 
@@ -184,6 +227,7 @@ fn event_loop(
     let mut next_tick = Instant::now();
     let mut meters_until: Option<Instant> = None;
     let mut meter_readers: HashMap<String, MeterHold> = HashMap::new();
+    let (mut loud, mut loud_at) = (Loud::default(), Instant::now());
     // the deck plugin long polls so its keys follow changes made anywhere without a poll loop
     let mut waiters: Vec<Waiter> = Vec::new();
     let mut deck_checked = Instant::now();
@@ -201,7 +245,7 @@ fn event_loop(
                     let reader = request.body["reader"].as_str().unwrap_or_default();
                     let hold = meter_readers.entry(reader.to_owned()).or_default();
                     hold.until = Some(Instant::now() + METERS_HOLD);
-                    fold_meters(mixer, &mut meter_readers);
+                    fold_meters(mixer, &mut meter_readers, (&mut loud, &mut loud_at));
                     let mut reply = meter_readers.get_mut(reader).map(MeterHold::take).unwrap_or_default();
                     // only the mic page asks, it also starts the cpu sampling
                     if request.body["mics"] == true {
@@ -214,6 +258,10 @@ fn event_loop(
                         reply["spectrum"] = json!(mixer.chain_spectrum(&request.body["spectrum"]));
                     }
                     let _ = request.reply.send(reply);
+                    continue;
+                }
+                if request.body["cmd"] == "loud" {
+                    let _ = request.reply.send(json!(loud.0));
                     continue;
                 }
                 if request.body["cmd"] == "wait" {
@@ -248,10 +296,10 @@ fn event_loop(
             meter_readers.clear();
             mixer.controls.set_ui_interval(None, snapshot_ready);
         }
-        if !meter_readers.is_empty() {
+        if !meter_readers.is_empty() || crate::keys::held() {
             let now = Instant::now();
             meter_readers.retain(|_, hold| hold.until.is_some_and(|t| now < t));
-            fold_meters(mixer, &mut meter_readers);
+            fold_meters(mixer, &mut meter_readers, (&mut loud, &mut loud_at));
         }
         // the meter tick runs at 60 hz, deck keys do not need that
         if !waiters.is_empty() && deck_checked.elapsed() >= IDLE_TICK {
@@ -272,6 +320,7 @@ fn event_loop(
         }
         devices.poll(mixer);
         mixer.follow_source_volumes();
+        mixer.tell_recorder();
         adopt_groups(mixer);
         write_glitches();
         mixer.tick_backend();
@@ -330,6 +379,14 @@ fn serve_client(stream: TcpStream, token: &str, tx: &Sender<Request>) {
             continue;
         }
         let id = body.get("id").cloned().unwrap_or(Value::Null);
+        if body["cmd"] == "keys" {
+            let loud = || {
+                let (reply, answer) = mpsc::channel();
+                let _ = tx.send(Request { body: json!({ "cmd": "loud" }), reply });
+                answer.recv().unwrap_or(Value::Null)
+            };
+            return crate::keys::serve(reader, writer, &id, loud);
+        }
         // routing talks to windows' audio policy, keep that off the event loop
         if body["cmd"] == "route" {
             let reply = match crate::stream_deck::route_foreground(body["channel"].as_str().unwrap_or_default()) {
@@ -713,7 +770,16 @@ fn handle(mixer: &mut Mixer, body: &Value, wave: Option<&WaveHid>) -> Value {
             }
         }
         // the mic's own mute when there is one, its ring goes red like with wave link
+        "press" => crate::keys::press(body),
         "mic_mute" => {
+            if let Some(strip) = body["strip"].as_u64().filter(|strip| *strip > 0) {
+                let Some(was) = mixer.config.strips.get(strip as usize).map(|s| s.mic.muted) else {
+                    return json!({ "error": "unknown strip" });
+                };
+                let want = body["muted"].as_bool().unwrap_or(!was);
+                mixer.mute_strip(strip as usize, want);
+                return json!({ "ok": true, "muted": want, "hardware": false });
+            }
             let was = mic_muted(mixer, wave);
             let want = body["muted"].as_bool().unwrap_or(!was);
             if let Some(wave) = wave.filter(|w| w.state().is_some()) {
@@ -900,6 +966,15 @@ fn set_look(looks: &mut HashMap<String, crate::config::Look>, body: &Value) -> R
     if let Some(linked) = body["linked"].as_bool() {
         look.linked = linked;
     }
+    if let Some(link) = body["link"].as_object() {
+        look.linked = false;
+        look.link = link
+            .iter()
+            .filter(|(id, _)| id.len() <= 128)
+            .filter_map(|(id, at)| Some((id.clone(), (at.as_f64()? as f32).clamp(0.01, 1.0))))
+            .take(64)
+            .collect();
+    }
     if look == crate::config::Look::default() {
         looks.remove(id);
     } else {
@@ -1000,8 +1075,10 @@ fn state(mixer: &Mixer, wave: Option<&WaveHid>) -> Value {
     })
 }
 
-fn fold_meters(mixer: &mut Mixer, readers: &mut HashMap<String, MeterHold>) {
+fn fold_meters(mixer: &mut Mixer, readers: &mut HashMap<String, MeterHold>, (loud, loud_at): (&mut Loud, &mut Instant)) {
     let Some(Ok(levels)) = &mut mixer.snapshot else { return };
+    loud.fold(levels, loud_at.elapsed());
+    *loud_at = Instant::now();
     for hold in readers.values_mut() {
         hold.fold(levels);
     }
@@ -1009,9 +1086,14 @@ fn fold_meters(mixer: &mut Mixer, readers: &mut HashMap<String, MeterHold>) {
     for reading in &mut levels.sources {
         reading.peak = 0.0;
         reading.stereo_peak = [0.0; 2];
+        reading.after = [0.0; 2];
     }
     for reading in &mut levels.virtual_readings {
         reading.peak = [0.0; 2];
+        reading.after = [0.0; 2];
+    }
+    for (_, peak) in &mut levels.custom_peak {
+        *peak = [0.0; 2];
     }
     levels.mix_peak = [[0.0; 2]; 2];
 }
